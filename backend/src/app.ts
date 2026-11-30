@@ -4,15 +4,26 @@ import websocket from '@fastify/websocket';
 import { SESSION_COOKIE, type Auth } from './auth.js';
 import { createRequireAuth } from './auth-plugin.js';
 import { catalogRoutes } from './routes/catalog.js';
+import { registerWebApp } from './web.js';
 import type { Tmdb } from './tmdb.js';
 
 export interface AppOptions {
   auth: Auth;
   /** Catalog routes are registered only when a TMDB client is given. */
   tmdb?: Tmdb;
+  /**
+   * Directory of the built SPA (`web/dist`). When it holds an `index.html`
+   * the app serves the UI at `/` with history fallback; otherwise the app is
+   * API-only and the UI runs on Vite's dev server.
+   */
+  webDistDir?: string;
 }
 
-export function buildApp({ auth, tmdb }: AppOptions): FastifyInstance {
+export function buildApp({
+  auth,
+  tmdb,
+  webDistDir,
+}: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
   app.register(cookie);
@@ -75,11 +86,16 @@ export function buildApp({ auth, tmdb }: AppOptions): FastifyInstance {
     socket.on('message', () => {});
   });
 
+  // --- built SPA (production) ---------------------------------------------
+  if (webDistDir) registerWebApp(app, { distDir: webDistDir });
+
   return app;
 }
 
 /** Minimal cookie-header parser (no dependency). */
-export function parseCookies(header: string | undefined): Record<string, string> {
+export function parseCookies(
+  header: string | undefined,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (!header) return out;
   for (const part of header.split(';')) {
