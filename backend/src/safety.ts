@@ -21,7 +21,8 @@ export interface SafetyVerdict {
   mainVideo?: TorrentFile;
 }
 
-const VIDEO_EXTENSIONS = [
+/** Extensions the import service also uses to find the main feature. */
+export const VIDEO_EXTENSIONS: readonly string[] = [
   '.mkv',
   '.mp4',
   '.avi',

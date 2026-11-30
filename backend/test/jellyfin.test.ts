@@ -1,0 +1,131 @@
+import { describe, it, expect } from 'vitest';
+import {
+  createJellyfin,
+  JellyfinError,
+  JellyfinUnavailableError,
+  type JellyfinFetch,
+} from '../src/jellyfin.js';
+
+const BASE = 'http://jellyfin.test:8096/';
+const KEY = 'secret-key';
+
+interface Call {
+  url: string;
+  init?: RequestInit;
+}
+
+function fakeFetch(
+  status: number,
+  body?: unknown,
+): { calls: Call[]; fetch: JellyfinFetch } {
+  const calls: Call[] = [];
+  const fetch: JellyfinFetch = async (url, init) => {
+    calls.push({ url, init });
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+    });
+  };
+  return { calls, fetch };
+}
+
+function authHeaders(call: Call): Record<string, string> {
+  return (call.init?.headers ?? {}) as Record<string, string>;
+}
+
+describe('refreshLibrary', () => {
+  it('POSTs /Library/Refresh with both auth headers', async () => {
+    const { calls, fetch } = fakeFetch(204);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await jellyfin.refreshLibrary();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe('http://jellyfin.test:8096/Library/Refresh');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(authHeaders(calls[0])).toMatchObject({
+      Authorization: `MediaBrowser Token="${KEY}"`,
+      'X-Emby-Token': KEY,
+    });
+  });
+
+  it('wraps a non-2xx answer in JellyfinError', async () => {
+    const { fetch } = fakeFetch(500);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const promise = jellyfin.refreshLibrary();
+
+    await expect(promise).rejects.toBeInstanceOf(JellyfinError);
+    await expect(promise).rejects.toMatchObject({ status: 500 });
+  });
+
+  it('throws JellyfinUnavailableError without an API key', async () => {
+    const { calls, fetch } = fakeFetch(204);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: '', fetch });
+
+    await expect(jellyfin.refreshLibrary()).rejects.toBeInstanceOf(
+      JellyfinUnavailableError,
+    );
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('findMovieByTmdbId', () => {
+  it('searches movies by title and matches ProviderIds.Tmdb', async () => {
+    const { calls, fetch } = fakeFetch(200, {
+      Items: [
+        { Id: 'other', Name: 'Hope 2', ProviderIds: { Tmdb: '999' } },
+        { Id: 'abc123', Name: 'Hope', ProviderIds: { Tmdb: '603' } },
+      ],
+    });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const found = await jellyfin.findMovieByTmdbId(603, 'Hope 2026');
+
+    expect(found).toEqual({ id: 'abc123', name: 'Hope', tmdbId: '603' });
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0].url);
+    expect(url.origin + url.pathname).toBe('http://jellyfin.test:8096/Items');
+    expect(url.searchParams.get('recursive')).toBe('true');
+    expect(url.searchParams.get('includeItemTypes')).toBe('Movie');
+    expect(url.searchParams.get('fields')).toBe('ProviderIds');
+    expect(url.searchParams.get('searchTerm')).toBe('Hope 2026');
+    expect(authHeaders(calls[0])).toMatchObject({
+      Authorization: `MediaBrowser Token="${KEY}"`,
+    });
+  });
+
+  it('returns null when no item carries that TMDB id', async () => {
+    const { fetch } = fakeFetch(200, {
+      Items: [{ Id: 'other', Name: 'Hope 2', ProviderIds: { Tmdb: '999' } }],
+    });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.findMovieByTmdbId(603, 'Hope')).resolves.toBeNull();
+  });
+
+  it('returns null for an unexpected response shape', async () => {
+    const { fetch } = fakeFetch(200, { Items: 'nope' });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.findMovieByTmdbId(603, 'Hope')).resolves.toBeNull();
+  });
+
+  it('wraps a non-2xx answer in JellyfinError', async () => {
+    const { fetch } = fakeFetch(401);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(
+      jellyfin.findMovieByTmdbId(603, 'Hope'),
+    ).rejects.toBeInstanceOf(JellyfinError);
+  });
+
+  it('throws JellyfinUnavailableError without an API key', async () => {
+    const { calls, fetch } = fakeFetch(200, { Items: [] });
+    const jellyfin = createJellyfin({ baseUrl: BASE, fetch });
+
+    await expect(
+      jellyfin.findMovieByTmdbId(603, 'Hope'),
+    ).rejects.toBeInstanceOf(JellyfinUnavailableError);
+    expect(calls).toHaveLength(0);
+  });
+});

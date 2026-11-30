@@ -1,0 +1,208 @@
+/**
+ * Import service — the `importing → ready` step of the media state machine.
+ *
+ * T7 leaves a completed download in `importing` with `download_path` pointing
+ * at the torrent's content. This service picks the main video, hardlinks it
+ * into the Jellyfin library as
+ * `media/movies/<Title> (<Year>) [tmdbid-<id>]/<Title> (<Year>).<ext>`,
+ * marks the item `ready` and enqueues the subtitle job (T10). A Jellyfin scan
+ * is requested afterwards, but it is best-effort: it never rolls back `ready`.
+ *
+ * Nothing here starts a timer: `index.ts` calls `startPoller`, tests call
+ * `importDownload` / `pollImports` directly.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Jellyfin } from './jellyfin.js';
+import type { LibraryItem, LibraryStore } from './library.js';
+import { VIDEO_EXTENSIONS } from './safety.js';
+
+const DEFAULT_JELLYFIN_TRIES = 5;
+const DEFAULT_JELLYFIN_RETRY_MS = 2000;
+
+export interface ImportsOptions {
+  library: LibraryStore;
+  /** `DATA_DIR`; media is written under `${dataDir}/media/movies`. */
+  dataDir: string;
+  /** Jellyfin client; omitted when Jellyfin is not configured. */
+  jellyfin?: Jellyfin;
+  /** How many times to look the item up after a scan (default 5). */
+  jellyfinTries?: number;
+  /** Delay between those lookups (default 2 s → ~10 s in total). */
+  jellyfinRetryMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Non-fatal failures: a copy fallback or a Jellyfin miss. */
+  onWarning?: (message: string) => void;
+  /** Unexpected failures, already persisted on the item. */
+  onError?: (error: unknown) => void;
+}
+
+export interface Imports {
+  importDownload(itemId: number): Promise<void>;
+  pollImports(): Promise<void>;
+}
+
+interface FileEntry {
+  path: string;
+  size: number;
+}
+
+/** Lowercase suffix of the last path segment (`a.b.MKV` → `.mkv`). */
+function extensionOf(name: string): string {
+  const base = name.split(/[/\\]/).pop() ?? name;
+  const dot = base.lastIndexOf('.');
+  return dot === -1 ? '' : base.slice(dot).toLowerCase();
+}
+
+/** Strip characters a filesystem rejects, then trim surrounding spaces. */
+export function sanitizeTitle(title: string): string {
+  return title.replace(/[/\\:*?"<>|]/g, '').trim();
+}
+
+/** Every regular file under `root`, recursively, with its size. */
+function listFiles(root: string): FileEntry[] {
+  const entries = fs.readdirSync(root, { recursive: true, encoding: 'utf8' });
+  const files: FileEntry[] = [];
+  for (const entry of entries) {
+    const full = path.join(root, entry);
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(full);
+    } catch {
+      // A file that vanished mid-scan (qBittorrent moved it) is not fatal.
+      continue;
+    }
+    if (stat.isFile()) files.push({ path: full, size: stat.size });
+  }
+  return files;
+}
+
+/** Largest file with a video extension — the main feature. */
+function pickMainVideo(files: readonly FileEntry[]): FileEntry | null {
+  let main: FileEntry | null = null;
+  for (const file of files) {
+    if (!VIDEO_EXTENSIONS.includes(extensionOf(file.path))) continue;
+    if (!main || file.size > main.size) main = file;
+  }
+  return main;
+}
+
+function targetFor(
+  item: LibraryItem,
+  mediaRoot: string,
+  ext: string,
+): { dir: string; file: string } {
+  const title = sanitizeTitle(item.title) || 'movie';
+  const year = item.year ? ` (${item.year})` : '';
+  const dir = path.join(mediaRoot, `${title}${year} [tmdbid-${item.tmdbId}]`);
+  return { dir, file: path.join(dir, `${title}${year}${ext}`) };
+}
+
+export function createImports(options: ImportsOptions): Imports {
+  const { library, jellyfin } = options;
+  const mediaRoot = path.join(options.dataDir, 'media', 'movies');
+  const jellyfinTries = options.jellyfinTries ?? DEFAULT_JELLYFIN_TRIES;
+  const jellyfinRetryMs = options.jellyfinRetryMs ?? DEFAULT_JELLYFIN_RETRY_MS;
+  const sleep =
+    options.sleep ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms);
+      }));
+  const onWarning = options.onWarning;
+  const onError = options.onError;
+
+  function warn(message: string): void {
+    onWarning?.(message);
+  }
+
+  /**
+   * Hardlink `source` to `dest` (the expected path: the torrent keeps
+   * seeding without using twice the disk). Cross-device layouts cannot
+   * hardlink, so the degraded fallback is a copy.
+   */
+  function linkIntoLibrary(
+    source: string,
+    dest: { dir: string; file: string },
+  ) {
+    fs.mkdirSync(dest.dir, { recursive: true });
+    try {
+      fs.linkSync(source, dest.file);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // A previous run already linked it (crash between link and update).
+      if (code === 'EEXIST') return dest.file;
+      if (code !== 'EXDEV') throw error;
+      warn(`cannot hardlink across devices, copying ${source}`);
+      fs.copyFileSync(source, dest.file);
+    }
+    return dest.file;
+  }
+
+  /**
+   * Best-effort Jellyfin visibility. A missing, slow or broken Jellyfin must
+   * never undo the import: Jellyfin's own scan will pick the file up later.
+   */
+  async function announce(item: LibraryItem): Promise<void> {
+    if (!jellyfin) return;
+    try {
+      await jellyfin.refreshLibrary();
+      for (let attempt = 1; attempt <= jellyfinTries; attempt += 1) {
+        const found = await jellyfin.findMovieByTmdbId(item.tmdbId, item.title);
+        if (found) return;
+        if (attempt < jellyfinTries) await sleep(jellyfinRetryMs);
+      }
+      warn(
+        `jellyfin has not listed "${item.title}" yet; its own scan will ` +
+          'pick it up',
+      );
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      warn(`jellyfin refresh failed (${reason}); its own scan will pick it up`);
+    }
+  }
+
+  async function importDownload(itemId: number): Promise<void> {
+    const item = library.get(itemId);
+    if (!item) return;
+    if (item.mediaState !== 'importing' || !item.downloadPath) return;
+
+    let dest: string;
+    try {
+      const main = pickMainVideo(listFiles(item.downloadPath));
+      if (!main) {
+        library.update(itemId, { mediaState: 'failed', error: 'no-video' });
+        return;
+      }
+      const target = targetFor(item, mediaRoot, extensionOf(main.path));
+      dest = linkIntoLibrary(main.path, target);
+    } catch (error) {
+      onError?.(error);
+      library.update(itemId, { mediaState: 'failed', error: 'import_failed' });
+      return;
+    }
+
+    // The item is playable now; the subtitle job is queued independently
+    // (T10) so subtitle work can never block playback.
+    const ready = library.update(itemId, {
+      filePath: dest,
+      mediaState: 'ready',
+      mediaReadyAt: Date.now(),
+      subtitleState: 'searching',
+      error: null,
+    });
+    await announce(ready ?? item);
+  }
+
+  async function pollImports(): Promise<void> {
+    const items = library
+      .list()
+      .filter((item) => item.mediaState === 'importing' && item.downloadPath);
+    for (const item of items) {
+      await importDownload(item.id);
+    }
+  }
+
+  return { importDownload, pollImports };
+}

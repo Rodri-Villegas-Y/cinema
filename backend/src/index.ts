@@ -7,6 +7,8 @@ import { createTmdb } from './tmdb.js';
 import { createIndexer } from './indexer.js';
 import { createTorrentClient } from './torrent.js';
 import { createDownloads, startPoller } from './downloads.js';
+import { createImports } from './imports.js';
+import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
 import { createWsHub } from './ws.js';
 import { hasBuiltSpa } from './web.js';
@@ -43,8 +45,9 @@ const indexer = createIndexer({
   preferH264,
 });
 const hub = createWsHub();
+const library = createLibrary(db);
 const downloads = createDownloads({
-  library: createLibrary(db),
+  library,
   indexer,
   torrent: createTorrentClient({
     baseUrl: config.QBITTORRENT_URL,
@@ -59,6 +62,20 @@ const downloads = createDownloads({
     console.error('download error:', error);
   },
 });
+const imports = createImports({
+  library,
+  dataDir: config.DATA_DIR,
+  // Without an API key Jellyfin stays unmanaged: the media library still
+  // exists, Jellyfin just finds the files on its own next scan.
+  jellyfin: config.JELLYFIN_API_KEY
+    ? createJellyfin({
+        baseUrl: config.JELLYFIN_URL,
+        apiKey: config.JELLYFIN_API_KEY,
+      })
+    : undefined,
+  onWarning: (message) => console.warn('import warning:', message),
+  onError: (error) => console.error('import error:', error),
+});
 const app = buildApp({
   auth,
   db,
@@ -71,10 +88,12 @@ const app = buildApp({
   webDistDir: config.WEB_DIST_DIR,
 });
 
-// The poller is started here, never inside `buildApp`, so tests stay quiet.
+// The pollers are started here, never inside `buildApp`, so tests stay quiet.
 let stopPolling: (() => void) | null = null;
+let stopImportPolling: (() => void) | null = null;
 app.addHook('onClose', async () => {
   stopPolling?.();
+  stopImportPolling?.();
 });
 
 if (!hasBuiltSpa(config.WEB_DIST_DIR)) {
@@ -93,6 +112,13 @@ app
       config.DOWNLOAD_POLL_MS,
       (error) => {
         console.error('download poll failed:', error);
+      },
+    );
+    stopImportPolling = startPoller(
+      () => imports.pollImports(),
+      config.DOWNLOAD_POLL_MS,
+      (error) => {
+        console.error('import poll failed:', error);
       },
     );
   })
