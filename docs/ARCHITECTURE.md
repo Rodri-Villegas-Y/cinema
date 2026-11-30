@@ -39,7 +39,7 @@ indexer plumbing, VPN) are assembled.
                  │          Smart TV browser         │
                  │  talks ONLY to the Cinema Backend │
                  └────────────────┬─────────────────┘
-                                  │ LAN, HTTP :8080 (only exposed port)
+                                  │ LAN, HTTP :8082 (only exposed port; configurable)
    ┌──────────────────────────────┴───────────────────────────────┐
    │                     HOME SERVER (Docker)                      │
    │                                                              │

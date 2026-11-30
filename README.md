@@ -77,7 +77,8 @@ tools/     dev tools (tv-probe: Smart TV browser capability probe)
    etc.). See `env.example` for every variable and where to get it.
 2. `docker compose up` — brings up gluetun, qBittorrent, Prowlarr, Jellyfin,
    the subtitle worker and the Cinema backend.
-3. Open `http://<your-server-ip>:8080` in the TV's browser.
+3. Open `http://<your-server-ip>:8082` in the TV's browser (the port is
+   `APP_PORT` in your env file; 8080 is already used by other services).
 
 Requirements: Docker with Docker Compose, a free TMDB API key, and a VPN
 subscription (recommended). A GPU is optional — the stack degrades to
