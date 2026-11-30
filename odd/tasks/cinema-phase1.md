@@ -47,7 +47,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | ID | Task | Specs | Route | Risk | Status | Commit |
 |---|---|---|---|---|---|---|
 | T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore`, `env.example` (no leading dot — safety guard blocks `.env*` paths), lint/format/test tooling | S8 | inline | none | done | `83483a5` |
-| T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` volume (`torrents/`, `media/movies/`); optional GPU override file; only backend port published. Verify: stack up, qBittorrent has no route when VPN is down | S3, S8 | inline | item 2, 5 | pending | — |
+| T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` tree (`torrents/`, `media/`, per-service config dirs); optional GPU override file; localhost-only setup ports, backend is the only LAN port. Verify: `docker compose config` (base + gpu) ✓; runtime kill-switch test deferred to T16 (needs VPN creds) | S3, S8 | inline | item 2, 5 | done | `4421c66` |
 | T3 | Backend skeleton (Node.js): config validation, SQLite + migrations, single-admin auth with session cookie on every route, health endpoint, WebSocket channel, test setup | S3, S8 | inline | item 2 | pending | — |
 | T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | inline | none | pending | — |
 | T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
@@ -99,3 +99,10 @@ commit for native review. Push / PR / merge are the user's decisions.
 - **L7** — T1 execution: env template named `env.example` (no leading dot)
   because the repo safety guard blocks any `.env*` path; content is empty
   placeholders only.
+- **L8** — T2 execution: docker compose validated with `docker compose
+  config` (base and +gpu override). qBittorrent uses `network_mode:
+  service:gluetun` (kill-switch) and is reached by the backend at
+  `http://gluetun:8080`. Setup ports (Jellyfin 8096, Prowlarr 9696,
+  qBittorrent 8080) bound to 127.0.0.1 only. gluetun env vars use its
+  canonical names (OPENVPN_USER/PASSWORD, WIREGUARD_PRIVATE_KEY/ADDRESSES).
+  Runtime kill-switch test deferred to T16 — needs user VPN creds in `.env`.
