@@ -27,6 +27,7 @@ import {
   type LibraryStore,
 } from '../library.js';
 import type { RequireAuth } from '../auth-plugin.js';
+import type { Downloads } from '../downloads.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
 const MAX_CANDIDATES = 20;
@@ -39,6 +40,8 @@ export interface LibraryOptions {
   defaultProfile?: QualityProfile;
   /** From config: no hardware transcoder → prefer H.264. */
   preferH264?: boolean;
+  /** qBittorrent orchestrator; absent in API-only tests. */
+  downloads?: Downloads;
 }
 
 const AvailabilityQuery = z.object({
@@ -196,11 +199,6 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       return { item: itemDto(notFound) };
     }
 
-    /*
-     * TODO(T7): hand `selected` (downloadUrl / infoHash) to the qBittorrent
-     * service, which adds it paused, runs the file-list safety check and moves
-     * the item to `downloading` (or `rejected` + the next candidate).
-     */
     const updated =
       library.update(item.id, {
         mediaState: 'searching',
@@ -209,6 +207,15 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         selectedQuality: qualityLabel(selected.release),
         error: null,
       }) ?? item;
+
+    // Fire-and-forget: adding the torrent and checking its file list takes
+    // seconds, the HTTP response must not wait for it. Progress arrives over
+    // the WebSocket channel while the item advances to `downloading`.
+    if (options.downloads) {
+      void options.downloads.startDownload(updated.id).catch((error) => {
+        console.error(`download start failed for item ${updated.id}`, error);
+      });
+    }
 
     return { item: itemDto(updated), selected: candidateDto(selected) };
   });

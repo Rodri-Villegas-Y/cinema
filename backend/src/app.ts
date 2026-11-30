@@ -7,7 +7,9 @@ import { catalogRoutes } from './routes/catalog.js';
 import { libraryRoutes } from './routes/library.js';
 import { createLibrary } from './library.js';
 import { registerWebApp } from './web.js';
+import { createWsHub, type WsHub } from './ws.js';
 import type { Db } from './db.js';
+import type { Downloads } from './downloads.js';
 import type { Indexer } from './indexer.js';
 import type { QualityProfile } from './quality.js';
 import type { Tmdb } from './tmdb.js';
@@ -22,6 +24,10 @@ export interface AppOptions {
   indexer?: Indexer;
   /** Default quality profile for new requests (config, `auto`). */
   defaultProfile?: QualityProfile;
+  /** Download orchestrator: enqueued after a release is selected (T7). */
+  downloads?: Downloads;
+  /** WebSocket hub; the app creates one when omitted. */
+  hub?: WsHub;
   /** No hardware transcoder → the profiles prefer H.264 releases. */
   preferH264?: boolean;
   /**
@@ -38,6 +44,8 @@ export function buildApp({
   tmdb,
   indexer,
   defaultProfile,
+  downloads,
+  hub = createWsHub(),
   preferH264,
   webDistDir,
 }: AppOptions): FastifyInstance {
@@ -101,10 +109,11 @@ export function buildApp({
       requireAuth: createRequireAuth(auth),
       defaultProfile,
       preferH264,
+      downloads,
     });
   }
 
-  // --- authenticated WebSocket channel (progress events arrive in T6/T7) ---
+  // --- authenticated WebSocket channel (download progress events) ---------
   app.get('/ws', { websocket: true }, (socket, req) => {
     const cookies = parseCookies(req.headers.cookie);
     const token = cookies[SESSION_COOKIE];
@@ -112,7 +121,7 @@ export function buildApp({
       socket.close(1008, 'unauthorized');
       return;
     }
-    // Placeholder: the channel stays open; producers will broadcast to it.
+    hub.add(socket);
     socket.on('message', () => {});
   });
 

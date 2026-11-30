@@ -32,6 +32,10 @@ const EnvSchema = z.object({
   QBITTORRENT_URL: z.string().url().default('http://gluetun:8080'),
   QBITTORRENT_USERNAME: z.string().default('admin'),
   QBITTORRENT_PASSWORD: z.string().optional(),
+  /** Download progress poll interval (T7); 5 s is plenty for a TV UI. */
+  DOWNLOAD_POLL_MS: z.coerce.number().int().min(250).default(5000),
+  /** No progress / no metadata within this window → try the next candidate. */
+  TORRENT_STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(600000),
   PROWLARR_URL: z.string().url().default('http://prowlarr:9696'),
   PROWLARR_API_KEY: z.string().optional(),
   /**

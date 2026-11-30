@@ -48,6 +48,13 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_items_tmdb ON items (tmdb_id, media_type);
     `,
   },
+  {
+    version: 3,
+    name: 'item_download_path',
+    sql: `
+      ALTER TABLE items ADD COLUMN download_path TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

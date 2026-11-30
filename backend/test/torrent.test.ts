@@ -1,0 +1,301 @@
+import { describe, it, expect } from 'vitest';
+import {
+  QbtError,
+  createTorrentClient,
+  type TorrentFetch,
+} from '../src/torrent.js';
+
+const BASE = 'https://qbt.test';
+
+interface Call {
+  url: URL;
+  method: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+type Handler = (call: Call, index: number) => Response | Promise<Response>;
+
+function response(body: string, init: ResponseInit = {}): Response {
+  return new Response(body, init);
+}
+
+function json(body: unknown, init: ResponseInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
+  });
+}
+
+function loginOk(sid = 'sess-1'): Response {
+  return response('Ok.', {
+    status: 200,
+    headers: { 'set-cookie': `SID=${sid}; HttpOnly; Path=/` },
+  });
+}
+
+function asForm(body: unknown): URLSearchParams {
+  return body instanceof URLSearchParams
+    ? body
+    : new URLSearchParams(String(body ?? ''));
+}
+
+function asMultipart(body: unknown): FormData {
+  if (!(body instanceof FormData)) {
+    throw new Error(`expected FormData, got ${typeof body}`);
+  }
+  return body;
+}
+
+function createFetch(handler: Handler) {
+  const calls: Call[] = [];
+  const fetchImpl: TorrentFetch = async (input, init) => {
+    const call: Call = {
+      url: new URL(input),
+      method: init?.method ?? 'GET',
+      headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+      body: init?.body,
+    };
+    calls.push(call);
+    return handler(call, calls.length - 1);
+  };
+  return { calls, fetchImpl };
+}
+
+function client(fetchImpl: TorrentFetch) {
+  return createTorrentClient({
+    baseUrl: BASE,
+    username: 'admin',
+    password: 'secret',
+    fetch: fetchImpl,
+  });
+}
+
+const RAW_INFO = [
+  {
+    hash: 'aaa111',
+    name: 'Movie.2024.1080p',
+    state: 'downloading',
+    progress: 0.42,
+    size: 4 * 1024 ** 3,
+    save_path: '/data/torrents',
+    content_path: '/data/torrents/Movie.2024.1080p',
+    category: 'movies',
+    ratio: 0.1,
+    eta: 120,
+  },
+];
+
+describe('qBittorrent client auth', () => {
+  it('logs in once and reuses the SID cookie', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return json(RAW_INFO);
+    });
+    const torrent = client(fetchImpl);
+
+    await torrent.info();
+    await torrent.info();
+
+    const logins = calls.filter((c) => c.url.pathname === '/api/v2/auth/login');
+    expect(logins).toHaveLength(1);
+    const login = asForm(logins[0].body);
+    expect(login.get('username')).toBe('admin');
+    expect(login.get('password')).toBe('secret');
+
+    const infoCalls = calls.filter(
+      (c) => c.url.pathname === '/api/v2/torrents/info',
+    );
+    expect(infoCalls).toHaveLength(2);
+    expect(infoCalls[0].headers.cookie).toBe('SID=sess-1');
+  });
+
+  it('re-logs in and retries once after a 403', async () => {
+    let logins = 0;
+    let infoCalls = 0;
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') {
+        logins += 1;
+        return loginOk(`sess-${logins}`);
+      }
+      infoCalls += 1;
+      if (infoCalls === 1) return response('Forbidden', { status: 403 });
+      return json(RAW_INFO);
+    });
+    const torrent = client(fetchImpl);
+
+    const infos = await torrent.info();
+
+    expect(infos).toHaveLength(1);
+    expect(logins).toBe(2);
+    expect(calls.at(-1)?.headers.cookie).toBe('SID=sess-2');
+  });
+
+  it('throws a QbtError when the login answer is not Ok.', async () => {
+    const { fetchImpl } = createFetch(() =>
+      response('Fails.', { status: 200 }),
+    );
+    const torrent = client(fetchImpl);
+
+    await expect(torrent.info()).rejects.toBeInstanceOf(QbtError);
+  });
+
+  it('wraps a non-2xx answer as a typed QbtError', async () => {
+    const { fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return response('boom', { status: 500 });
+    });
+    const torrent = client(fetchImpl);
+
+    const error = await torrent.info().catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(QbtError);
+    expect((error as QbtError).status).toBe(500);
+    expect((error as QbtError).name).toBe('QbtError');
+  });
+});
+
+describe('qBittorrent client torrents', () => {
+  it('adds a magnet paused with save path and category', async () => {
+    const infoHash = 'a'.repeat(40);
+    const magnet = `magnet:?xt=urn:btih:${infoHash}&dn=Movie.2024.1080p`;
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      if (call.url.pathname === '/api/v2/torrents/add') {
+        return response('Ok.', { status: 200 });
+      }
+      return json([]);
+    });
+    const torrent = client(fetchImpl);
+
+    const hash = await torrent.addTorrent({
+      source: magnet,
+      paused: true,
+      savePath: '/data/torrents',
+      category: 'movies',
+    });
+
+    expect(hash).toBe(infoHash);
+    const add = calls.find((c) => c.url.pathname === '/api/v2/torrents/add');
+    expect(add?.method).toBe('POST');
+    const form = asMultipart(add?.body);
+    expect(form.get('urls')).toBe(magnet);
+    expect(form.get('paused')).toBe('true');
+    expect(form.get('savepath')).toBe('/data/torrents');
+    expect(form.get('category')).toBe('movies');
+    // A magnet never needs the pre-add listing.
+    expect(
+      calls.filter((c) => c.url.pathname === '/api/v2/torrents/info'),
+    ).toHaveLength(0);
+  });
+
+  it('returns an explicit info hash without an extra lookup', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return response('Ok.', { status: 200 });
+    });
+    const torrent = client(fetchImpl);
+
+    const hash = await torrent.addTorrent({
+      source: 'https://indexer.test/dl/1.torrent',
+      infoHash: 'bbb222',
+    });
+
+    expect(hash).toBe('bbb222');
+    expect(
+      calls.filter((c) => c.url.pathname === '/api/v2/torrents/info'),
+    ).toHaveLength(0);
+  });
+
+  it('finds the new hash by diffing the list for a .torrent URL', async () => {
+    let added = false;
+    const { fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      if (call.url.pathname === '/api/v2/torrents/add') {
+        added = true;
+        return response('Ok.', { status: 200 });
+      }
+      return json(
+        added
+          ? [{ ...RAW_INFO[0], hash: 'ccc333' }]
+          : [{ ...RAW_INFO[0], hash: 'old999' }],
+      );
+    });
+    const torrent = client(fetchImpl);
+
+    const hash = await torrent.addTorrent({
+      source: 'https://indexer.test/dl/1.torrent',
+    });
+    expect(hash).toBe('ccc333');
+  });
+
+  it('maps torrents/info to the fields the orchestrator needs', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return json(RAW_INFO);
+    });
+    const torrent = client(fetchImpl);
+
+    const infos = await torrent.info(['aaa111', 'bbb222']);
+
+    expect(infos).toEqual([
+      {
+        hash: 'aaa111',
+        name: 'Movie.2024.1080p',
+        state: 'downloading',
+        progress: 0.42,
+        size: 4 * 1024 ** 3,
+        save_path: '/data/torrents',
+        content_path: '/data/torrents/Movie.2024.1080p',
+        category: 'movies',
+      },
+    ]);
+    const info = calls.find((c) => c.url.pathname === '/api/v2/torrents/info');
+    expect(info?.url.searchParams.get('hashes')).toBe('aaa111|bbb222');
+  });
+
+  it('maps torrents/files and sends the hash', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return json([
+        { name: 'Movie.2024.mkv', size: 4 * 1024 ** 3, priority: 1 },
+        { name: 'setup.exe', size: 1024, priority: 1 },
+      ]);
+    });
+    const torrent = client(fetchImpl);
+
+    const files = await torrent.files('aaa111');
+
+    expect(files).toEqual([
+      { name: 'Movie.2024.mkv', size: 4 * 1024 ** 3 },
+      { name: 'setup.exe', size: 1024 },
+    ]);
+    const call = calls.find((c) => c.url.pathname === '/api/v2/torrents/files');
+    expect(call?.url.searchParams.get('hash')).toBe('aaa111');
+  });
+
+  it('starts, stops and deletes torrents with form bodies', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return response('', { status: 200 });
+    });
+    const torrent = client(fetchImpl);
+
+    await torrent.start(['aaa111', 'bbb222']);
+    await torrent.stop('aaa111');
+    await torrent.delete('aaa111', true);
+
+    const start = calls.find(
+      (c) => c.url.pathname === '/api/v2/torrents/start',
+    );
+    expect(start?.method).toBe('POST');
+    expect(asForm(start?.body).get('hashes')).toBe('aaa111|bbb222');
+
+    const stop = calls.find((c) => c.url.pathname === '/api/v2/torrents/stop');
+    expect(asForm(stop?.body).get('hashes')).toBe('aaa111');
+
+    const del = calls.find((c) => c.url.pathname === '/api/v2/torrents/delete');
+    const deleteForm = asForm(del?.body);
+    expect(deleteForm.get('hashes')).toBe('aaa111');
+    expect(deleteForm.get('deleteFiles')).toBe('true');
+  });
+});

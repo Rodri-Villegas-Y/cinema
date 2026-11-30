@@ -48,6 +48,8 @@ export interface LibraryItem {
   selectedTitle: string | null;
   selectedInfoHash: string | null;
   selectedQuality: string | null;
+  /** Absolute path of the completed download (torrent content). */
+  downloadPath: string | null;
   filePath: string | null;
   mediaReadyAt: number | null;
   error: string | null;
@@ -71,6 +73,7 @@ export interface UpdateItemInput {
   selectedTitle?: string | null;
   selectedInfoHash?: string | null;
   selectedQuality?: string | null;
+  downloadPath?: string | null;
   filePath?: string | null;
   mediaReadyAt?: number | null;
   error?: string | null;
@@ -97,6 +100,7 @@ interface ItemRow {
   selected_title: string | null;
   selected_info_hash: string | null;
   selected_quality: string | null;
+  download_path: string | null;
   file_path: string | null;
   media_ready_at: number | null;
   error: string | null;
@@ -112,6 +116,7 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   selectedTitle: 'selected_title',
   selectedInfoHash: 'selected_info_hash',
   selectedQuality: 'selected_quality',
+  downloadPath: 'download_path',
   filePath: 'file_path',
   mediaReadyAt: 'media_ready_at',
   error: 'error',
@@ -131,6 +136,7 @@ function mapRow(row: ItemRow): LibraryItem {
     selectedTitle: row.selected_title,
     selectedInfoHash: row.selected_info_hash,
     selectedQuality: row.selected_quality,
+    downloadPath: row.download_path,
     filePath: row.file_path,
     mediaReadyAt: row.media_ready_at,
     error: row.error,

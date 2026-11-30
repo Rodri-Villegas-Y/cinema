@@ -5,6 +5,7 @@ import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createTmdb, type FetchLike } from '../src/tmdb.js';
 import { createIndexer, type IndexerFetch } from '../src/indexer.js';
+import type { Downloads } from '../src/downloads.js';
 
 const TMDB_BASE = 'https://tmdb.test/3';
 const PROWLARR_BASE = 'https://prowlarr.test';
@@ -96,6 +97,7 @@ let db: Database.Database;
 let calls: URL[];
 let headers: Record<string, string>[];
 let respond: Responder;
+let downloadsStarted: number[];
 let app: ReturnType<typeof buildApp>;
 
 async function buildTestApp(): Promise<void> {
@@ -104,6 +106,7 @@ async function buildTestApp(): Promise<void> {
   calls = [];
   headers = [];
   respond = defaultResponder;
+  downloadsStarted = [];
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
     const url = new URL(input);
@@ -132,6 +135,12 @@ async function buildTestApp(): Promise<void> {
     }),
     defaultProfile: 'auto',
     preferH264: true,
+    downloads: {
+      startDownload: async (itemId: number) => {
+        downloadsStarted.push(itemId);
+      },
+      pollDownloads: async () => {},
+    } satisfies Downloads,
   });
   await app.ready();
 }
@@ -192,7 +201,7 @@ describe('items migration', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3]);
 
     fresh
       .prepare(
@@ -208,6 +217,7 @@ describe('items migration', () => {
       quality_profile: 'auto',
       year: null,
       selected_title: null,
+      download_path: null,
     });
 
     fresh.close();
@@ -356,6 +366,23 @@ describe('POST /api/library/request', () => {
       selected_quality: '1080p WEB-DL H.264',
       file_path: null,
     });
+  });
+
+  it('enqueues the download once a release is selected', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    expect(res.statusCode).toBe(200);
+    expect(downloadsStarted).toEqual([res.json().item.id]);
+  });
+
+  it('does not enqueue a download when nothing was found', async () => {
+    respond = (url) =>
+      url.pathname === '/api/v1/search'
+        ? { body: [CAM] }
+        : defaultResponder(url);
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    expect(res.statusCode).toBe(200);
+    expect(downloadsStarted).toEqual([]);
   });
 
   it('lists persisted items for the library screen', async () => {
