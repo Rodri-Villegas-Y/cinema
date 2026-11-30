@@ -1,0 +1,350 @@
+# Cinema — Architecture (Phase 1: Web)
+
+Self-hosted, Netflix-style web app for browsing, downloading and watching
+movies via torrents, with automatic subtitle synchronization, translation and
+generation.
+
+**Phase 1 delivery target: 100% web.** The app is served from a home PC and
+opened in the Smart TV's built-in browser. No TV app installation, no third-
+party TV apps. The same frontend can be re-packaged later (Tizen `.wgt`) if a
+home-screen icon is ever wanted; that is explicitly out of scope for phase 1.
+
+> **Legal notice.** This project is a tool. Users are responsible for
+> complying with the copyright law of their jurisdiction and for only
+> downloading content they have the right to obtain. The README must carry
+> this disclaimer and the TMDB attribution required by the TMDB API terms.
+
+## Route: Hybrid
+
+A custom web UI and orchestration backend, with proven engines doing the
+heavy lifting underneath:
+
+- **Jellyfin** — playback engine (probe, remux, transcode to HLS). We do not
+  reinvent the media server.
+- **qBittorrent** — torrent client, driven through its Web API.
+- **Prowlarr** — indexer aggregation (Torznab, public + private).
+- **gluetun** — VPN tunnel; qBittorrent's only route to the internet.
+- **Subtitle worker** — Python service running alass, ffsubsync,
+  faster-whisper and the translation step.
+
+Rationale: the differentiating value (catalog UX, on-demand download flow,
+subtitle pipeline for poorly-subtitled content such as Korean cinema) is
+custom; the commodity parts (codec negotiation, transcoding, torrent engine,
+indexer plumbing, VPN) are assembled.
+
+## System overview
+
+```
+                 ┌──────────────────────────────────┐
+                 │          Smart TV browser         │
+                 │  talks ONLY to the Cinema Backend │
+                 └────────────────┬─────────────────┘
+                                  │ LAN, HTTP :8080 (only exposed port)
+   ┌──────────────────────────────┴───────────────────────────────┐
+   │                     HOME SERVER (Docker)                      │
+   │                                                              │
+   │  ┌────────────────────────────────────────────────────────┐  │
+   │  │ Cinema Backend (Node.js)                                │  │
+   │  │  serves SPA · API · WebSocket · auth                    │  │
+   │  │  proxies HLS from Jellyfin · serves WebVTT subtitles    │  │
+   │  └──┬──────────────┬──────────────┬──────────────┬────────┘  │
+   │     │ internal     │ internal     │ internal     │ job queue │
+   │  ┌──▼──────┐  ┌────▼──────┐  ┌────▼─────┐  ┌─────▼────────┐  │
+   │  │Jellyfin │  │qBittorrent│  │ Prowlarr │  │Subtitle worker│ │
+   │  │ (GPU)   │  │ via       │  │          │  │ Python (GPU)  │ │
+   │  └──┬──────┘  │ gluetun   │  └──────────┘  └─────┬────────┘  │
+   │     │         └────┬──────┘                      │           │
+   │     │              │ downloads/                   │           │
+   │  ┌──▼──────────────▼──────────────────────────────▼────────┐ │
+   │  │ /data  (ONE volume, so hardlinks work)                  │ │
+   │  │   torrents/<release name>/...        ← qBittorrent      │ │
+   │  │   media/movies/Hope (2026) [tmdbid-N]/                  │ │
+   │  │       Hope (2026).mkv   ← hardlink created by import    │ │
+   │  │       Hope (2026).es.srt                                │ │
+   │  └─────────────────────────────────────────────────────────┘ │
+   └──────────────────────────────────────────────────────────────┘
+        Internet: TMDB · OpenSubtitles/subdl · indexers (via Prowlarr)
+                  torrent swarms (ONLY through gluetun VPN)
+```
+
+Only the Cinema Backend port is published. Jellyfin, qBittorrent, Prowlarr
+and the worker live on the internal Docker network.
+
+## Components
+
+### 1. Frontend SPA (served by the Cinema Backend)
+
+**Pointer-first UI**, designed for a TV remote driving a mouse-like cursor:
+large hit targets, hover = focus highlight, click = select, rows scrolled
+with the wheel events the browser generates at screen edges. Arrow-key
+handling is kept as a progressive enhancement (PC keyboards, phase-2 native
+clients), never as the only way to navigate.
+
+**Validated on the reference TV** (`tools/tv-probe`, Samsung 2025,
+Tizen 9.0, SamsungBrowser 8.0 / Chrome 120, remote TM2350E):
+
+- the remote's arrows move a **pointer**; **zero key events** reach the
+  page. Clicks (`mousedown/mouseup/click`) and `wheel` events do;
+- modern JS works (async/await, optional chaining, fetch, WebSocket); a
+  current build target (≈ Chrome 120) is fine for this TV — older TVs may
+  need a lower target, so keep the target configurable;
+- MSE reports support for H.264 (High 5.1), **HEVC Main and Main10**, AV1,
+  VP9, AAC, **AC3 and E-AC3**, Opus; `video/x-matroska` is not playable.
+  Consequence: on this TV most releases (H.264 *or* HEVC, AAC/AC3) can be
+  **remuxed** to fMP4 HLS without video transcode; only DTS/TrueHD audio
+  needs an audio transcode. `isTypeSupported` is a claim, not proof:
+  confirm with real HEVC 10-bit playback before relying on it.
+- viewport 1536×749 CSS px (devicePixelRatio 1.25 on a 1080p panel):
+  design for that size, not 1920×1080.
+
+Screens:
+
+- **Dashboard** — "New on digital" (TMDB discover with
+  `with_release_type=4`, i.e. digital releases — this is what actually
+  exists on indexers; theatrical "now playing" would surface mostly cams),
+  trending, and the user's library.
+- **Browse** — genres, origin country (e.g. Korean thriller: TMDB
+  `with_origin_country=KR&with_genres=53`), search. **Phase 1 lists movies
+  only**; series appear in phase 1.5.
+- **Detail** — metadata + "Available to download". Availability is checked
+  **only here, on demand**, never for every card in a list: indexers
+  rate-limit and ban aggressive clients.
+- **Library** — items with independent media and subtitle status, play
+  button as soon as the media is ready.
+- **Player** — `hls.js` (native HLS where available) consuming the HLS
+  stream proxied by the backend; subtitle tracks loaded as WebVTT from the
+  backend; offset correction (±0.5 s steps) persisted per file.
+
+### 2. Cinema Backend (own code — Node.js)
+
+The orchestrator and the **only** component the client talks to.
+
+- **Auth** — single admin password (phase 1) with session cookie; all API,
+  stream and subtitle routes require it. Prevents anyone on the LAN (or the
+  internet, if a user port-forwards) from triggering downloads.
+- **TMDB service** — proxy + cache for catalog and metadata.
+- **Library database (SQLite)** — every item has **two independent state
+  machines**, so subtitles never block playback:
+  - media: `requested → searching → downloading → importing → ready`
+    (plus `no-torrent-found`, `stalled`, `rejected`, `failed`)
+  - subtitles: `pending → searching → syncing → translating → generating →
+    ready` (plus `none`, `failed`); stages are skipped when not needed.
+- **Indexer service** — Prowlarr search by TMDB/IMDb id and title; returns
+  candidates with seeders, size, codecs, source group. Results are cached
+  briefly; per-indexer rate limits are respected.
+- **Torrent service** — qBittorrent Web API:
+  - **pre-download safety check:** add the magnet paused, wait for
+    metadata, inspect the file list; reject (state `rejected`, try the next
+    candidate) if there is no main video file, or if it contains
+    executables (`.exe`, `.lnk`, `.bat`, `.scr`…) or password-protected
+    archives. New releases attract fakes.
+  - **stall handling:** no progress / no seeders within a timeout → try the
+    next candidate (bounded), then `stalled`.
+  - progress events to the frontend over WebSocket.
+- **Import service** — on completion: pick the main video (largest video
+  file, ignore `sample`, extras), **hardlink** it into
+  `media/movies/<Title> (<Year>) [tmdbid-<id>]/<Title> (<Year>).<ext>`
+  (the `tmdbid` tag forces a correct Jellyfin match; the hardlink lets the
+  torrent keep seeding without duplicating disk space), then trigger a
+  Jellyfin library scan via API and **poll** until the item appears.
+  Media state becomes `ready`; the subtitle job is enqueued.
+- **Playback service**
+  - the frontend reports its capabilities
+    (`MediaSource.isTypeSupported(...)`, `canPlayType(...)` for H.264
+    profiles/levels, HEVC, AAC, AC3…);
+  - the backend builds a Jellyfin **DeviceProfile** from them and calls
+    `PlaybackInfo`, so Jellyfin decides remux vs transcode for *this* TV;
+  - the backend **proxies** the resulting HLS playlist/segments, so the
+    Jellyfin token never reaches the browser and there is no CORS issue;
+  - subtitles are **not** burned in and **not** served by Jellyfin: the
+    backend converts the `.srt` to WebVTT, applies the user's stored offset
+    and serves it as a side track. This avoids a forced full video
+    transcode and makes offset correction possible.
+- **Capability service** — reads (and on first run, configures) Jellyfin's
+  hardware-acceleration settings through its API, and reads the subtitle
+  worker's reported device (CUDA or CPU). Hardware detection lives where
+  the work runs — not in the backend's own container. Exposed at
+  `/api/capabilities`.
+- **Storage service** — disk usage shown in the UI; configurable minimum
+  free space (new downloads refused below it); manual delete removes media,
+  subtitles and the torrent. Optional auto-cleanup of watched items in a
+  later phase.
+
+### 3. Subtitle worker (own code — Python)
+
+Separate container; the tools it uses (alass, ffsubsync, faster-whisper,
+translation models) are Python/Rust, not Node. Consumes jobs from the
+backend's queue (SQLite-backed table polled by the worker, or Redis if
+needed later) and reports stage progress back. See *Subtitle pipeline*.
+
+### 4. Jellyfin (stock image)
+
+- Library root: `/data/media/movies`. Realtime file monitoring is **not**
+  relied on (it does not work across some Docker/WSL2 mounts); the import
+  service always triggers an explicit scan.
+- Does codec negotiation from the DeviceProfile the backend sends: remux to
+  HLS when codecs are browser-compatible, transcode otherwise.
+- Hardware transcode (NVENC / QSV / VAAPI) configured in Jellyfin itself.
+- Not exposed to the LAN in the default compose file. A self-hoster may
+  publish it to use Jellyfin's own UI as a fallback client.
+
+### 5. qBittorrent (stock image) + gluetun
+
+- qBittorrent uses gluetun's network namespace
+  (`network_mode: service:gluetun`): if the VPN drops, torrent traffic
+  stops (kill-switch). Running without a VPN is possible but must be an
+  explicit opt-in in `.env`, with a warning in the docs (your IP is visible
+  to every peer in the swarm).
+- Saves to `/data/torrents`. Seeding ratio configurable (default: seed to
+  1.0, then stop).
+
+### 6. Prowlarr (stock image)
+
+Aggregates public indexers and any private indexers the user adds behind
+one Torznab API. No per-indexer code in Cinema.
+
+## Quality profiles
+
+The decision "which torrent to pick" is a profile, not a hardcoded rule.
+
+**Always rejected:** cam / TS / telesync, H.264 **10-bit** (Hi10P — not
+playable by browsers), releases failing the safety check.
+
+- **Auto (default)** — prefer 1080p WEB-DL; size cap per resolution
+  (e.g. 1080p ≤ ~8 GB);
+  - **video:** prefer H.264 8-bit when no GPU transcoder is available
+    (remux only, near-zero CPU); allow HEVC when hardware transcode exists;
+  - **audio:** prefer AAC or AC3/E-AC3 ≤ 5.1; de-prioritize DTS / TrueHD /
+    Atmos-only tracks (they always force an audio transcode — cheap, but not
+    free, and pointless on TV speakers).
+- **Max quality** — best release regardless of codec/size.
+- **Minimal** — smallest healthy release.
+- **Manual** — show the candidate list, user picks.
+
+Profiles are user-editable; Auto's codec preference is derived from the
+capability service.
+
+**Clarification — "MKV" vs "direct play":** files stay on disk as
+downloaded (usually MKV). Browsers cannot play the MKV container, so even a
+fully compatible release is **remuxed** into HLS (stream copy, no quality
+loss, negligible CPU). "Transcode" means re-encoding and only happens when a
+codec is not supported by the client.
+
+## Subtitle pipeline (the differentiator)
+
+Runs in the subtitle worker per imported item. **The target language is
+configurable** (`SUBTITLE_LANGUAGES`, e.g. `es`; default from `.env`). It
+never blocks playback: the movie is watchable as soon as media is `ready`,
+and subtitles appear when their job completes.
+
+1. **Exact match** — OpenSubtitles by **file hash** (moviehash). A hash
+   match was made for this exact release: use it directly, no sync needed.
+2. **Search** — by IMDb/TMDB id and release name across OpenSubtitles and
+   other sources (e.g. subdl), target language first, then English.
+   **Quota-aware:** OpenSubtitles' API has a low daily download quota on
+   free accounts (verify current limits), so candidates are downloaded
+   **one at a time**, stopping at the first one that passes validation;
+   every downloaded file is cached.
+3. **Sync & validate**
+   - **alass** first: segment-based alignment, handles different cuts
+     (extra/removed scenes, ads) as well as constant offsets;
+   - **ffsubsync** as fallback for offset + framerate drift;
+   - **validation score (own metric):** overlap ratio between subtitle cues
+     and speech segments detected by VAD on the same audio. Tools' internal
+     scores are not comparable across candidates; this metric is. Below a
+     threshold → reject, try the next candidate.
+4. **Translate** — when only English (or another language) subtitles
+   exist: context-aware translation in batches of cues (not line by line),
+   preserving timings. Pluggable engine:
+   - default, free and local: an open model (e.g. NLLB, or an LLM through
+     Ollama) — required for an open-source project with no paid keys;
+   - optional: an external LLM API configured by the user.
+5. **Generate (last resort)** — nothing usable found:
+   - **faster-whisper** with **VAD filter enabled** (without it Whisper
+     hallucinates text over silence and music);
+   - model chosen by capability: `large-v3` int8 on GPUs with ≥ 6 GB VRAM
+     (best for Korean), `medium`/`small` on weaker GPUs or CPU;
+   - transcribe in the source language, then translate (step 4). Whisper's
+     built-in translation only targets English, so it is used as an
+     intermediate only when it helps;
+   - output marked as "auto-generated" in the UI.
+6. **Persist** — `<Title> (<Year>).<lang>.srt` next to the video (Jellyfin
+   can also use it as a fallback client). User offset corrections are stored
+   in the DB and applied when the backend serves WebVTT; files are never
+   mutated.
+
+**GPU sharing:** Whisper and Jellyfin's transcoder share one GPU. The worker
+pauses (or falls back to CPU) while a playback session that requires a
+transcode is active, and resumes afterwards. Playback always wins.
+
+Step 5 is the answer to "Korean movies never have subtitles": when the
+ecosystem has nothing, the system transcribes and translates.
+
+## Hardware capability tiers (why this works on a weak laptop)
+
+The repo is open source and self-hostable on very different machines. The
+design rule: **real-time work must be optional; slow hardware degrades, never
+breaks.**
+
+| Capability | GPU (NVENC/QSV + CUDA) | CPU-only laptop |
+|---|---|---|
+| Catalog / TMDB | instant | instant |
+| Download | network-bound | network-bound |
+| Playback, compatible codecs (H.264 8-bit + AAC/AC3) | remux to HLS, negligible | remux to HLS, negligible |
+| Playback, incompatible audio only (DTS/TrueHD) | audio transcode, cheap | audio transcode, cheap |
+| Playback, HEVC | hardware transcode, real-time | software transcode — may not be real-time; **avoided by Auto preferring H.264** |
+| Subtitle sync (alass/ffsubsync) | seconds | ~1 min |
+| Whisper generate | minutes (`large-v3` int8) | hours with a smaller model — queued, optional, can be disabled |
+
+The capability service picks the tier automatically; users can override it
+in settings.
+
+## Security model (phase 1)
+
+- Single published port (Cinema Backend); everything else is internal.
+- App-level authentication on every route, including streams and subtitles.
+- Secrets (TMDB key, OpenSubtitles credentials, VPN credentials, Jellyfin
+  API key, qBittorrent password) only in `.env`, never committed
+  (`env.example` documents them). The Jellyfin token never reaches the
+  browser.
+- Torrent traffic only through the VPN by default (kill-switch via
+  gluetun).
+- Pre-download file-list inspection rejects executable/archived fakes.
+- Not designed for internet exposure. Remote access, if wanted, should go
+  through a VPN such as Tailscale/WireGuard, not port-forwarding.
+
+## Deployment / distribution
+
+- **`docker compose up`** — backend (+ SPA), subtitle worker, Jellyfin,
+  qBittorrent, gluetun, Prowlarr; one `/data` volume; `.env` for keys and
+  paths.
+- GPU is optional (NVIDIA Container Toolkit for NVENC/CUDA, `/dev/dri` for
+  QSV/VAAPI); without it the stack runs in the CPU-only tier.
+- **Reference host: Linux.** Windows is supported through Docker Desktop
+  with WSL2, with caveats documented:
+  - keep `/data` **inside the WSL2 filesystem**, not on a bind-mounted
+    `C:\` path (slow I/O for large files, no file-change events, and
+    hardlinks fail across mounts);
+  - NVENC/CUDA inside WSL2 containers depends on the NVIDIA driver version;
+    if hardware transcode is unavailable, running Jellyfin natively on
+    Windows is a supported alternative.
+- macOS: CPU-only tier (no GPU passthrough to Docker).
+
+## Phase roadmap
+
+- **Phase 1 (this document)** — web client; movies only; configurable
+  subtitle language; Auto quality profile; VPN by default; docker compose.
+  TV remote input validated (pointer, no key events) — see Frontend.
+- **Phase 1.5** — series (season/episode model, season packs,
+  per-episode search and subtitles).
+- **Phase 2** — TV-native clients (Tizen `.wgt`, Android TV APK) reusing the
+  same frontend; DLNA fallback; multiple user profiles; automatic cleanup
+  of watched items.
+
+## Explicit non-goals (phase 1)
+
+- TV app installation / home-screen icons.
+- Series.
+- Public internet hosting or multi-tenant use — this is a home-server app.
+- Replacing Jellyfin's transcode engine with custom ffmpeg orchestration.
+- Checking torrent availability for whole catalog lists.

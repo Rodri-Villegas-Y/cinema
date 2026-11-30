@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cinema TV probe</title>
+<style>
+  body { margin: 0; padding: 24px 40px; background: #111; color: #eee;
+         font-family: Arial, sans-serif; font-size: 22px; }
+  h1 { font-size: 34px; margin: 0 0 8px; }
+  .hint { color: #aaa; margin-bottom: 18px; }
+  .grid { width: 900px; }
+  .card { display: inline-block; width: 260px; height: 90px; margin: 0 16px 16px 0;
+          background: #2a2a2a; border: 4px solid #2a2a2a; color: #eee;
+          font-size: 24px; line-height: 90px; text-align: center; outline: none; }
+  .card.focused { border-color: #e50914; background: #3a1214; }
+  .cols { overflow: hidden; }
+  .col { float: left; width: 48%; margin-right: 2%; }
+  #log { background: #000; padding: 10px; height: 360px; overflow: hidden;
+         font-family: monospace; font-size: 20px; }
+  #caps { background: #000; padding: 10px; height: 360px; overflow: auto;
+          font-family: monospace; font-size: 16px; white-space: pre-wrap; }
+  #status { color: #7c7; }
+</style>
+</head>
+<body>
+<h1>Cinema - TV remote probe</h1>
+<div class="hint">
+  Press on the remote: arrows, OK/Enter, Back, Play/Pause, numbers, colors.
+  If a red box moves with the arrows, keys work. If a mouse cursor appears, note it.
+  <span id="status"></span>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="cols">
+  <div class="col"><b>Events</b><div id="log"></div></div>
+  <div class="col"><b>Capabilities</b><div id="caps"></div></div>
+</div>
+
+<script>
+(function () {
+  var COLS = 3, CARDS = 6, focusIndex = 0, queue = [], sent = 0;
+  var grid = document.getElementById('grid');
+  var logEl = document.getElementById('log');
+  var lines = [];
+
+  for (var i = 0; i < CARDS; i++) {
+    var d = document.createElement('div');
+    d.className = 'card';
+    d.setAttribute('tabindex', '0');
+    d.innerHTML = 'Card ' + (i + 1);
+    grid.appendChild(d);
+  }
+  var cards = grid.getElementsByTagName('div');
+
+  function setFocus(i) {
+    if (i < 0 || i >= CARDS) return;
+    cards[focusIndex].className = 'card';
+    focusIndex = i;
+    cards[focusIndex].className = 'card focused';
+    try { cards[focusIndex].focus(); } catch (e) {}
+  }
+  setFocus(0);
+
+  function show(text) {
+    lines.unshift(text);
+    if (lines.length > 14) lines.length = 14;
+    logEl.innerHTML = lines.join('<br>').replace(/</g, '&lt;').replace(/&lt;br>/g, '<br>');
+  }
+
+  function record(type, data) {
+    data.type = type;
+    data.t = new Date().getTime();
+    queue.push(data);
+  }
+
+  function flush() {
+    if (!queue.length) return;
+    var batch = queue; queue = [];
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/log', true);
+    xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState === 4) {
+        if (xhr.status === 204) {
+          sent += batch.length;
+          document.getElementById('status').innerHTML = '[sent ' + sent + ']';
+        } else {
+          queue = batch.concat(queue);
+        }
+      }
+    };
+    xhr.send(JSON.stringify(batch));
+  }
+  setInterval(flush, 1000);
+
+  // Key events
+  function onKey(e) {
+    var info = { key: String(e.key), code: String(e.code), keyCode: e.keyCode, which: e.which };
+    show(e.type + ' key=' + info.key + ' code=' + info.code + ' keyCode=' + info.keyCode);
+    record(e.type, info);
+    if (e.type !== 'keydown') return;
+    var k = e.keyCode, moved = true;
+    if (k === 37) setFocus(focusIndex - 1);
+    else if (k === 39) setFocus(focusIndex + 1);
+    else if (k === 38) setFocus(focusIndex - COLS);
+    else if (k === 40) setFocus(focusIndex + COLS);
+    else moved = false;
+    if (moved && e.preventDefault) e.preventDefault();
+    if (k === 13) show('ENTER on Card ' + (focusIndex + 1));
+  }
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('keyup', onKey, true);
+
+  // Pointer / mouse events (throttled moves)
+  var moves = 0, lastMoveReport = 0;
+  document.addEventListener('mousemove', function (e) {
+    moves++;
+    var now = new Date().getTime();
+    if (now - lastMoveReport > 1000) {
+      lastMoveReport = now;
+      show('mousemove x=' + e.clientX + ' y=' + e.clientY + ' (total ' + moves + ')');
+      record('mousemove', { x: e.clientX, y: e.clientY, total: moves });
+    }
+  }, true);
+  var ptr = ['click', 'mousedown', 'mouseup', 'wheel', 'contextmenu'];
+  for (var p = 0; p < ptr.length; p++) {
+    (function (name) {
+      document.addEventListener(name, function (e) {
+        show(name + ' x=' + e.clientX + ' y=' + e.clientY);
+        record(name, { x: e.clientX, y: e.clientY, button: e.button });
+      }, true);
+    })(ptr[p]);
+  }
+  window.addEventListener('blur', function () { record('window-blur', {}); flush(); });
+  window.addEventListener('pagehide', function () { record('pagehide', {}); flush(); });
+
+  // Capabilities
+  function feature(src) { try { return !!eval(src); } catch (e) { return false; } }
+  var caps = {
+    userAgent: navigator.userAgent,
+    screen: screen.width + 'x' + screen.height,
+    viewport: window.innerWidth + 'x' + window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+    tizenObject: typeof window.tizen !== 'undefined',
+    webapisObject: typeof window.webapis !== 'undefined',
+    MediaSource: typeof window.MediaSource !== 'undefined',
+    ManagedMediaSource: typeof window.ManagedMediaSource !== 'undefined',
+    js: {
+      Promise: typeof window.Promise !== 'undefined',
+      fetch: typeof window.fetch !== 'undefined',
+      arrowFunctions: feature('(function(){ var f = () => 1; return f() === 1; })()'),
+      asyncAwait: feature('(function(){ eval("(async function(){ await 1; })"); return true; })()'),
+      optionalChaining: feature('(function(){ var o = {}; return o?.a === undefined; })()'),
+      WebSocket: typeof window.WebSocket !== 'undefined'
+    },
+    mse: {},
+    canPlayType: {}
+  };
+  var mseTypes = {
+    'h264-high-4.1': 'video/mp4; codecs="avc1.640029"',
+    'h264-high-5.1': 'video/mp4; codecs="avc1.640033"',
+    'h264-main': 'video/mp4; codecs="avc1.4d401f"',
+    'hevc-main': 'video/mp4; codecs="hvc1.1.6.L120.90"',
+    'hevc-main10': 'video/mp4; codecs="hvc1.2.4.L120.90"',
+    'av1': 'video/mp4; codecs="av01.0.08M.08"',
+    'vp9': 'video/webm; codecs="vp9"',
+    'aac': 'audio/mp4; codecs="mp4a.40.2"',
+    'ac3': 'audio/mp4; codecs="ac-3"',
+    'eac3': 'audio/mp4; codecs="ec-3"',
+    'opus': 'audio/webm; codecs="opus"'
+  };
+  var v = document.createElement('video');
+  for (var name in mseTypes) {
+    var type = mseTypes[name];
+    try { caps.mse[name] = caps.MediaSource ? MediaSource.isTypeSupported(type) : 'no-mse'; }
+    catch (e) { caps.mse[name] = 'error'; }
+    try { caps.canPlayType[name] = v.canPlayType(type) || 'no'; }
+    catch (e) { caps.canPlayType[name] = 'error'; }
+  }
+  try { caps.canPlayType['native-hls'] = v.canPlayType('application/vnd.apple.mpegurl') || 'no'; }
+  catch (e) { caps.canPlayType['native-hls'] = 'error'; }
+  try { caps.canPlayType['mkv'] = v.canPlayType('video/x-matroska') || 'no'; }
+  catch (e) { caps.canPlayType['mkv'] = 'error'; }
+
+  document.getElementById('caps').innerHTML =
+    JSON.stringify(caps, null, 2).replace(/</g, '&lt;');
+  record('capabilities', caps);
+  flush();
+})();
+</script>
+</body>
+</html>

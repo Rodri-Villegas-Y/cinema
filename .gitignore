@@ -1,0 +1,35 @@
+# Environment and secrets (never commit this file)
+.env
+.env.local
+.env.*.local
+
+# Runtime data (downloads, media library, database)
+/data/
+
+# Local device probe results (contains your TV's identifiers)
+tools/tv-probe/results.jsonl
+
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

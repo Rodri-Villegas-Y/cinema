@@ -1,0 +1,103 @@
+# Cinema — Phase 1 implementation plan
+
+Self-hosted, web-only (Smart TV browser) Netflix-style app: TMDB catalog →
+on-demand torrent download → subtitle pipeline → playback via Jellyfin.
+Design source of truth: `docs/ARCHITECTURE.md`. Workers read this file until
+`## Log` and that document before starting a task.
+
+## Specs
+
+- **S1 — Catalog.** "una app web estilo netflix o amazon prime, en onde en
+  primera instancia se pueda listar todas las peliculas y series que esten
+  disponibles para torrents". Phase 1 lists **movies only** (series = phase
+  1.5, per `docs/ARCHITECTURE.md`).
+- **S2 — Browse UX.** "una cosa del UI es que liste las peluculas nuevas,
+  filtre por genero, peliculas series". Example flow: "dashboard me muestras
+  las pelis nuevas, voy a categoria koreanas trhiller".
+- **S3 — On-demand download.** "esta disponible para descargar `Hope 2026`,
+  la solicito, como no existe en pc server busca el torrents descarga y busca
+  subtitulos". And: "el mismo sistema permite realizar la descargar desde en
+  backend torrent y subtitulos".
+- **S4 — Playable when ready.** "al descargar y tener los subtitulos quede
+  como disponible para reproducir". Per architecture: playback must not be
+  blocked by subtitle processing (independent states).
+- **S5 — Subtitles that fit.** "lo mas complicado siempre son las peliculas
+  koreanas que nunca hay subtitulos como se puede resolver alli?" and
+  "aveces los subtitulos son varios y no le hacen o esta desfasados como lo
+  resuelveria el sistema?". Resolution: search → sync/validate → translate →
+  generate (Whisper), per `docs/ARCHITECTURE.md` § Subtitle pipeline.
+- **S6 — Quality preference.** "ay mkv de 2gb 4gb 6gb etc como resuelve o
+  puede definir preferencia de calidad". Resolution: quality profiles
+  (Auto / Max / Minimal / Manual).
+- **S7 — Web client only.** "vale entonces en primera instancia que sea solo
+  WEB". Reference client: Samsung Tizen 9.0 browser, remote acts as a
+  **pointer** (no key events) — validated with `tools/tv-probe`.
+- **S8 — Open source, any hardware.** "que sucede si esta app lo utiliza otro
+  pc como un notebook mas limitado en hardware, esto en caso que otras
+  personas quieran utilizar esto, lo quiero dejar como repo abierto open
+  source". Resolution: docker compose distribution, capability tiers,
+  degrade-never-break.
+
+## Tasks
+
+Milestones: **M1** browse the catalog on the TV (T1–T5) · **M2** request →
+download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
+(T10–T14) · **M4** operations and release readiness (T15–T16).
+
+| ID | Task | Specs | Route | Risk | Status | Commit |
+|---|---|---|---|---|---|---|
+| T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore` (`.env`, `/data`, `tools/tv-probe/results.jsonl`), `env.example` (renamed from the conventional
+  `.env.example` — the repo safety guard blocks writing `.env*` paths),
+  lint/format/test tooling | S8 | inline | none | pending | — |
+| T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` volume (`torrents/`, `media/movies/`); optional GPU override file; only backend port published. Verify: stack up, qBittorrent has no route when VPN is down | S3, S8 | inline | item 2, 5 | pending | — |
+| T3 | Backend skeleton (Node.js): config validation, SQLite + migrations, single-admin auth with session cookie on every route, health endpoint, WebSocket channel, test setup | S3, S8 | inline | item 2 | pending | — |
+| T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | inline | none | pending | — |
+| T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
+| T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | inline | none | pending | — |
+| T7 | Torrent service: qBittorrent API; add paused → wait metadata → file-list safety check (no main video / executables / password archives → reject, next candidate); stall timeout → next candidate (bounded); media state machine; progress over WebSocket | S3 | inline | item 2 | pending | — |
+| T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | inline | none | pending | — |
+| T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | inline | item 2 | pending | — |
+| T10 | Subtitle worker skeleton (Python container, SQLite-backed job queue, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | inline | none | pending | — |
+| T11 | Subtitle search: OpenSubtitles hash-first, then id/release name; second source (subdl); target language from config; quota-aware one-at-a-time downloads; cache | S5 | worker candidate (parallel with T12) | none | pending | — |
+| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
+| T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
+| T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
+| T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
+| T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
+
+Commit policy: one Conventional Commit per task (≈400 authored lines max;
+split larger ones), on a feature branch. Tasks with a Risk item get their own
+commit for native review. Push / PR / merge are the user's decisions.
+
+## Log
+
+- **L1** (original request, verbatim): "es factible tener una app web estilo
+  netflix o amazon prime, en onde en primera instancia se pueda listar todas
+  las peliculas y series que esten disponibles para torrents. la gracia es el
+  listado sea acorde a lo que existe que faltible o de donde sacar estar
+  info. el fin es si existe para descargar, es que el mismo sistema permite
+  realizar la descargar desde en backend torrent y subtitulos y al y al
+  descargar y tener los subtitulos quede como disponible para reproducir,
+  como se puede reproducir un mkv que esta en un PC local que sirve la app,
+  la duda tecninca es quien reproduce la video o pelicula? la TV en su
+  navegador sejecutando la app local o el pc que esta sirviendo la app y que
+  descargo la pelicula?"
+- **L2** — Decisions: web-only phase 1; hybrid route (custom UI + backend,
+  Jellyfin/qBittorrent/Prowlarr underneath); open source; architecture
+  reviewed and corrected (`docs/ARCHITECTURE.md`).
+- **L3** — Evidence (`tools/tv-probe`, TV 192.168.1.123): Tizen 9.0,
+  SamsungBrowser 8.0 / Chrome 120, remote TM2350E. Zero key events, pointer
+  + click + wheel only. MSE claims H.264, HEVC Main/Main10, AV1, AAC, AC3,
+  E-AC3; MKV not playable. Viewport 1536×749 @ DPR 1.25.
+- **L4** — Reference server: Ryzen 7 5800X, 32 GB RAM, GTX 1660 Ti 6 GB,
+  Windows 10 Pro, LAN IP 192.168.1.91.
+- **L5** — User: "si apaga el servicio en puerto 8099, y crea el plan".
+  Probe server stopped; this plan created. Open decisions before T1:
+  license, backend/frontend stack.
+- **L6** — User decisions: license "AGPL-3.0 (recomendada)"; stack
+  "TypeScript: Fastify + React/Vite" → backend Node 22 + TypeScript +
+  Fastify + better-sqlite3 + vitest; web React + Vite + TypeScript +
+  hls.js; worker Python 3.12; `shared/` API types. T1 unblocked.
+- **L7** — T1 execution: env template named `env.example` (no leading dot)
+  because the repo safety guard blocks any `.env*` path; content is empty
+  placeholders only.
