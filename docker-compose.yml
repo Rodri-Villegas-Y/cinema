@@ -20,8 +20,8 @@ services:
     ports:
       # qBittorrent WebUI, localhost-only, for one-time setup (the backend
       # drives qBittorrent via API afterwards). Reach it at
-      # http://localhost:8080 on the server.
-      - "127.0.0.1:8080:8080"
+      # http://localhost:8081 on the server (8080 is the backend's port).
+      - "127.0.0.1:8081:8080"
     environment:
       - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-}
       - VPN_TYPE=${VPN_TYPE:-openvpn}
@@ -82,6 +82,49 @@ services:
     volumes:
       - ./data/jellyfin:/config
       - ./data/media:/media
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: cinema-backend
+    ports:
+      # The only LAN-facing port: the Smart TV browser talks here.
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      - APP_PORT=8080
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - DATA_DIR=/data
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+      - TMDB_API_BASE_URL=${TMDB_API_BASE_URL:-https://api.themoviedb.org/3}
+      - SUBTITLE_LANGUAGES=${SUBTITLE_LANGUAGES:-es}
+      - JELLYFIN_URL=${JELLYFIN_URL:-http://jellyfin:8096}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      - QBITTORRENT_URL=${QBITTORRENT_URL:-http://gluetun:8080}
+      - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
+      - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-}
+      - PROWLARR_URL=${PROWLARR_URL:-http://prowlarr:9696}
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
+    volumes:
+      # Single /data tree: SQLite db + torrents/ + media/ (same filesystem as
+      # qBittorrent's /downloads and Jellyfin's /media, so hardlinks work).
+      - ./data:/data
+    depends_on:
+      - jellyfin
+      - prowlarr
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
 # Path layout under ./data (ONE filesystem so hardlinks work across it):

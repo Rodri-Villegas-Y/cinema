@@ -1,0 +1,70 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Config } from './config.js';
+
+interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'sessions',
+    sql: `
+      CREATE TABLE sessions (
+        token TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+    `,
+  },
+];
+
+export type Db = Database.Database;
+
+/** Apply any pending migrations inside a single transaction. */
+export function migrate(db: Db): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at INTEGER NOT NULL
+    );
+  `);
+
+  const appliedRows = db
+    .prepare('SELECT version FROM schema_migrations')
+    .all() as { version: number }[];
+  const applied = new Set(appliedRows.map((r) => r.version));
+  const pending = MIGRATIONS.filter((m) => !applied.has(m.version));
+
+  if (pending.length === 0) return;
+
+  const apply = db.transaction((ms: Migration[]) => {
+    for (const m of ms) {
+      db.exec(m.sql);
+      db.prepare(
+        'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+      ).run(m.version, m.name, Date.now());
+    }
+  });
+  apply(pending);
+}
+
+/** Open a SQLite database at `filename`, run migrations, return the handle. */
+export function createDb(filename: string): Db {
+  const db = new Database(filename);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  migrate(db);
+  return db;
+}
+
+/** Open the backend database from config (creates DATA_DIR if needed). */
+export function openDb(config: Config): Db {
+  fs.mkdirSync(config.DATA_DIR, { recursive: true });
+  return createDb(path.join(config.DATA_DIR, 'cinema.db'));
+}

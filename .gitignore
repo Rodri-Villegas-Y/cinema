@@ -5,6 +5,7 @@
 
 # Runtime data (downloads, media library, database)
 /data/
+backend/data/
 
 # Local device probe results (contains your TV's identifiers)
 tools/tv-probe/results.jsonl

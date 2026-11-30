@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+env.example
+node_modules
+**/node_modules
+data
+**/dist
+**/*.log
+odd
+docs
+tools
+web
+worker
+README.md
+LICENSE
