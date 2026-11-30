@@ -2,6 +2,7 @@ import { loadConfig } from './config.js';
 import { openDb } from './db.js';
 import { createAuth } from './auth.js';
 import { buildApp } from './app.js';
+import { createTmdb } from './tmdb.js';
 
 // Convenience for local dev (`npm run dev` from backend/): load ../.env if
 // present. In Docker, env vars come from compose and there is no .env file,
@@ -21,7 +22,11 @@ loadEnvFileIfPresent();
 const config = loadConfig();
 const db = openDb(config);
 const auth = createAuth(db, config.ADMIN_PASSWORD);
-const app = buildApp({ auth });
+const tmdb = createTmdb({
+  baseUrl: config.TMDB_API_BASE_URL,
+  apiKey: config.TMDB_API_KEY ?? '',
+});
+const app = buildApp({ auth, tmdb });
 
 app
   .listen({ port: config.APP_PORT, host: '0.0.0.0' })

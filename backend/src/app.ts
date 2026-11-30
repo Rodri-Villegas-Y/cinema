@@ -1,15 +1,18 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import websocket from '@fastify/websocket';
-import type { Auth } from './auth.js';
-
-const SESSION_COOKIE = 'cinema_session';
+import { SESSION_COOKIE, type Auth } from './auth.js';
+import { createRequireAuth } from './auth-plugin.js';
+import { catalogRoutes } from './routes/catalog.js';
+import type { Tmdb } from './tmdb.js';
 
 export interface AppOptions {
   auth: Auth;
+  /** Catalog routes are registered only when a TMDB client is given. */
+  tmdb?: Tmdb;
 }
 
-export function buildApp({ auth }: AppOptions): FastifyInstance {
+export function buildApp({ auth, tmdb }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
   app.register(cookie);
@@ -50,6 +53,15 @@ export function buildApp({ auth }: AppOptions): FastifyInstance {
       authenticated: Boolean(token) && auth.isValidSession(token as string),
     };
   });
+
+  // --- catalog (private: TMDB proxy + cache) -------------------------------
+  if (tmdb) {
+    app.register(catalogRoutes, {
+      prefix: '/api/catalog',
+      tmdb,
+      requireAuth: createRequireAuth(auth),
+    });
+  }
 
   // --- authenticated WebSocket channel (progress events arrive in T6/T7) ---
   app.get('/ws', { websocket: true }, (socket, req) => {

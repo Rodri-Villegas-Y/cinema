@@ -4,6 +4,9 @@ import type { Db } from './db.js';
 const SCRYPT_KEYLEN = 64;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+/** Name of the session cookie (httpOnly, single-admin auth). */
+export const SESSION_COOKIE = 'cinema_session';
+
 export interface Auth {
   verify(password: string): boolean;
   createSession(): { token: string; expiresAt: number };
