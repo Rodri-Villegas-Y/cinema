@@ -4,13 +4,26 @@ import websocket from '@fastify/websocket';
 import { SESSION_COOKIE, type Auth } from './auth.js';
 import { createRequireAuth } from './auth-plugin.js';
 import { catalogRoutes } from './routes/catalog.js';
+import { libraryRoutes } from './routes/library.js';
+import { createLibrary } from './library.js';
 import { registerWebApp } from './web.js';
+import type { Db } from './db.js';
+import type { Indexer } from './indexer.js';
+import type { QualityProfile } from './quality.js';
 import type { Tmdb } from './tmdb.js';
 
 export interface AppOptions {
   auth: Auth;
+  /** Needed for the library routes (persisted items). */
+  db?: Db;
   /** Catalog routes are registered only when a TMDB client is given. */
   tmdb?: Tmdb;
+  /** Library routes need a TMDB client, an indexer and a database. */
+  indexer?: Indexer;
+  /** Default quality profile for new requests (config, `auto`). */
+  defaultProfile?: QualityProfile;
+  /** No hardware transcoder → the profiles prefer H.264 releases. */
+  preferH264?: boolean;
   /**
    * Directory of the built SPA (`web/dist`). When it holds an `index.html`
    * the app serves the UI at `/` with history fallback; otherwise the app is
@@ -21,7 +34,11 @@ export interface AppOptions {
 
 export function buildApp({
   auth,
+  db,
   tmdb,
+  indexer,
+  defaultProfile,
+  preferH264,
   webDistDir,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
@@ -71,6 +88,19 @@ export function buildApp({
       prefix: '/api/catalog',
       tmdb,
       requireAuth: createRequireAuth(auth),
+    });
+  }
+
+  // --- library (private: availability + requests) --------------------------
+  if (db && indexer && tmdb) {
+    app.register(libraryRoutes, {
+      prefix: '/api/library',
+      tmdb,
+      indexer,
+      library: createLibrary(db),
+      requireAuth: createRequireAuth(auth),
+      defaultProfile,
+      preferH264,
     });
   }
 

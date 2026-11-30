@@ -3,6 +3,7 @@ import { openDb } from './db.js';
 import { createAuth } from './auth.js';
 import { buildApp } from './app.js';
 import { createTmdb } from './tmdb.js';
+import { createIndexer } from './indexer.js';
 import { hasBuiltSpa } from './web.js';
 
 // Convenience for local dev (`npm run dev` from backend/): load ../.env if
@@ -27,9 +28,22 @@ const tmdb = createTmdb({
   baseUrl: config.TMDB_API_BASE_URL,
   apiKey: config.TMDB_API_KEY ?? '',
 });
+// Without a hardware transcoder HEVC would be software-transcoded, so the
+// quality profiles penalize it (see docs/ARCHITECTURE.md, capability tiers).
+const preferH264 = !config.HARDWARE_TRANSCODE;
+const indexer = createIndexer({
+  baseUrl: config.PROWLARR_URL,
+  apiKey: config.PROWLARR_API_KEY ?? '',
+  profile: config.QUALITY_PROFILE,
+  preferH264,
+});
 const app = buildApp({
   auth,
+  db,
   tmdb,
+  indexer,
+  defaultProfile: config.QUALITY_PROFILE,
+  preferH264,
   webDistDir: config.WEB_DIST_DIR,
 });
 

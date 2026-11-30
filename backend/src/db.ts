@@ -21,6 +21,33 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'items',
+    sql: `
+      CREATE TABLE items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tmdb_id INTEGER NOT NULL,
+        imdb_id TEXT,
+        media_type TEXT NOT NULL DEFAULT 'movie',
+        title TEXT NOT NULL,
+        year INTEGER,
+        media_state TEXT NOT NULL DEFAULT 'requested',
+        subtitle_state TEXT NOT NULL DEFAULT 'pending',
+        quality_profile TEXT NOT NULL DEFAULT 'auto',
+        selected_title TEXT,
+        selected_info_hash TEXT,
+        selected_quality TEXT,
+        file_path TEXT,
+        media_ready_at INTEGER,
+        error TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX idx_items_tmdb ON items (tmdb_id, media_type);
+    `,
+  },
 ];
 
 export type Db = Database.Database;

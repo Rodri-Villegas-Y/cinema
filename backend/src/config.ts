@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+/** Env booleans are strings (`true`, `1`, `yes`…), not JSON booleans. */
+const booleanFromEnv = z.preprocess((value) => {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (['1', 'true', 'yes', 'on'].includes(lower)) return true;
+    if (['', '0', 'false', 'no', 'off'].includes(lower)) return false;
+  }
+  return value;
+}, z.boolean().default(false));
+
 const EnvSchema = z.object({
   APP_PORT: z.coerce.number().int().min(1).max(65535).default(8080),
   ADMIN_PASSWORD: z
@@ -23,6 +34,17 @@ const EnvSchema = z.object({
   QBITTORRENT_PASSWORD: z.string().optional(),
   PROWLARR_URL: z.string().url().default('http://prowlarr:9696'),
   PROWLARR_API_KEY: z.string().optional(),
+  /**
+   * Default quality profile for a new request (T6). `auto` = 1080p WEB-DL,
+   * H.264-friendly, size-capped.
+   */
+  QUALITY_PROFILE: z.enum(['auto', 'max', 'minimal', 'manual']).default('auto'),
+  /**
+   * `true` when Jellyfin has a hardware transcoder (NVENC/QSV/VAAPI). When
+   * false (the safe CPU-only default) HEVC releases are de-prioritized
+   * because they would need a software transcode.
+   */
+  HARDWARE_TRANSCODE: booleanFromEnv,
 });
 
 export type Config = z.infer<typeof EnvSchema>;
