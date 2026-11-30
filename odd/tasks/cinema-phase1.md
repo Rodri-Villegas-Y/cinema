@@ -130,3 +130,10 @@ commit for native review. Push / PR / merge are the user's decisions.
   also builds the web SPA into the image (`WEB_DIST_DIR=/app/web/dist`) and
   installs a C++ toolchain so better-sqlite3 compiles; .dockerignore no
   longer excludes `web/`. On-TV check of edge-wheel + keypad still owed.
+- **L12** — Docker fix (`91429a3`): `node:22-slim` lacks a C++ toolchain, so
+  better-sqlite3 fell back to node-gyp and failed. Fix: build stage installs
+  python3/make/g++, runs `npm prune --omit=dev`, runtime copies node_modules
+  (no recompile). Image smoke test OK: localhost:8199 serves SPA at `/`,
+  `/api/health` 200, `/api/nope` JSON 404. Docker Desktop note: published
+  ports are reachable on the host's localhost but NOT on LAN IP 192.168.1.91
+  in this WSL2 setup — T16 must cover LAN exposure for the TV.
