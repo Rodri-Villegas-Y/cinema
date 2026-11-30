@@ -5,12 +5,15 @@ import { SESSION_COOKIE, type Auth } from './auth.js';
 import { createRequireAuth } from './auth-plugin.js';
 import { catalogRoutes } from './routes/catalog.js';
 import { libraryRoutes } from './routes/library.js';
+import { playbackRoutes } from './routes/playback.js';
 import { createLibrary } from './library.js';
+import { createPlayback } from './playback.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
 import type { Db } from './db.js';
 import type { Downloads } from './downloads.js';
 import type { Indexer } from './indexer.js';
+import type { Jellyfin } from './jellyfin.js';
 import type { QualityProfile } from './quality.js';
 import type { Tmdb } from './tmdb.js';
 
@@ -26,6 +29,8 @@ export interface AppOptions {
   defaultProfile?: QualityProfile;
   /** Download orchestrator: enqueued after a release is selected (T7). */
   downloads?: Downloads;
+  /** Jellyfin client: the playback routes exist only when one is given. */
+  jellyfin?: Jellyfin;
   /** WebSocket hub; the app creates one when omitted. */
   hub?: WsHub;
   /** No hardware transcoder → the profiles prefer H.264 releases. */
@@ -45,6 +50,7 @@ export function buildApp({
   indexer,
   defaultProfile,
   downloads,
+  jellyfin,
   hub = createWsHub(),
   preferH264,
   webDistDir,
@@ -110,6 +116,15 @@ export function buildApp({
       defaultProfile,
       preferH264,
       downloads,
+    });
+  }
+
+  // --- playback (private: PlaybackInfo negotiation + HLS proxy) -----------
+  if (db && jellyfin) {
+    app.register(playbackRoutes, {
+      prefix: '/api/playback',
+      playback: createPlayback({ library: createLibrary(db), jellyfin }),
+      requireAuth: createRequireAuth(auth),
     });
   }
 

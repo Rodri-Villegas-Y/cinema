@@ -1,9 +1,11 @@
 /**
- * Jellyfin API client — library refresh and item lookup.
+ * Jellyfin API client — library refresh, item lookup, playback negotiation
+ * and the raw media GET the HLS proxy streams through.
  *
- * Only the two calls the import service needs. Jellyfin authenticates with an
- * API key sent both as the classic `MediaBrowser` authorization header and as
- * `X-Emby-Token` (either is accepted; sending both is harmless).
+ * Jellyfin authenticates with an API key sent both as the classic
+ * `MediaBrowser` authorization header and as `X-Emby-Token` (either is
+ * accepted; sending both is harmless). Media URLs additionally carry
+ * `api_key`, which `openVideo` appends so no caller has to handle the key.
  *
  * `fetch` is injectable so tests never need a live Jellyfin.
  */
@@ -29,6 +31,21 @@ export interface JellyfinMovie {
   tmdbId: string;
 }
 
+/**
+ * A Jellyfin `DeviceProfile`: the JSON document that tells Jellyfin what the
+ * client can play, so it decides between direct play, remux and transcode.
+ * Its shape belongs to Jellyfin, not to us.
+ */
+export type DeviceProfile = Record<string, unknown>;
+
+/** Stream URLs (`MediaSources[0]`) of a `PlaybackInfo` answer. */
+export interface PlaybackSource {
+  /** Relative HLS URL, e.g. `/videos/{id}/master.m3u8?...`; `''` if absent. */
+  transcodingUrl: string;
+  /** Relative direct stream URL, e.g. `/videos/{id}/stream?...`. */
+  directStreamUrl: string;
+}
+
 /** Non-2xx answer from Jellyfin; `status` is its HTTP status. */
 export class JellyfinError extends Error {
   readonly status: number;
@@ -49,6 +66,8 @@ export class JellyfinUnavailableError extends Error {
 }
 
 export interface Jellyfin {
+  /** Base URL without a trailing slash (proxied playlists are rewritten). */
+  readonly baseUrl: string;
   /** Ask Jellyfin to scan its libraries; resolves on 2xx. */
   refreshLibrary(): Promise<void>;
   /**
@@ -61,6 +80,21 @@ export interface Jellyfin {
     tmdbId: number,
     title: string,
   ): Promise<JellyfinMovie | null>;
+  /**
+   * `POST /Items/{id}/PlaybackInfo` with a DeviceProfile; returns the stream
+   * URLs of the first media source (empty strings when it has none).
+   */
+  playbackInfo(
+    itemId: string,
+    deviceProfile: DeviceProfile,
+  ): Promise<PlaybackSource>;
+  /**
+   * Raw media GET under `/videos/{itemId}/` for the HLS proxy: same auth
+   * headers plus `api_key` appended to the query, and the upstream status is
+   * returned untouched so the caller can map it. Nothing is parsed here, the
+   * body is streamed by the caller.
+   */
+  openVideo(itemId: string, child: string, query: string): Promise<Response>;
 }
 
 type Json = Record<string, unknown>;
@@ -111,6 +145,8 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
   }
 
   return {
+    baseUrl,
+
     async refreshLibrary(): Promise<void> {
       await request('/Library/Refresh', { method: 'POST' });
     },
@@ -139,6 +175,43 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
         };
       }
       return null;
+    },
+
+    async playbackInfo(
+      itemId: string,
+      deviceProfile: DeviceProfile,
+    ): Promise<PlaybackSource> {
+      const res = await request(
+        `/Items/${encodeURIComponent(itemId)}/PlaybackInfo`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ DeviceProfile: deviceProfile }),
+        },
+      );
+      const body = asRecord(await res.json());
+      const sources = Array.isArray(body.MediaSources) ? body.MediaSources : [];
+      const source = asRecord(sources[0]);
+      return {
+        transcodingUrl: asString(
+          source.TranscodingUrl ?? source.transcodingUrl,
+        ),
+        directStreamUrl: asString(
+          source.DirectStreamUrl ?? source.directStreamUrl,
+        ),
+      };
+    },
+
+    async openVideo(
+      itemId: string,
+      child: string,
+      query: string,
+    ): Promise<Response> {
+      if (!apiKey) throw new JellyfinUnavailableError();
+      const key = `api_key=${encodeURIComponent(apiKey)}`;
+      const search = query ? `${query}&${key}` : key;
+      const path = `/videos/${encodeURIComponent(itemId)}/${child}?${search}`;
+      return doFetch(`${baseUrl}${path}`, { headers: headers() });
     },
   };
 }

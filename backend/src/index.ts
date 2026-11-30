@@ -46,6 +46,12 @@ const indexer = createIndexer({
 });
 const hub = createWsHub();
 const library = createLibrary(db);
+// One client for the whole process: the import service announces new files
+// and the playback routes negotiate streams through the same configuration.
+const jellyfin = createJellyfin({
+  baseUrl: config.JELLYFIN_URL,
+  apiKey: config.JELLYFIN_API_KEY ?? '',
+});
 const downloads = createDownloads({
   library,
   indexer,
@@ -67,12 +73,7 @@ const imports = createImports({
   dataDir: config.DATA_DIR,
   // Without an API key Jellyfin stays unmanaged: the media library still
   // exists, Jellyfin just finds the files on its own next scan.
-  jellyfin: config.JELLYFIN_API_KEY
-    ? createJellyfin({
-        baseUrl: config.JELLYFIN_URL,
-        apiKey: config.JELLYFIN_API_KEY,
-      })
-    : undefined,
+  jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
   onWarning: (message) => console.warn('import warning:', message),
   onError: (error) => console.error('import error:', error),
 });
@@ -84,6 +85,9 @@ const app = buildApp({
   defaultProfile: config.QUALITY_PROFILE,
   preferH264,
   downloads,
+  // Registered even without an API key: starting a stream then answers 503
+  // `unavailable` instead of pretending the route does not exist.
+  jellyfin,
   hub,
   webDistDir: config.WEB_DIST_DIR,
 });
