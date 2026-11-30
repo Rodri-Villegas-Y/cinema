@@ -768,6 +768,204 @@ button {
   border-radius: 6px;
 }
 
+/* --- badges and hints -------------------------------------------------- */
+
+.badge {
+  display: inline-block;
+  padding: 0.2rem 0.65rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #1a1a25;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.badge--ready {
+  color: #c9f7d4;
+  background: rgba(38, 160, 85, 0.22);
+  border-color: rgba(38, 160, 85, 0.6);
+}
+
+.badge--busy {
+  color: #cfe4ff;
+  background: rgba(70, 110, 255, 0.22);
+  border-color: rgba(70, 110, 255, 0.55);
+}
+
+.badge--warn {
+  color: #ffd9a8;
+  background: rgba(229, 140, 9, 0.2);
+  border-color: rgba(229, 140, 9, 0.55);
+}
+
+.badge--error {
+  color: #ffc9cd;
+  background: rgba(229, 9, 20, 0.18);
+  border-color: rgba(229, 9, 20, 0.5);
+}
+
+.hint {
+  display: inline-block;
+  margin: 0 0 0.7rem;
+  padding: 0.35rem 0.8rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+  background: #1a1a25;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.hint--ok {
+  color: #c9f7d4;
+  background: rgba(38, 160, 85, 0.18);
+  border-color: rgba(38, 160, 85, 0.5);
+}
+
+.hint--warn {
+  color: #ffd9a8;
+  background: rgba(229, 140, 9, 0.16);
+  border-color: rgba(229, 140, 9, 0.5);
+}
+
+.hint--muted {
+  color: var(--muted);
+}
+
+/* --- library ----------------------------------------------------------- */
+
+.libgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  gap: 0.9rem;
+}
+
+.libcard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem 1rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.libcard__title {
+  display: flex;
+  gap: 0.6rem;
+  align-items: baseline;
+  justify-content: space-between;
+  min-height: 2.9rem;
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  border-radius: 10px;
+}
+
+.libcard__title:hover,
+.libcard__title:focus-visible {
+  background: var(--bg-hover);
+}
+
+.libcard__name {
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.libcard__meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.libcard__states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.libcard__actions {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+}
+
+.libcard__quality {
+  color: var(--muted);
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.libcard__hint {
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-align: right;
+}
+
+/* --- player ------------------------------------------------------------ */
+
+.player__stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-height: 58vh;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.player__video {
+  width: 100%;
+  height: 100%;
+  background: #000;
+  object-fit: contain;
+}
+
+.player__toggle {
+  position: absolute;
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  min-height: 3.4rem;
+  padding: 0.6rem 1.6rem;
+  font-size: 1.2rem;
+  font-weight: 700;
+  background: rgba(8, 8, 12, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.player__toggle:hover,
+.player__toggle:focus-visible {
+  background: rgba(229, 9, 20, 0.85);
+}
+
+.player__glyph {
+  font-size: 1.1rem;
+}
+
+.player__actions {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  margin-top: 0.9rem;
+}
+
+.detail__request {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  margin-top: 0.8rem;
+}
+
 /* A narrow window (a PC browser during development) still works. */
 @media (max-width: 900px) {
   html {
@@ -781,5 +979,9 @@ button {
   .detail__art {
     flex-basis: auto;
     width: 12rem;
+  }
+
+  .libgrid {
+    grid-template-columns: 1fr;
   }
 }

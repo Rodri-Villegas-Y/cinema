@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './lib/api';
+import { onSessionExpired } from './lib/session';
 import type { Route } from './lib/routes';
 import { navigate, useLocation, useRoute } from './lib/use-route';
 import { TopBar } from './components/TopBar';
@@ -8,6 +9,7 @@ import { DashboardScreen } from './screens/DashboardScreen';
 import { BrowseScreen } from './screens/BrowseScreen';
 import { DetailScreen } from './screens/DetailScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
+import { PlayerScreen } from './screens/PlayerScreen';
 
 type AuthState = 'checking' | 'signed-in' | 'signed-out';
 
@@ -21,6 +23,8 @@ function Screen({ route }: { route: Route }) {
       return <DetailScreen tmdbId={route.tmdbId} />;
     case 'library':
       return <LibraryScreen />;
+    case 'player':
+      return <PlayerScreen itemId={route.itemId} />;
     case 'login':
     case 'dashboard':
       return <DashboardScreen />;
@@ -48,6 +52,17 @@ export default function App() {
       alive = false;
     };
   }, []);
+
+  // Any screen can discover that the session cookie is gone (a 401); the API
+  // client reports it and the shell shows the login screen.
+  useEffect(
+    () =>
+      onSessionExpired(() => {
+        setAuth('signed-out');
+        navigate('/login', { replace: true });
+      }),
+    [],
+  );
 
   // A signed-in visitor never needs the login screen.
   useEffect(() => {

@@ -1,15 +1,47 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   API_PATHS,
+  ApiError,
+  api,
+  availabilityPath,
   genresPath,
   homePath,
+  libraryItemsPath,
+  libraryRequestPath,
   loginPath,
   logoutPath,
   mePath,
   movieListPath,
   moviePath,
+  playbackStartPath,
   searchPath,
 } from '../src/lib/api';
+import { onSessionExpired } from '../src/lib/session';
+
+interface FetchCall {
+  url: string;
+  init: RequestInit | undefined;
+}
+
+/** Stub the global fetch and record how the client called it. */
+function stubFetch(body: unknown, status = 200): FetchCall[] {
+  const calls: FetchCall[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      });
+    }),
+  );
+  return calls;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('api paths', () => {
   it('keeps every path relative to the same origin', () => {
@@ -18,6 +50,8 @@ describe('api paths', () => {
       movieListPath({}),
       searchPath('hope'),
       moviePath(603),
+      playbackStartPath(7),
+      availabilityPath(603),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -54,5 +88,77 @@ describe('api paths', () => {
 
   it('builds movie detail paths', () => {
     expect(moviePath(603)).toBe('/api/catalog/movie/603');
+  });
+
+  it('adds the library and playback endpoints', () => {
+    expect(libraryItemsPath).toBe('/api/library/items');
+    expect(libraryRequestPath).toBe('/api/library/request');
+    expect(availabilityPath(603)).toBe('/api/library/availability?tmdbId=603');
+    expect(playbackStartPath(7)).toBe('/api/playback/7/start');
+  });
+});
+
+describe('api client', () => {
+  it('reads the library as a same-origin list', async () => {
+    const calls = stubFetch({ items: [] });
+    await expect(api.libraryItems()).resolves.toEqual({ items: [] });
+    expect(calls[0].url).toBe('/api/library/items');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
+
+  it('checks availability by tmdb id', async () => {
+    const calls = stubFetch({ available: true, candidates: [] });
+    const availability = await api.availability(603);
+    expect(availability.available).toBe(true);
+    expect(calls[0].url).toBe('/api/library/availability?tmdbId=603');
+  });
+
+  it('requests a download with only the tmdb id by default', async () => {
+    const calls = stubFetch({ item: { id: 3 } });
+    await api.requestDownload({ tmdbId: 603 });
+    expect(calls[0].url).toBe('/api/library/request');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ tmdbId: 603 });
+  });
+
+  it('starts playback with the detected capabilities', async () => {
+    const calls = stubFetch({
+      streamUrl: '/api/playback/7/stream/master.m3u8',
+    });
+    const stream = await api.startPlayback(7, { hevc: true, ac3: false });
+    expect(stream.streamUrl).toBe('/api/playback/7/stream/master.m3u8');
+    expect(calls[0].url).toBe('/api/playback/7/start');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      capabilities: { hevc: true, ac3: false },
+    });
+  });
+
+  it('keeps the backend error code on a failed call', async () => {
+    stubFetch({ error: 'not_found' }, 404);
+    const failure = await api.startPlayback(7).catch((error) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure.status).toBe(404);
+    expect(failure.code).toBe('not_found');
+  });
+});
+
+describe('session expiry', () => {
+  it('tells the app shell when a call answers 401', async () => {
+    stubFetch({ error: 'unauthorized' }, 401);
+    const expiries: number[] = [];
+    const stop = onSessionExpired(() => expiries.push(1));
+    await expect(api.libraryItems()).rejects.toBeInstanceOf(ApiError);
+    stop();
+    expect(expiries).toHaveLength(1);
+  });
+
+  it('leaves a wrong login password to the login screen', async () => {
+    stubFetch({ error: 'invalid_password' }, 401);
+    const expiries: number[] = [];
+    const stop = onSessionExpired(() => expiries.push(1));
+    await expect(api.login('nope')).rejects.toBeInstanceOf(ApiError);
+    stop();
+    expect(expiries).toHaveLength(0);
   });
 });

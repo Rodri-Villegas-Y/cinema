@@ -18,7 +18,8 @@ export type Route =
   | { name: 'dashboard' }
   | { name: 'browse'; filters: BrowseFilters }
   | { name: 'detail'; tmdbId: number }
-  | { name: 'library' };
+  | { name: 'library' }
+  | { name: 'player'; itemId: number };
 
 export const EMPTY_FILTERS: BrowseFilters = {
   genreId: null,
@@ -70,6 +71,14 @@ export function parseRoute(location: string, search = ''): Route {
     }
   }
 
+  const watch = /^\/watch\/(\d+)$/.exec(path);
+  if (watch) {
+    const itemId = Number(watch[1]);
+    if (Number.isInteger(itemId) && itemId > 0) {
+      return { name: 'player', itemId };
+    }
+  }
+
   return { name: 'dashboard' };
 }
 
@@ -86,4 +95,9 @@ export function browseHref(filters: Partial<BrowseFilters>): string {
 
 export function movieHref(tmdbId: number): string {
   return `/movie/${tmdbId}`;
+}
+
+/** Player URL for a library item (the item id, not the TMDB id). */
+export function watchHref(itemId: number): string {
+  return `/watch/${itemId}`;
 }

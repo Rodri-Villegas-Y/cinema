@@ -3,6 +3,7 @@ import {
   browseHref,
   movieHref,
   parseRoute,
+  watchHref,
   type BrowseFilters,
 } from '../src/lib/routes';
 
@@ -55,8 +56,20 @@ describe('parseRoute', () => {
     expect(parseRoute('/movie/603')).toEqual({ name: 'detail', tmdbId: 603 });
   });
 
+  it('maps /watch/:itemId to the player', () => {
+    expect(parseRoute('/watch/7')).toEqual({ name: 'player', itemId: 7 });
+  });
+
   it('falls back to the dashboard for unknown paths', () => {
-    for (const path of ['/movie/abc', '/movie/0', '/nope', '/movie']) {
+    for (const path of [
+      '/movie/abc',
+      '/movie/0',
+      '/watch/abc',
+      '/watch/0',
+      '/nope',
+      '/movie',
+      '/watch',
+    ]) {
       expect(parseRoute(path), path).toEqual({ name: 'dashboard' });
     }
   });
@@ -93,5 +106,13 @@ describe('route builders', () => {
 
   it('builds detail hrefs', () => {
     expect(movieHref(603)).toBe('/movie/603');
+  });
+
+  it('builds watch hrefs', () => {
+    expect(watchHref(7)).toBe('/watch/7');
+  });
+
+  it('round-trips a watch href through parseRoute', () => {
+    expect(parseRoute(watchHref(7))).toEqual({ name: 'player', itemId: 7 });
   });
 });

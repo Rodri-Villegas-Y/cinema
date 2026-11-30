@@ -1,16 +1,80 @@
-import { api, type Movie } from '../lib/api';
+import { useState } from 'react';
+import {
+  api,
+  type Availability,
+  type LibraryItem,
+  type Movie,
+} from '../lib/api';
 import { posterUrl } from '../lib/images';
+import {
+  findLibraryItem,
+  mediaStateLabel,
+  readyLibraryItem,
+} from '../lib/library';
+import { watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
-import { useAsync } from '../lib/use-async';
+import { useAsync, type AsyncState } from '../lib/use-async';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
 
-function MovieDetail({ movie }: { movie: Movie }) {
+type RequestState =
+  | { state: 'idle' }
+  | { state: 'busy' }
+  | { state: 'done'; item: LibraryItem }
+  | { state: 'failed'; error: unknown };
+
+interface AvailabilityHint {
+  text: string;
+  tone: 'hint--ok' | 'hint--warn' | 'hint--muted';
+}
+
+/** The "Available" / "Not found" hint from the on-demand indexer check. */
+function availabilityHint(state: AsyncState<Availability>): AvailabilityHint {
+  if (state.status === 'loading') {
+    return { text: 'Checking availability…', tone: 'hint--muted' };
+  }
+  if (state.status === 'error') {
+    return { text: 'Availability check failed', tone: 'hint--warn' };
+  }
+  const { available, candidates } = state.data;
+  if (!available) return { text: 'Not found', tone: 'hint--warn' };
+  return {
+    text:
+      candidates.length === 1
+        ? 'Available · 1 release'
+        : `Available · ${candidates.length} releases`,
+    tone: 'hint--ok',
+  };
+}
+
+interface MovieDetailProps {
+  movie: Movie;
+  /** The library entry for this movie, whatever its state. */
+  tracked: LibraryItem | null;
+  /** The same entry only when it can be watched now. */
+  playable: LibraryItem | null;
+  availability: AsyncState<Availability>;
+  request: RequestState;
+  onDownload: () => void;
+  onOpenLibrary: () => void;
+}
+
+function MovieDetail({
+  movie,
+  tracked,
+  playable,
+  availability,
+  request,
+  onDownload,
+  onOpenLibrary,
+}: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
   const genres =
     movie.genres.length > 0
       ? movie.genres.map((genre) => genre.name).join(', ')
       : '—';
+  const hint = availabilityHint(availability);
+  const busy = request.state === 'busy';
 
   return (
     <article className="detail">
@@ -48,15 +112,35 @@ function MovieDetail({ movie }: { movie: Movie }) {
         <p className="detail__overview">
           {movie.overview || 'No overview available.'}
         </p>
+
+        <p className={`hint ${hint.tone}`} role="status">
+          {hint.text}
+        </p>
+        {tracked && !playable && (
+          <p className="hint hint--muted" role="status">
+            In library — {mediaStateLabel(tracked.mediaState)}
+            {tracked.error ? ` (${tracked.error})` : ''}
+          </p>
+        )}
+
         <div className="detail__actions">
+          {playable && (
+            <button
+              type="button"
+              className="btn btn--primary btn--xl"
+              onClick={() => navigate(watchHref(playable.id))}
+            >
+              ▶ Play
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn--primary btn--xl"
-            disabled
-            title="Downloading arrives in the next milestone"
+            className={`btn btn--xl ${playable ? 'btn--ghost' : 'btn--primary'}`}
+            disabled={busy}
+            onClick={onDownload}
+            title="Search indexers and start the download"
           >
-            Download
-            <span className="btn__note">coming soon</span>
+            {busy ? 'Requesting…' : playable ? 'Download again' : 'Download'}
           </button>
           <button
             type="button"
@@ -66,13 +150,56 @@ function MovieDetail({ movie }: { movie: Movie }) {
             Back
           </button>
         </div>
+
+        {request.state === 'done' && (
+          <div className="detail__request" role="status">
+            <p className="hint hint--muted">
+              Added to the library — {mediaStateLabel(request.item.mediaState)}.
+              Progress shows up in the Library.
+            </p>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={onOpenLibrary}
+            >
+              Open Library
+            </button>
+          </div>
+        )}
+        {request.state === 'failed' && <ErrorNotice error={request.error} />}
       </div>
     </article>
   );
 }
 
 export function DetailScreen({ tmdbId }: { tmdbId: number }) {
-  const state = useAsync<Movie>(() => api.movie(tmdbId), `movie:${tmdbId}`);
+  const movieState = useAsync<Movie>(
+    () => api.movie(tmdbId),
+    `movie:${tmdbId}`,
+  );
+  const availabilityState = useAsync<Availability>(
+    () => api.availability(tmdbId),
+    `availability:${tmdbId}`,
+  );
+  const libraryState = useAsync<LibraryItem[]>(
+    () => api.libraryItems().then((library) => library.items),
+    'library:items',
+  );
+  const [request, setRequest] = useState<RequestState>({ state: 'idle' });
+
+  const download = () => {
+    if (request.state === 'busy') return;
+    setRequest({ state: 'busy' });
+    // The default quality profile comes from the backend config.
+    api.requestDownload({ tmdbId }).then(
+      ({ item }) => setRequest({ state: 'done', item }),
+      (error: unknown) => setRequest({ state: 'failed', error }),
+    );
+  };
+
+  const libraryItems = libraryState.status === 'ready' ? libraryState.data : [];
+  const tracked = findLibraryItem(libraryItems, tmdbId);
+  const playable = readyLibraryItem(libraryItems, tmdbId);
 
   return (
     <div className="page">
@@ -84,9 +211,21 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
         ‹ Browse
       </button>
 
-      {state.status === 'loading' && <LoadingNotice />}
-      {state.status === 'error' && <ErrorNotice error={state.error} />}
-      {state.status === 'ready' && <MovieDetail movie={state.data} />}
+      {movieState.status === 'loading' && <LoadingNotice />}
+      {movieState.status === 'error' && (
+        <ErrorNotice error={movieState.error} />
+      )}
+      {movieState.status === 'ready' && (
+        <MovieDetail
+          movie={movieState.data}
+          tracked={tracked}
+          playable={playable}
+          availability={availabilityState}
+          request={request}
+          onDownload={download}
+          onOpenLibrary={() => navigate('/library')}
+        />
+      )}
 
       <TmdbAttribution />
     </div>

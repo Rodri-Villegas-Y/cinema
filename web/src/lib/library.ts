@@ -1,0 +1,63 @@
+/**
+ * Library presentation helpers.
+ *
+ * The two state machines on an item (media and subtitles) are independent:
+ * the Play button appears as soon as *media* is `ready`, whatever the
+ * subtitle job is doing (see docs/ARCHITECTURE.md).
+ */
+
+import type { LibraryItem, MediaState, SubtitleState } from './api';
+
+const MEDIA_STATE_LABELS: Record<MediaState, string> = {
+  requested: 'Requested',
+  searching: 'Searching for a release',
+  downloading: 'Downloading',
+  importing: 'Importing',
+  ready: 'Ready',
+  'no-torrent-found': 'No release found',
+  stalled: 'Download stalled',
+  rejected: 'Release rejected',
+  failed: 'Failed',
+};
+
+const SUBTITLE_STATE_LABELS: Record<SubtitleState, string> = {
+  pending: 'Subtitles pending',
+  searching: 'Looking for subtitles',
+  syncing: 'Syncing subtitles',
+  translating: 'Translating subtitles',
+  generating: 'Generating subtitles',
+  ready: 'Subtitles ready',
+  none: 'No subtitles',
+  failed: 'Subtitles failed',
+};
+
+/** A state the backend added later still gets shown, never swallowed. */
+export function mediaStateLabel(state: MediaState): string {
+  return MEDIA_STATE_LABELS[state] ?? state;
+}
+
+export function subtitleStateLabel(state: SubtitleState): string {
+  return SUBTITLE_STATE_LABELS[state] ?? state;
+}
+
+/** Playable now: only the media state decides, subtitles never block. */
+export function isPlayable(item: LibraryItem): boolean {
+  return item.mediaState === 'ready';
+}
+
+/** The library entry for a TMDB movie, if it was ever requested. */
+export function findLibraryItem(
+  items: LibraryItem[],
+  tmdbId: number,
+): LibraryItem | null {
+  return items.find((item) => item.tmdbId === tmdbId) ?? null;
+}
+
+/** The same entry only when it can be watched right now. */
+export function readyLibraryItem(
+  items: LibraryItem[],
+  tmdbId: number,
+): LibraryItem | null {
+  const item = findLibraryItem(items, tmdbId);
+  return item && isPlayable(item) ? item : null;
+}
