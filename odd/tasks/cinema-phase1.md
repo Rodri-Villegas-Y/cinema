@@ -48,7 +48,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 |---|---|---|---|---|---|---|
 | T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore`, `env.example` (no leading dot — safety guard blocks `.env*` paths), lint/format/test tooling | S8 | inline | none | done | `83483a5` |
 | T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` tree (`torrents/`, `media/`, per-service config dirs); optional GPU override file; localhost-only setup ports, backend is the only LAN port. Verify: `docker compose config` (base + gpu) ✓; runtime kill-switch test deferred to T16 (needs VPN creds) | S3, S8 | inline | item 2, 5 | done | `4421c66` |
-| T3 | Backend skeleton (Node.js): config validation, SQLite + migrations, single-admin auth with session cookie on every route, health endpoint, WebSocket channel, test setup | S3, S8 | inline | item 2 | pending | — |
+| T3 | Backend skeleton (Node.js): config validation (zod), SQLite + migrations, single-admin auth (scrypt + session cookie), health endpoint, WebSocket channel, test setup (vitest), Dockerfile + compose service | S3, S8 | inline | item 2 | done | `6569a97` |
 | T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | inline | none | pending | — |
 | T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
 | T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | inline | none | pending | — |
@@ -106,3 +106,11 @@ commit for native review. Push / PR / merge are the user's decisions.
   qBittorrent 8080) bound to 127.0.0.1 only. gluetun env vars use its
   canonical names (OPENVPN_USER/PASSWORD, WIREGUARD_PRIVATE_KEY/ADDRESSES).
   Runtime kill-switch test deferred to T16 — needs user VPN creds in `.env`.
+- **L9** — T3 execution (`6569a97`): backend skeleton. Verified: `tsc
+  --noEmit` clean; 8 vitest tests pass (health + auth: wrong password 401,
+  login sets httpOnly session cookie, me/logout flow). Smoke test: server
+  binds, `/api/health` → `{"status":"ok"}`, login 401/200. Backend added to
+  compose (only LAN port, healthcheck); qBittorrent WebUI moved to
+  localhost:8081 (backend owns 8080). Node is v24 via cmd.exe, not in bash
+  PATH; 127.0.0.1 curl was refused in this MSYS shell but LAN IP works
+  (environment quirk, not an app bug).
