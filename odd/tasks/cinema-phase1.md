@@ -49,7 +49,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore`, `env.example` (no leading dot — safety guard blocks `.env*` paths), lint/format/test tooling | S8 | inline | none | done | `83483a5` |
 | T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` tree (`torrents/`, `media/`, per-service config dirs); optional GPU override file; localhost-only setup ports, backend is the only LAN port. Verify: `docker compose config` (base + gpu) ✓; runtime kill-switch test deferred to T16 (needs VPN creds) | S3, S8 | inline | item 2, 5 | done | `4421c66` |
 | T3 | Backend skeleton (Node.js): config validation (zod), SQLite + migrations, single-admin auth (scrypt + session cookie), health endpoint, WebSocket channel, test setup (vitest), Dockerfile + compose service | S3, S8 | inline | item 2 | done | `6569a97` |
-| T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | inline | none | pending | — |
+| T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | worker (context backstop) | none | done | `0c4fb95` |
 | T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
 | T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | inline | none | pending | — |
 | T7 | Torrent service: qBittorrent API; add paused → wait metadata → file-list safety check (no main video / executables / password archives → reject, next candidate); stall timeout → next candidate (bounded); media state machine; progress over WebSocket | S3 | inline | item 2 | pending | — |
@@ -114,3 +114,10 @@ commit for native review. Push / PR / merge are the user's decisions.
   localhost:8081 (backend owns 8080). Node is v24 via cmd.exe, not in bash
   PATH; 127.0.0.1 curl was refused in this MSYS shell but LAN IP works
   (environment quirk, not an app bug).
+- **L10** — T4 execution (`0c4fb95`): delegated to gentle-ai-worker (context
+  backstop). 26 tests green (TDD RED→GREEN), `tsc --noEmit` clean. Added
+  requireAuth preHandler (401), TMDB client (`with_release_type=4` for
+  digital releases, 5-min TTL cache, injectable fetch), `/api/catalog/*`
+  routes (home/genres/movies/search/movie/:id), upstream error mapping
+  401/404→502, 429→503. Language fixed es-ES; list payloads carry only
+  genre_ids (detail returns genre names).
