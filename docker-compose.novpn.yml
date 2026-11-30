@@ -1,0 +1,22 @@
+# Run WITHOUT gluetun (e.g. testing with legal torrents on the LAN).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.novpn.yml up -d
+#
+# WARNING: qBittorrent runs on the default bridge network, so YOUR REAL IP IS
+# VISIBLE to every peer in the swarm. Use only for legal content or a short
+# controlled test. The default stack (with gluetun) remains the safe path.
+
+services:
+  gluetun:
+    profiles: ["disabled"]
+
+  qbittorrent:
+    network_mode: bridge
+    ports:
+      # WebUI, localhost-only, for one-time setup (get the temp password).
+      - "127.0.0.1:8081:8080"
+
+  backend:
+    environment:
+      # qBittorrent now has its own address instead of sharing gluetun's.
+      - QBITTORRENT_URL=http://qbittorrent:8080
