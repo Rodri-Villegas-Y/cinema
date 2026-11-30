@@ -53,8 +53,8 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
 | T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | worker (context backstop) | none | done | `62fffd4` |
 | T7 | Torrent service: qBittorrent API; add paused → wait metadata → file-list safety check (no main video / executables / password archives → reject, next candidate); stall timeout → next candidate (bounded); media state machine; progress over WebSocket | S3 | worker (context backstop) | item 2 | done | `132f451` |
-| T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | inline | none | pending | — |
-| T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | inline | item 2 | pending | — |
+| T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | worker (context backstop) | none | done | `50f7b53` |
+| T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
 | T10 | Subtitle worker skeleton (Python container, SQLite-backed job queue, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | inline | none | pending | — |
 | T11 | Subtitle search: OpenSubtitles hash-first, then id/release name; second source (subdl); target language from config; quota-aware one-at-a-time downloads; cache | S5 | worker candidate (parallel with T12) | none | pending | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
@@ -152,3 +152,17 @@ commit for native review. Push / PR / merge are the user's decisions.
   `download_path`; WS hub broadcast; request enqueue fire-and-forget. Config
   adds DOWNLOAD_POLL_MS + TORRENT_STALL_TIMEOUT_MS. No live qBittorrent run
   (fake-fetch only) — T16.
+- **L15** — T8 execution (`50f7b53`): delegated to gentle-ai-worker. 131 tests
+  green (16 new). Jellyfin client (refreshLibrary, findMovieByTmdbId); import
+  service (largest-video hardlink to `media/movies/<Title> (<Year>)
+  [tmdbid-<id>]/`, EXDEV copy fallback, EEXIST idempotent, ready + subtitle
+  enqueue, best-effort Jellyfin confirm); VIDEO_EXTENSIONS shared from
+  safety.ts.
+- **L16** — T9 execution (`8105c7e` backend + `b317190` web): delegated to
+  gentle-ai-worker (two halves). Backend: playback service (DeviceProfile —
+  MKV forbidden, HEVC/AC3 capability-gated, H.264/AAC transcode fallback),
+  HLS proxy (`/api/playback/:id/stream*`) strips api_key + rewrites absolute
+  Jellyfin URLs; 150 tests green. Web: PlayerScreen (hls.js, capability
+  detect, pointer controls), Library screen, Detail
+  availability/Download/Play, 401→login; 54 tests green, build OK (hls.js
+  bundle ~825kB). On-TV HEVC10 + autoplay check still owed — T16.
