@@ -51,7 +51,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T3 | Backend skeleton (Node.js): config validation (zod), SQLite + migrations, single-admin auth (scrypt + session cookie), health endpoint, WebSocket channel, test setup (vitest), Dockerfile + compose service | S3, S8 | inline | item 2 | done | `6569a97` |
 | T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | worker (context backstop) | none | done | `0c4fb95` |
 | T5 | Web SPA skeleton, **pointer-first** UI for a 1536×749 viewport: login, dashboard rows, browse filters, detail page, TMDB attribution; edge-scroll rows; served by backend. Verify on the TV | S1, S2, S7 | inline | none | pending | — |
-| T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | inline | none | pending | — |
+| T6 | Indexer service: Prowlarr search by TMDB/IMDb id + title, release-name parser (resolution, source, codec, bit depth, audio, group, size, seeders), quality profiles with always-reject rules (cam/TS, H.264 10-bit), on-demand availability endpoint for the detail page | S3, S6 | worker (context backstop) | none | done | `62fffd4` |
 | T7 | Torrent service: qBittorrent API; add paused → wait metadata → file-list safety check (no main video / executables / password archives → reject, next candidate); stall timeout → next candidate (bounded); media state machine; progress over WebSocket | S3 | inline | item 2 | pending | — |
 | T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | inline | none | pending | — |
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | inline | item 2 | pending | — |
@@ -137,3 +137,10 @@ commit for native review. Push / PR / merge are the user's decisions.
   `/api/health` 200, `/api/nope` JSON 404. Docker Desktop note: published
   ports are reachable on the host's localhost but NOT on LAN IP 192.168.1.91
   in this WSL2 setup — T16 must cover LAN exposure for the TV.
+- **L13** — T6 execution (`62fffd4`): delegated to gentle-ai-worker. 76 tests
+  green (worker noted it wrote modules+tests in one pass; mutation check made
+  7 tests fail). Dependency-free release parser; quality profiles
+  (auto/max/minimal/manual; always-reject CAM/TS/TC/SCR + H.264 10-bit);
+  Prowlarr client (tmdbid→title fallback, 2-min cache); migration v2 `items`;
+  `/api/library/{availability,items,request}`. Manual profile auto-picks top
+  candidate; `env.example` gains QUALITY_PROFILE + HARDWARE_TRANSCODE.
