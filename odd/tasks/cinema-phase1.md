@@ -121,3 +121,12 @@ commit for native review. Push / PR / merge are the user's decisions.
   routes (home/genres/movies/search/movie/:id), upstream error mapping
   401/404→502, 429→503. Language fixed es-ES; list payloads carry only
   genre_ids (detail returns genre names).
+- **L11** — T5 execution (`689939f`): delegated to gentle-ai-worker. React 19
+  + Vite 8 SPA: pointer-first (click hit targets, edge-wheel rows, on-screen
+  keypad), screens Login/Dashboard/Browse/Detail/Library, TMDB attribution,
+  dev proxy `/api`+`/ws`→8080. Backend `web.ts` serves `web/dist` via
+  @fastify/static with SPA fallback (reserved `/api`+`/ws`). 34 backend + 28
+  web tests green, both tsc clean, Vite build OK. Follow-up: Dockerfile now
+  also builds the web SPA into the image (`WEB_DIST_DIR=/app/web/dist`) and
+  installs a C++ toolchain so better-sqlite3 compiles; .dockerignore no
+  longer excludes `web/`. On-TV check of edge-wheel + keypad still owed.
