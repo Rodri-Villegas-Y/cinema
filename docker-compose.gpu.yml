@@ -1,0 +1,17 @@
+# GPU override — enables NVIDIA NVENC hardware transcode in Jellyfin.
+# Requires the NVIDIA Container Toolkit on the host.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#
+# The subtitle worker gets a similar GPU section when it is added (T14), for
+# faster-whisper CUDA acceleration.
+
+services:
+  jellyfin:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

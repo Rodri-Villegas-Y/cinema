@@ -1,0 +1,93 @@
+name: cinema
+
+# Phase 1 infrastructure services. The Cinema backend is added in T3 and the
+# subtitle worker in T10 (they share this same /data tree). Only localhost
+# ports are published here for one-time setup; the backend becomes the only
+# LAN-facing port.
+#
+# Kill-switch: qBittorrent has no network of its own — it uses gluetun's
+# namespace, so if the VPN drops, torrent traffic stops (gluetun's firewall
+# blocks it). No VPN? See docs/ARCHITECTURE.md § Security model.
+
+services:
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: cinema-gluetun
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      # qBittorrent WebUI, localhost-only, for one-time setup (the backend
+      # drives qBittorrent via API afterwards). Reach it at
+      # http://localhost:8080 on the server.
+      - "127.0.0.1:8080:8080"
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-}
+      - VPN_TYPE=${VPN_TYPE:-openvpn}
+      - OPENVPN_USER=${OPENVPN_USER:-}
+      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:-}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
+      # Optional server selection, e.g. "Netherlands" or "chile".
+      - SERVER_COUNTRIES=${SERVER_COUNTRIES:-}
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ./data/gluetun:/gluetun
+    restart: unless-stopped
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: cinema-qbittorrent
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_started
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-UTC}
+      - WEBUI_PORT=8080
+    volumes:
+      - ./data/qbittorrent:/config
+      - ./data/torrents:/downloads
+    restart: unless-stopped
+
+  prowlarr:
+    image: lscr.io/linuxserver/prowlarr:latest
+    container_name: cinema-prowlarr
+    ports:
+      # localhost-only for one-time setup: add indexers, copy the API key.
+      - "127.0.0.1:9696:9696"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ./data/prowlarr:/config
+    restart: unless-stopped
+
+  jellyfin:
+    image: lscr.io/linuxserver/jellyfin:latest
+    container_name: cinema-jellyfin
+    ports:
+      # localhost-only; the backend proxies playback to the TV. To use
+      # Jellyfin's own UI as a fallback client, change 127.0.0.1 to 0.0.0.0
+      # (see docs/ARCHITECTURE.md).
+      - "127.0.0.1:8096:8096"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-UTC}
+    volumes:
+      - ./data/jellyfin:/config
+      - ./data/media:/media
+    restart: unless-stopped
+
+# Path layout under ./data (ONE filesystem so hardlinks work across it):
+#   torrents/     qBittorrent download target
+#   media/        Jellyfin library root (media/movies/<Title> (<Year>) [tmdbid-N]/)
+#   gluetun/      VPN config/state
+#   qbittorrent/  qBittorrent config
+#   prowlarr/     Prowlarr config
+#   jellyfin/     Jellyfin config

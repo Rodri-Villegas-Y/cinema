@@ -46,9 +46,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 
 | ID | Task | Specs | Route | Risk | Status | Commit |
 |---|---|---|---|---|---|---|
-| T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore` (`.env`, `/data`, `tools/tv-probe/results.jsonl`), `env.example` (renamed from the conventional
-  `.env.example` — the repo safety guard blocks writing `.env*` paths),
-  lint/format/test tooling | S8 | inline | none | pending | — |
+| T1 | Repo bootstrap: `git init`, monorepo layout (`backend/`, `web/`, `worker/`, `shared/`, `tools/`), README with legal disclaimer + TMDB attribution, LICENSE (AGPL-3.0), `.gitignore`, `env.example` (no leading dot — safety guard blocks `.env*` paths), lint/format/test tooling | S8 | inline | none | done | `83483a5` |
 | T2 | `docker-compose.yml`: gluetun + qBittorrent (kill-switch, `network_mode: service:gluetun`), Prowlarr, Jellyfin; single `/data` volume (`torrents/`, `media/movies/`); optional GPU override file; only backend port published. Verify: stack up, qBittorrent has no route when VPN is down | S3, S8 | inline | item 2, 5 | pending | — |
 | T3 | Backend skeleton (Node.js): config validation, SQLite + migrations, single-admin auth with session cookie on every route, health endpoint, WebSocket channel, test setup | S3, S8 | inline | item 2 | pending | — |
 | T4 | TMDB service + catalog API: "new on digital" (`with_release_type=4`), trending, genres, origin country (KR + thriller example), search, movie detail; response cache; tests with mocked TMDB | S1, S2 | inline | none | pending | — |
