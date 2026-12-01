@@ -70,7 +70,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
 | T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | worker | item 3 (extends the internal worker contract) | pending | — |
 | T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | done | `a8247ae` |
-| T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | done | (this commit) |
+| T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | done | `f4c0c0a` |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
@@ -859,3 +859,15 @@ commit for native review. Push / PR / merge are the user's decisions.
   is often silence or music in a real film. The backend already knows the
   truth: TMDB `original_language` (`ko` for a Korean film). Speed: 45 s for 3 minutes of audio (CPU, `small`, includes the model
   load) = ~0.25× real time, so roughly 30 minutes for a 2 h film.
+- **L50** — T18 + T19 executed and deployed (`a8247ae`, `f4c0c0a`; backend
+  379, worker 624, web 182 tests; backend/worker images rebuilt, migration 8
+  and `TORRENT_METADATA_TIMEOUT_MS=180000` verified inside the running
+  containers). **Live generation test** (same 3-min English clip of Blade
+  Runner, 45–48 s each): with `originalLanguage=en` the worker transcribed in
+  English and delivered a real **Spanish** "(auto)" track via the en→es model
+  ("Estamos en 100.000.", "Prepara el examen final."); without an original
+  language Whisper again said German at 52% and the stage now REFUSES it
+  (`transcription failed: … detected as 'de' with only 52% confidence`) instead
+  of delivering gibberish. **Not yet verified live:** the T18 queue behaviour
+  against real qBittorrent (needs the user to re-request the stalled films;
+  old items have no `original_language` until re-requested).
