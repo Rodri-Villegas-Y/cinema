@@ -1,0 +1,253 @@
+"""The `generate` stage: transcription → translation → delivery, GPU yield (L43)."""
+
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from cinema_worker.generate_stage import (
+    YIELD_RETRY_SECONDS,
+    GenerateStage,
+    make_yield_check,
+)
+from cinema_worker.transcribe import (
+    Segment,
+    Transcription,
+    TranscriptionFailed,
+    TranscriptionUnavailable,
+    TranscriptionYielded,
+)
+from cinema_worker.translation.base import UnsupportedPair
+
+
+def fake_stats(cues=5, translated=5):
+    return SimpleNamespace(
+        cues=cues,
+        units=cues,
+        translated=translated,
+        kept_source=0,
+        seconds=1.0,
+        engine="local",
+        model="opus-mt",
+    )
+
+
+class FakeTranscriber:
+    def __init__(self, device="cpu", language="es", segments=None, error=None):
+        self.device = device
+        self.error = error
+        self.transcription = Transcription(
+            language=language,
+            segments=tuple(segments or [Segment(1.0, 2.0, "hola")]),
+        )
+        self.calls = []
+
+    def transcribe(self, video, **kwargs):
+        self.calls.append((video, kwargs))
+        if self.error is not None:
+            raise self.error
+        return self.transcription
+
+
+class GenerateStageTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.folder = self.root / "media" / "movies" / "Hope (2026)"
+        self.folder.mkdir(parents=True)
+        self.video = self.folder / "Hope (2026).mkv"
+        self.video.write_bytes(b"\0" * 8)
+
+    def job(self, languages=("es",)):
+        return {"itemId": 7, "filePath": str(self.video), "languages": list(languages)}
+
+    def build(
+        self,
+        transcriber,
+        *,
+        translator=None,
+        transcode_active=None,
+        yield_enabled=True,
+        languages=("es",),
+    ):
+        return GenerateStage(
+            transcriber,
+            translator,
+            library_dir=self.root,
+            languages=languages,
+            transcode_active=transcode_active,
+            yield_enabled=yield_enabled,
+        )
+
+    def test_delivers_the_transcription_directly_when_the_language_matches(self):
+        transcriber = FakeTranscriber(device="cpu", language="es")
+        stage = self.build(transcriber)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertIsNone(outcome.retry_after_seconds)
+        self.assertEqual(len(outcome.tracks), 1)
+        track = outcome.tracks[0]
+        self.assertEqual(track.language, "es")
+        self.assertEqual(track.source, "generated")
+        self.assertTrue(track.auto_generated)
+        self.assertFalse(track.fallback)
+        self.assertEqual(track.path, str(self.folder / "Hope (2026).es.srt"))
+        self.assertTrue(Path(track.path).is_file())
+        self.assertIn("generated from transcription", outcome.detail)
+        content = Path(track.path).read_text(encoding="utf-8")
+        self.assertIn("00:00:01,000 --> 00:00:02,000", content)
+        self.assertIn("hola", content)
+
+    def test_translates_the_transcription_into_the_wanted_language(self):
+        transcriber = FakeTranscriber(
+            device="cpu", language="ko", segments=[Segment(1.0, 2.0, "안녕")]
+        )
+        stage = self.build(transcriber, translator=object())
+        with patch(
+            "cinema_worker.generate_stage.translate_srt",
+            return_value=(
+                "1\n00:00:01,000 --> 00:00:02,000\nhola\n",
+                fake_stats(),
+            ),
+        ) as translate:
+            outcome = stage.run(self.job(), ["es"])
+
+        translate.assert_called_once()
+        args = translate.call_args.args
+        self.assertEqual(args[1], "ko")  # source language
+        self.assertEqual(args[2], "es")  # target language
+        self.assertEqual(len(outcome.tracks), 1)
+        track = outcome.tracks[0]
+        self.assertEqual(track.language, "es")
+        self.assertEqual(track.source, "generated")
+        self.assertTrue(track.auto_generated)
+        self.assertTrue(Path(track.path).is_file())
+        # The transcription source is also written for reuse.
+        self.assertTrue(
+            (self.folder / "Hope (2026).ko.srt").is_file()
+        )
+
+    def test_yields_before_transcribing_when_cuda_and_a_transcode_is_active(self):
+        transcriber = FakeTranscriber(device="cuda", language="es")
+        stage = self.build(transcriber, transcode_active=lambda: True)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertEqual(outcome.tracks, ())
+        self.assertEqual(outcome.retry_after_seconds, YIELD_RETRY_SECONDS)
+        self.assertIn("transcoding", outcome.detail)
+        self.assertEqual(transcriber.calls, [])
+
+    def test_defers_when_the_gpu_is_yielded_mid_transcription(self):
+        transcriber = FakeTranscriber(
+            device="cuda", language="es", error=TranscriptionYielded("yield")
+        )
+        stage = self.build(transcriber, transcode_active=lambda: False)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertEqual(outcome.tracks, ())
+        self.assertEqual(outcome.retry_after_seconds, YIELD_RETRY_SECONDS)
+        self.assertIn("transcoding", outcome.detail)
+
+    def test_cpu_never_yields_even_when_a_transcode_is_active(self):
+        transcriber = FakeTranscriber(device="cpu", language="es")
+        stage = self.build(transcriber, transcode_active=lambda: True)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertIsNone(outcome.retry_after_seconds)
+        self.assertEqual(len(outcome.tracks), 1)
+        self.assertEqual(len(transcriber.calls), 1)
+
+    def test_yield_off_runs_the_gpu_transcription_anyway(self):
+        transcriber = FakeTranscriber(device="cuda", language="es")
+        stage = self.build(
+            transcriber, transcode_active=lambda: True, yield_enabled=False
+        )
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertIsNone(outcome.retry_after_seconds)
+        self.assertEqual(len(outcome.tracks), 1)
+
+    def test_transcription_unavailable_ends_none_with_a_detail(self):
+        transcriber = FakeTranscriber(
+            device="cpu", language="es", error=TranscriptionUnavailable("no model")
+        )
+        stage = self.build(transcriber)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertEqual(outcome.tracks, ())
+        self.assertIsNone(outcome.retry_after_seconds)
+        self.assertIn("unavailable", outcome.detail)
+
+    def test_transcription_failed_ends_none_with_a_detail(self):
+        transcriber = FakeTranscriber(
+            device="cpu", language="es", error=TranscriptionFailed("no speech")
+        )
+        stage = self.build(transcriber)
+
+        outcome = stage.run(self.job(), ["es"])
+
+        self.assertEqual(outcome.tracks, ())
+        self.assertIsNone(outcome.retry_after_seconds)
+        self.assertIn("failed", outcome.detail)
+
+    def test_keeps_the_transcription_as_fallback_when_translation_fails(self):
+        transcriber = FakeTranscriber(
+            device="cpu", language="ko", segments=[Segment(1.0, 2.0, "안녕")]
+        )
+        stage = self.build(transcriber, translator=object())
+        with patch(
+            "cinema_worker.generate_stage.translate_srt",
+            side_effect=UnsupportedPair("no ko-es pair"),
+        ):
+            outcome = stage.run(self.job(), ["es"])
+
+        self.assertEqual(len(outcome.tracks), 1)
+        track = outcome.tracks[0]
+        self.assertEqual(track.language, "ko")
+        self.assertTrue(track.fallback)
+        self.assertTrue(track.auto_generated)
+
+    def test_no_wanted_language_means_no_work(self):
+        transcriber = FakeTranscriber(device="cpu", language="es")
+        stage = self.build(transcriber, languages=())
+
+        outcome = stage.run(self.job(), [])
+
+        self.assertEqual(outcome.tracks, ())
+        self.assertEqual(transcriber.calls, [])
+
+
+class YieldCheckTest(unittest.TestCase):
+    def test_throttles_the_probe_to_the_interval(self):
+        calls = []
+
+        def probe():
+            calls.append(True)
+            return True
+
+        ticks = iter([0.0, 10.0, 30.0, 60.0])
+        check = make_yield_check(probe, clock=lambda: next(ticks), interval=30.0)
+
+        self.assertTrue(check())  # first call probes
+        self.assertFalse(check())  # 10 s later, within the window
+        self.assertTrue(check())  # 30 s later, window passed
+        self.assertEqual(calls, [True, True])
+
+    def test_a_probe_failure_is_fail_open(self):
+        def probe():
+            raise RuntimeError("backend down")
+
+        check = make_yield_check(probe, clock=lambda: 0.0, interval=30.0)
+        self.assertFalse(check())
+
+
+if __name__ == "__main__":
+    unittest.main()

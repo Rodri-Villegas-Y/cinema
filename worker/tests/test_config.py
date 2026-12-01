@@ -343,3 +343,95 @@ class TranslationConfigTest(unittest.TestCase):
             load_config({"TRANSLATION_MODELS_DIR": "/models"}).translation_models_dir,
             Path("/models"),
         )
+
+
+class TranscriptionConfigTest(unittest.TestCase):
+    """T14 (L43): the generation engine and its GPU-yield knobs."""
+
+    def test_defaults_match_the_design(self):
+        config = load_config({})
+        self.assertEqual(config.transcription, "on")
+        self.assertTrue(config.generation_enabled)
+        self.assertEqual(config.transcription_device, "auto")
+        self.assertEqual(config.transcription_model, "auto")
+        self.assertEqual(config.transcription_language, "auto")
+        self.assertEqual(config.transcription_max_seconds, 7200.0)
+        self.assertEqual(config.transcription_yield, "wait")
+        # Models download under STATE_DIR, so the volume is reused.
+        self.assertEqual(
+            config.transcription_models_dir, Path("/state/models")
+        )
+
+    def test_the_models_dir_follows_the_state_dir(self):
+        config = load_config({"STATE_DIR": "/var/state"})
+        self.assertEqual(config.transcription_models_dir, Path("/var/state/models"))
+
+    def test_off_disables_generation(self):
+        for value in ("off", " OFF ", "Off"):
+            with self.subTest(value=value):
+                config = load_config({"TRANSCRIPTION": value})
+                self.assertEqual(config.transcription, "off")
+                self.assertFalse(config.generation_enabled)
+
+    def test_an_unknown_mode_falls_back_to_on(self):
+        for value in ("", "yes", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSCRIPTION": value}).transcription, "on"
+                )
+
+    def test_the_device_is_case_insensitive_and_unknown_values_fall_back(self):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_DEVICE": " CUDA "}).transcription_device,
+            "cuda",
+        )
+        for value in ("", "gpu", "mps"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSCRIPTION_DEVICE": value}).transcription_device,
+                    "auto",
+                )
+
+    def test_the_model_is_read_as_free_text(self):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_MODEL": " medium "}).transcription_model,
+            "medium",
+        )
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_MODEL": ""}).transcription_model, "auto"
+        )
+
+    def test_the_language_is_read_as_free_text(self):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_LANGUAGE": " ko "}).transcription_language,
+            "ko",
+        )
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_LANGUAGE": ""}).transcription_language,
+            "auto",
+        )
+
+    def test_the_budget_is_positive_and_defaults_to_two_hours(self):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_MAX_SECONDS": "120"}).transcription_max_seconds,
+            120.0,
+        )
+        for value in ("0", "-5", "abc", ""):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config(
+                        {"TRANSCRIPTION_MAX_SECONDS": value}
+                    ).transcription_max_seconds,
+                    7200.0,
+                )
+
+    def test_the_yield_mode_is_read_and_unknown_values_fall_back(self):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_YIELD": " off "}).transcription_yield, "off"
+        )
+        for value in ("", "cpu", "yes"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSCRIPTION_YIELD": value}).transcription_yield,
+                    "wait",
+                )

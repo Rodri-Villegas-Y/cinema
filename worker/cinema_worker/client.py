@@ -167,6 +167,29 @@ class WorkerClient:
         status, body = self._post(path, payload)
         self._expect_no_content(status, body, path)
 
+    def transcode_active(self) -> bool:
+        """Whether Jellyfin is transcoding right now (T14, L43).
+
+        Fail-open: any error (backend down, token rejected, non-200) means
+        `False` — there is no playback to protect, so generation proceeds.
+        """
+        try:
+            status, body = self._post("/playback/transcode-active")
+        except WorkerClientError as exc:
+            self._log.warning(
+                "cannot check transcode activity (%s); assuming none", exc
+            )
+            return False
+        if status != 200:
+            return False
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        return payload.get("transcodeActive") is True
+
     # -- transport ---------------------------------------------------------
     def _url(self, path: str) -> str:
         return f"{self.backend_url}{INTERNAL_PREFIX}{path}"

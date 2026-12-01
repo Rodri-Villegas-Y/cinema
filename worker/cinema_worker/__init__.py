@@ -8,9 +8,9 @@ against the film's speech; fix the bad ones with alass/ffsubsync) and
 `translate` (T13: OPUS-MT on CTranslate2, or an OpenAI-compatible chat model).
 T14 Whisper generation plugs into the same stage list.
 
-The image (see `Dockerfile`) adds ffmpeg, alass, ffsubsync and webrtcvad; the
-Python code here only uses the standard library plus `webrtcvad`/`numpy` from
-`requirements.txt`.
+The image (see `Dockerfile`) adds ffmpeg, alass, ffsubsync, webrtcvad,
+ctranslate2, sentencepiece and faster-whisper; the Python code here only uses
+the standard library plus those dependencies.
 """
 
 __all__ = ["__version__"]

@@ -1,13 +1,34 @@
-# GPU override — enables NVIDIA NVENC hardware transcode in Jellyfin.
+# GPU override — enables NVIDIA NVENC hardware transcode in Jellyfin AND
+# CUDA-accelerated faster-whisper transcription in the subtitle worker (T14).
 # Requires the NVIDIA Container Toolkit on the host.
 #
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
 #
-# The subtitle worker gets a similar GPU section when it is added (T14), for
-# faster-whisper CUDA acceleration.
+# Whisper's GPU path additionally needs the CUDA 12 runtime libraries inside
+# the worker image (cuBLAS + cuDNN): the CTranslate2 wheel already ships CUDA
+# support, but the NVIDIA libraries are not baked into the default (CPU) image
+# to keep it small. Add them with a build arg or a local Dockerfile override,
+# e.g.:
+#
+#   pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+#
+# See docs/ARCHITECTURE.md § Deployment: CUDA inside Docker Desktop/WSL2
+# depends on the host NVIDIA driver version.
 
 services:
   jellyfin:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # Subtitle worker: with the GPU visible, the `generate` stage picks
+  # large-v3 int8 (TRANSCRIPTION_DEVICE=auto) and yields the GPU to Jellyfin
+  # while a playback transcode is active (TRANSCRIPTION_YIELD=wait).
+  worker:
     deploy:
       resources:
         reservations:

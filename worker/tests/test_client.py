@@ -242,5 +242,40 @@ class FailureTest(ClientTestCase):
             self.make_client(backend).progress(7, "searching")
 
 
+class TranscodeActiveTest(ClientTestCase):
+    """T14: the worker reads Jellyfin's transcode state over the internal API."""
+
+    def test_true_is_reported_from_the_payload(self):
+        backend = self.make_backend()
+        backend.queue(200, {"transcodeActive": True})
+
+        self.assertTrue(self.make_client(backend).transcode_active())
+
+        request = backend.requests[0]
+        self.assertEqual(request.path, "/api/internal/playback/transcode-active")
+        self.assertEqual(request.authorization, "Bearer test-token")
+
+    def test_false_is_reported_from_the_payload(self):
+        backend = self.make_backend()
+        backend.queue(200, {"transcodeActive": False})
+        self.assertFalse(self.make_client(backend).transcode_active())
+
+    def test_a_non_200_answer_is_fail_open(self):
+        backend = self.make_backend()
+        backend.queue(500, {"error": "internal"})
+        self.assertFalse(self.make_client(backend).transcode_active())
+
+    def test_malformed_json_is_fail_open(self):
+        backend = self.make_backend(responder=lambda _r: (200, b"not json"))
+        self.assertFalse(self.make_client(backend).transcode_active())
+
+    def test_a_down_backend_is_fail_open(self):
+        env = {
+            "BACKEND_URL": f"http://127.0.0.1:{unused_port()}",
+            "WORKER_TOKEN": "test-token",
+        }
+        self.assertFalse(WorkerClient(load_config(env)).transcode_active())
+
+
 if __name__ == "__main__":
     unittest.main()

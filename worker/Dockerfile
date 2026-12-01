@@ -67,6 +67,15 @@ FROM ${PYTHON_IMAGE} AS translation-deps
 COPY requirements-translation.txt /tmp/requirements-translation.txt
 RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements-translation.txt
 
+# --- whisper runtime: faster-whisper + onnxruntime VAD (T14) ---------------
+# Whisper on the same CTranslate2 wheel as the translation engine. CPU by
+# default; the GPU path needs the NVIDIA runtime + cuBLAS/cuDNN for CUDA 12
+# (opt-in via docker-compose.gpu.yml). Models download at first use into
+# /state/models.
+FROM ${PYTHON_IMAGE} AS whisper-deps
+COPY requirements-whisper.txt /tmp/requirements-whisper.txt
+RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements-whisper.txt
+
 # --- system tools shared by the test and runtime stages -------------------
 FROM ${PYTHON_IMAGE} AS runtime-base
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -78,6 +87,7 @@ RUN apt-get update \
 COPY --from=alass /usr/local/bin/alass /usr/local/bin/alass
 COPY --from=python-deps /install /usr/local
 COPY --from=translation-deps /install /usr/local
+COPY --from=whisper-deps /install /usr/local
 COPY --from=translation-models /opt/models /opt/models
 
 # --- tests: the unit suite runs as part of the build ----------------------
@@ -92,6 +102,7 @@ RUN ffmpeg -version | head -n 1 \
     && ffs --version \
     && python -c "import webrtcvad, numpy; print('webrtcvad+numpy ok', numpy.__version__)" \
     && python -c "import ctranslate2, sentencepiece; print('ctranslate2', ctranslate2.__version__, 'sentencepiece ok')" \
+    && python -c "import faster_whisper; print('faster-whisper', faster_whisper.__version__)" \
     && python -m cinema_worker.synctool --help > /dev/null \
     && python -m cinema_worker.translate_tool --help > /dev/null \
     && python -m cinema_worker.translate_tool pairs \

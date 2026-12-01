@@ -200,6 +200,20 @@ services:
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # Generation (T14, L43): faster-whisper transcribes the film when no
+      # other source found a subtitle. Models download into /state/models on
+      # first use. TRANSCRIPTION=off removes the stage entirely.
+      - TRANSCRIPTION=${TRANSCRIPTION:-on}
+      # auto = CUDA when the container sees a GPU, else CPU.
+      - TRANSCRIPTION_DEVICE=${TRANSCRIPTION_DEVICE:-auto}
+      # auto = large-v3 on CUDA (>= 6 GB VRAM), small on CPU.
+      - TRANSCRIPTION_MODEL=${TRANSCRIPTION_MODEL:-auto}
+      # Source language of the film; auto lets Whisper detect it.
+      - TRANSCRIPTION_LANGUAGE=${TRANSCRIPTION_LANGUAGE:-auto}
+      # One transcription job stops after this long (0 = no cap).
+      - TRANSCRIPTION_MAX_SECONDS=${TRANSCRIPTION_MAX_SECONDS:-7200}
+      # wait = yield the GPU to Jellyfin's transcoder; off = run anyway.
+      - TRANSCRIPTION_YIELD=${TRANSCRIPTION_YIELD:-wait}
       - TZ=${TZ:-UTC}
     volumes:
       # Read-only: the token file is the backend's, the worker only reads it.

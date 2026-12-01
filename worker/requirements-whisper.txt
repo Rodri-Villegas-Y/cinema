@@ -1,0 +1,10 @@
+# faster-whisper (T14, design L43): the generation engine — Whisper running on
+# CTranslate2. Audio is decoded by PyAV (bundled with faster-whisper, no system
+# ffmpeg step) and the VAD filter runs Silero V6 on onnxruntime.
+#
+# ctranslate2 is pinned to the SAME version as requirements-translation.txt:
+# the translation engine and the generation engine share it, and the OPUS-MT
+# models were converted for 4.9.1. faster-whisper 1.2.1 accepts ctranslate2
+# 4.x, so the single pin stays authoritative across both stages.
+faster-whisper==1.2.1
+ctranslate2==4.9.1

@@ -21,12 +21,14 @@ from typing import Any, Mapping, Sequence
 from . import __version__
 from .client import WorkerClient, WorkerClientError
 from .config import Config, load_config
+from .generate_stage import GenerateStage
 from .opensubtitles import OpensubtitlesClient
 from .opensubtitles_stage import OpensubtitlesStage
 from .pipeline import JobResult, Pipeline
 from .sidecar import SidecarStage
 from .state import StateStore
 from .sync_validator import SyncValidator
+from .transcribe import Transcriber, resolve_capability
 from .translation.base import TranslationUnavailable
 from .translation.factory import build_translator
 from .translation.stage import TranslationStage
@@ -49,6 +51,26 @@ def configure_logging(level: int = logging.INFO) -> None:
     )
 
 
+def build_transcriber(config: Config, *, logger: logging.Logger | None = None) -> Transcriber:
+    """The faster-whisper engine, device/model resolved from `config` (L43).
+
+    Capability resolution is pure and never touches the model on disk: the
+    model is downloaded and loaded lazily by the first `transcribe` call.
+    """
+    log = logger or logging.getLogger("cinema_worker")
+    capability = resolve_capability(
+        config.transcription_device, config.transcription_model
+    )
+    return Transcriber(
+        model=capability.model,
+        device=capability.device,
+        compute_type=capability.compute_type,
+        models_dir=config.transcription_models_dir,
+        language=config.transcription_language,
+        logger=log.getChild("transcribe") if hasattr(log, "getChild") else log,
+    )
+
+
 def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
     """The default stage list: local sidecars, then OpenSubtitles (T11/T12).
 
@@ -64,6 +86,12 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
     left behind into a wanted language that is still missing. It is registered
     unless `TRANSLATION_ENGINE=off`, and a misconfigured chat engine disables it
     with one warning instead of failing the worker.
+
+    The `generate` stage (T14, L43) is the last resort after translate: it
+    transcribes the film with faster-whisper and translates the result with the
+    same translation engine. It is registered unless `TRANSCRIPTION=off`; on a
+    CUDA worker it yields the GPU to Jellyfin's transcoder via
+    `client.transcode_active()`.
     """
     log = logging.getLogger("cinema_worker")
     stages: list[Any] = [SidecarStage(config.library_dir, config.languages)]
@@ -119,8 +147,8 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
             "OPENSUBTITLES_USERNAME and OPENSUBTITLES_PASSWORD to enable it"
         )
 
+    translator = None
     if config.translation_enabled:
-        translator = None
         try:
             translator = build_translator(config, logger=log)
         except TranslationUnavailable as exc:
@@ -152,6 +180,36 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
             )
     else:
         log.info("translate stage is off (TRANSLATION_ENGINE=off)")
+
+    if config.generation_enabled:
+        transcriber = build_transcriber(config, logger=log)
+        yield_enabled = config.transcription_yield == "wait"
+        stages.append(
+            GenerateStage(
+                transcriber,
+                translator,
+                library_dir=config.library_dir,
+                languages=config.languages,
+                transcode_active=getattr(client, "transcode_active", None),
+                yield_enabled=yield_enabled,
+                max_seconds=config.transcription_max_seconds,
+                batch_size=config.translation_batch_size or None,
+                reporter=client.progress,
+            )
+        )
+        log.info(
+            "generate stage enabled (device=%s, model=%s, compute_type=%s, "
+            "language=%s, yield=%s, max_seconds=%s, models_dir=%s)",
+            transcriber.device,
+            transcriber.model_name,
+            transcriber.compute_type,
+            transcriber.language,
+            "wait" if yield_enabled else "off",
+            config.transcription_max_seconds,
+            config.transcription_models_dir,
+        )
+    else:
+        log.info("generate stage is off (TRANSCRIPTION=off)")
 
     return Pipeline(
         stages,
@@ -282,7 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     log.info(
         "subtitle worker starting version=%s backend_url=%s library_dir=%s "
         "state_dir=%s opensubtitles=%s languages=%s poll_seconds=%s "
-        "token_source=%s sync=%s translation=%s",
+        "token_source=%s sync=%s translation=%s transcription=%s",
         __version__,
         config.backend_url,
         config.library_dir,
@@ -293,6 +351,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.token_source,
         config.subtitle_sync,
         config.translation_engine,
+        config.transcription,
     )
 
     run_loop(config, stop, logger=log)
