@@ -15,11 +15,13 @@ import type {
 } from '../src/indexer.js';
 import {
   createDownloads,
+  PUBLIC_TRACKERS,
   startPoller,
   toBackendPath,
   type DownloadEvent,
   type Downloads,
 } from '../src/downloads.js';
+import { QbtError } from '../src/torrent.js';
 import type {
   AddTorrentInput,
   QbtTorrentFile,
@@ -144,10 +146,18 @@ class FakeIndexer implements Indexer {
   }
 }
 
+interface FetchCall {
+  url: string;
+  redirect?: 'follow' | 'error' | 'manual';
+}
+
+type FetchHandler = (url: string) => Response | Promise<Response>;
+
 function candidate(
   title: string,
   infoHash: string,
   seeders = 10,
+  magnetUrl: string | null = null,
 ): IndexerCandidate {
   const release = parseRelease(title);
   const size = 4 * GB;
@@ -158,12 +168,16 @@ function candidate(
     leechers: 0,
     protocol: 'torrent',
     downloadUrl: `https://prowlarr.test/dl/${infoHash}`,
+    magnetUrl,
     infoHash,
     indexer: 'TestIndexer',
     release,
     score: score({ release, size, seeders }, 'auto'),
   };
 }
+
+const MAGNET_1982 =
+  'magnet:?xt=urn:btih:aaa&dn=Blade%20Runner%201982&tr=udp%3A%2F%2Freal%3A1';
 
 let db: Database.Database;
 let library: LibraryStore;
@@ -172,10 +186,16 @@ let indexer: FakeIndexer;
 let broadcasts: DownloadEvent[];
 let clock: number;
 let downloads: Downloads;
+let fetchCalls: FetchCall[];
+let fetchHandler: FetchHandler;
+let reported: unknown[];
 
 function build(): void {
   clock = 0;
   broadcasts = [];
+  fetchCalls = [];
+  reported = [];
+  fetchHandler = () => new Response('not found', { status: 404 });
   downloads = createDownloads({
     library,
     indexer,
@@ -183,6 +203,10 @@ function build(): void {
     savePath: SAVE_PATH,
     downloadDir: SAVE_PATH,
     broadcast: (event) => broadcasts.push(event),
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, redirect: init?.redirect });
+      return fetchHandler(url);
+    },
     maxAttempts: 3,
     metadataTimeoutMs: 2000,
     metadataPollMs: 500,
@@ -191,6 +215,7 @@ function build(): void {
     sleep: async (ms) => {
       clock += ms;
     },
+    onError: (error) => reported.push(error),
   });
 }
 
@@ -274,8 +299,8 @@ describe('startDownload', () => {
     ]);
     // aaa is the stored release; each fallback re-runs the indexer search.
     expect(indexer.queries).toEqual([
-      { tmdbId: 603, imdbId: undefined, title: 'The Matrix' },
-      { tmdbId: 603, imdbId: undefined, title: 'The Matrix' },
+      { tmdbId: 603, imdbId: undefined, year: 1999, title: 'The Matrix' },
+      { tmdbId: 603, imdbId: undefined, year: 1999, title: 'The Matrix' },
     ]);
     expect(torrent.started).toEqual([]);
 
@@ -318,7 +343,7 @@ describe('startDownload', () => {
 
     await downloads.startDownload(item.id);
 
-    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: false }]);
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
     expect(torrent.started).toEqual(['bbb']);
     const stored = library.get(item.id) as LibraryItem;
     expect(stored.mediaState).toBe('downloading');
@@ -412,16 +437,29 @@ describe('pollDownloads', () => {
     expect(library.get(item.id)?.mediaState).toBe('importing');
   });
 
-  it('stops a stalled torrent and marks the item stalled', async () => {
+  it('deletes a stalled torrent and marks the item stalled', async () => {
     const item = searchingItem({ mediaState: 'downloading' });
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0 });
 
     await downloads.pollDownloads();
 
-    expect(torrent.stopped).toEqual(['aaa']);
+    // A stalled torrent that never delivered bytes is junk: remove it (and
+    // its empty files) instead of leaving it stopped in the session.
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
+    expect(torrent.stopped).toEqual([]);
     const stored = library.get(item.id) as LibraryItem;
     expect(stored.mediaState).toBe('stalled');
     expect(stored.error).toBe('stalled');
+  });
+
+  it('keeps the files of a stalled torrent that already has data', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'stalledDL', progress: 0.3 });
+
+    await downloads.pollDownloads();
+
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: false }]);
+    expect(library.get(item.id)?.mediaState).toBe('stalled');
   });
 
   it('tries the next candidate after a stall', async () => {
@@ -434,7 +472,8 @@ describe('pollDownloads', () => {
 
     await downloads.pollDownloads();
 
-    expect(torrent.stopped).toEqual(['aaa', 'bbb']);
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
+    expect(torrent.stopped).toEqual(['bbb']);
     expect(torrent.started).toEqual(['bbb']);
     expect(torrent.added.map((a) => a.infoHash)).toEqual(['bbb']);
     const stored = library.get(item.id) as LibraryItem;
@@ -452,8 +491,190 @@ describe('pollDownloads', () => {
     clock += 600_000;
     await downloads.pollDownloads();
 
-    expect(torrent.stopped).toEqual(['aaa']);
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
     expect(library.get(item.id)?.mediaState).toBe('stalled');
+  });
+
+  it('counts a stoppedUP torrent as complete', async () => {
+    // qBittorrent 5.x renamed the paused states: pausedUP → stoppedUP. Such a
+    // torrent can report progress just under 1 (skipped/excluded files), so
+    // the state alone must mean "done".
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      state: 'stoppedUP',
+      progress: 0.99,
+      content_path: `${SAVE_PATH}/The.Matrix.1999.1080p`,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(library.get(item.id)?.mediaState).toBe('importing');
+  });
+});
+
+describe('download source resolution', () => {
+  it('uses the stored indexer magnet as is, without a network call', async () => {
+    const item = searchingItem({ selectedMagnetUrl: MAGNET_1982 });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(fetchCalls).toEqual([]);
+    expect(torrent.added[0].source).toBe(MAGNET_1982);
+    expect(torrent.added[0].file).toBeUndefined();
+  });
+
+  it('resolves a Prowlarr magnet proxy url that redirects to a magnet', async () => {
+    const proxy = 'http://prowlarr:9696/1/download?apikey=k&link=blade';
+    const item = searchingItem({ selectedMagnetUrl: proxy });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    fetchHandler = () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: MAGNET_1982 },
+      });
+
+    await downloads.startDownload(item.id);
+
+    // Never follow the redirect: the Location holds the real magnet.
+    expect(fetchCalls).toEqual([{ url: proxy, redirect: 'manual' }]);
+    expect(torrent.added[0].source).toBe(MAGNET_1982);
+  });
+
+  it('passes a resolved .torrent body as a file to qBittorrent', async () => {
+    const proxy = 'http://prowlarr:9696/1/download?apikey=k&link=file';
+    const item = searchingItem({ selectedMagnetUrl: proxy });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    const body = new TextEncoder().encode(
+      'd8:announce36:http://tracker.test:6969/announce4:infod4:name',
+    );
+    fetchHandler = () =>
+      new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'application/x-bittorrent' },
+      });
+
+    await downloads.startDownload(item.id);
+
+    const added = torrent.added[0];
+    expect(added.source).toBeUndefined();
+    expect(added.file?.name).toMatch(/\.torrent$/);
+    expect(Array.from(added.file?.data ?? [])).toEqual(Array.from(body));
+    expect(added.infoHash).toBe('aaa');
+  });
+
+  it('recognizes a torrent body by its leading d8: marker', async () => {
+    const proxy = 'http://prowlarr:9696/1/download?apikey=k&link=file';
+    const item = searchingItem({ selectedMagnetUrl: proxy });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    fetchHandler = () =>
+      new Response(new TextEncoder().encode('d8:announce4:http4:infod'), {
+        status: 200,
+        headers: { 'content-type': 'application/octet-stream' },
+      });
+
+    await downloads.startDownload(item.id);
+
+    expect(torrent.added[0].file?.data.byteLength).toBeGreaterThan(0);
+    expect(torrent.added[0].source).toBeUndefined();
+  });
+
+  it('falls back to the bare hash plus public trackers', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    const source = torrent.added[0].source ?? '';
+    expect(source.startsWith('magnet:?xt=urn:btih:aaa')).toBe(true);
+    // A tracker-less magnet never finds peers (live test: 0 real trackers).
+    for (const tracker of PUBLIC_TRACKERS) {
+      expect(source).toContain(`tr=${encodeURIComponent(tracker)}`);
+    }
+  });
+
+  it('falls back to the trackers when the proxy url cannot be resolved', async () => {
+    const item = searchingItem({
+      selectedMagnetUrl: 'http://prowlarr:9696/1/download?apikey=k&link=gone',
+    });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    fetchHandler = () => {
+      throw new Error('connect ECONNREFUSED');
+    };
+
+    await downloads.startDownload(item.id);
+
+    expect(reported).toHaveLength(1);
+    expect(torrent.added[0].source).toContain('xt=urn:btih:aaa');
+    expect(torrent.added[0].source).toContain(
+      `tr=${encodeURIComponent(PUBLIC_TRACKERS[0])}`,
+    );
+  });
+
+  it('resolves the proxy url of a fallback candidate', async () => {
+    const item = searchingItem();
+    const proxy = 'http://prowlarr:9696/1/download?apikey=k&link=good';
+    indexer.results = [
+      candidate('The.Matrix.1999.1080p.WEB-DL.H.264-GOOD', 'bbb', 50, proxy),
+    ];
+    torrent.setFiles('aaa', [RAR_FILE]);
+    torrent.setFiles('bbb', [MOVIE_FILE]);
+    fetchHandler = () =>
+      new Response(null, {
+        status: 301,
+        headers: { location: MAGNET_1982 },
+      });
+
+    await downloads.startDownload(item.id);
+
+    expect(fetchCalls.map((call) => call.url)).toEqual([proxy]);
+    expect(torrent.added[1].source).toBe(MAGNET_1982);
+  });
+
+  it('passes a torrent-file url through when there is no hash to fall back to', async () => {
+    const item = searchingItem();
+    indexer.results = [
+      candidate('The.Matrix.1999.1080p.WEB-DL.H.264-NOHASH', '', 50),
+    ];
+    // The stored release is unsafe, so the search candidate is tried next.
+    torrent.setFiles('aaa', [RAR_FILE]);
+    fetchHandler = () => new Response('nope', { status: 500 });
+
+    await downloads.startDownload(item.id);
+
+    expect(torrent.added[1].source).toBe('https://prowlarr.test/dl/');
+  });
+});
+
+describe('download failures', () => {
+  it('never classifies a 409 as qbt_unavailable', async () => {
+    const item = searchingItem();
+    torrent.addTorrent = async () => {
+      throw new QbtError('qBittorrent 409 for /api/v2/torrents/add', 409);
+    };
+
+    await expect(downloads.startDownload(item.id)).rejects.toBeInstanceOf(
+      QbtError,
+    );
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('failed');
+    expect(stored.error).toBe('download_failed');
+  });
+
+  it('reports a 5xx as qbt_unavailable', async () => {
+    const item = searchingItem();
+    torrent.addTorrent = async () => {
+      throw new QbtError('qBittorrent 502 for /api/v2/torrents/add', 502);
+    };
+
+    await expect(downloads.startDownload(item.id)).rejects.toBeInstanceOf(
+      QbtError,
+    );
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('failed');
+    expect(stored.error).toBe('qbt_unavailable');
   });
 });
 
@@ -493,5 +714,17 @@ describe('toBackendPath', () => {
     expect(
       toBackendPath('/other/movie.mkv', '/downloads', '/data/torrents'),
     ).toBe('/other/movie.mkv');
+  });
+
+  it('maps /downloads into the separate LIBRARY_DIR torrents tree', () => {
+    // Storage split: config lives in DATA_DIR, downloads in LIBRARY_DIR
+    // (mounted at /library, one filesystem with media/ so hardlinks work).
+    expect(
+      toBackendPath(
+        '/downloads/Movie.2024/movie.mkv',
+        '/downloads',
+        '/library/torrents',
+      ),
+    ).toBe('/library/torrents/Movie.2024/movie.mkv');
   });
 });

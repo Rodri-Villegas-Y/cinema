@@ -51,7 +51,7 @@ function build(): void {
   sleeps = [];
   imports = createImports({
     library,
-    dataDir: tmp,
+    libraryDir: tmp,
     jellyfin,
     jellyfinTries: 3,
     jellyfinRetryMs: 10,
@@ -185,6 +185,67 @@ describe('importDownload', () => {
     const stored = library.get(item.id) as LibraryItem;
     expect(stored.mediaState).toBe('ready');
     expect(stored.filePath).toBe(dest);
+  });
+
+  it.each(['EPERM', 'ENOTSUP', 'EMLINK', 'EINVAL'])(
+    'falls back to a copy when the hardlink fails with %s',
+    async (code) => {
+      // Windows host bind mounts reject links with EPERM/ENOTSUP/EMLINK/
+      // EINVAL, not only EXDEV: the import must degrade, never fail.
+      const { main } = movieDownload();
+      const item = importingItem(path.dirname(main));
+      jellyfin.listed = { id: 'jf-1', name: 'Hope', tmdbId: String(TMDB_ID) };
+      const link = vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => {
+        throw Object.assign(new Error(`link failed: ${code}`), { code });
+      });
+
+      await imports.importDownload(item.id);
+
+      expect(link).toHaveBeenCalledTimes(1);
+      const dest = expectedPath();
+      expect(fs.readFileSync(dest)).toEqual(fs.readFileSync(main));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('hardlink');
+      expect((library.get(item.id) as LibraryItem).mediaState).toBe('ready');
+      expect((library.get(item.id) as LibraryItem).filePath).toBe(dest);
+    },
+  );
+
+  it('fails the import when the link error is not a known limitation', async () => {
+    const { main } = movieDownload();
+    const item = importingItem(path.dirname(main));
+    vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+
+    await imports.importDownload(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('failed');
+    expect(stored.error).toBe('import_failed');
+    expect(errors).toHaveLength(1);
+  });
+
+  it('writes media under LIBRARY_DIR, apart from the torrent tree', async () => {
+    const { main } = movieDownload();
+    const libraryDir = path.join(tmp, 'library');
+    const split = createImports({
+      library,
+      libraryDir,
+      jellyfin,
+      jellyfinTries: 1,
+      sleep: async () => {},
+      onWarning: (message) => warnings.push(message),
+    });
+    const item = importingItem(path.dirname(main));
+
+    await split.importDownload(item.id);
+
+    const dest = (library.get(item.id) as LibraryItem).filePath as string;
+    expect(dest.startsWith(path.join(libraryDir, 'media', 'movies'))).toBe(
+      true,
+    );
+    expect(fs.existsSync(dest)).toBe(true);
   });
 
   it('strips filesystem-hostile characters from the target name', async () => {

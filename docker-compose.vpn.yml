@@ -35,6 +35,12 @@ services:
     # Kill-switch: qBittorrent has no network of its own; it shares gluetun's
     # namespace, so if the VPN drops, torrent traffic stops.
     network_mode: service:gluetun
+    # No published ports of its own (gluetun owns the namespace). The WebUI
+    # port is published by gluetun above. Incoming peer connections (6881)
+    # can therefore only arrive through the VPN provider: it must forward that
+    # port to you, otherwise qBittorrent stays "firewalled" and connects to
+    # fewer peers. Many providers offer a forwarded port you can set as
+    # qBittorrent's listen port in its WebUI (Tools > Options > Connection).
     ports: !reset []
 
   backend:

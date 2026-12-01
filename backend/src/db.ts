@@ -55,6 +55,13 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN download_path TEXT;
     `,
   },
+  {
+    version: 4,
+    name: 'item_selected_magnet_url',
+    sql: `
+      ALTER TABLE items ADD COLUMN selected_magnet_url TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

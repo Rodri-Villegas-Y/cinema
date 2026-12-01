@@ -251,6 +251,52 @@ describe('qBittorrent client torrents', () => {
     expect(hash).toBe('ccc333');
   });
 
+  it('treats a 409 on add as already present and returns the known hash', async () => {
+    // qBittorrent 5.x answers 409 when the same hash is already in the
+    // session (a stalled torrent we tried to re-add). That is not an error:
+    // the torrent is there, so the orchestrator can keep driving it.
+    const infoHash = 'd'.repeat(40);
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      if (call.url.pathname === '/api/v2/torrents/add') {
+        return response('Conflict', { status: 409 });
+      }
+      return response('', { status: 200 });
+    });
+    const torrent = client(fetchImpl);
+
+    const hash = await torrent.addTorrent({
+      source: `magnet:?xt=urn:btih:${infoHash}`,
+      infoHash,
+      savePath: '/data/torrents',
+      category: 'movies',
+    });
+
+    expect(hash).toBe(infoHash);
+    const start = calls.find(
+      (c) => c.url.pathname === '/api/v2/torrents/start',
+    );
+    expect(asForm(start?.body).get('hashes')).toBe(infoHash);
+  });
+
+  it('still throws a 409 when the hash cannot be determined', async () => {
+    const { fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      if (call.url.pathname === '/api/v2/torrents/add') {
+        return response('Conflict', { status: 409 });
+      }
+      return json([]);
+    });
+    const torrent = client(fetchImpl);
+
+    const error = await torrent
+      .addTorrent({ source: 'https://indexer.test/dl/1.torrent' })
+      .catch((err: unknown) => err);
+
+    expect(error).toBeInstanceOf(QbtError);
+    expect((error as QbtError).status).toBe(409);
+  });
+
   it('maps torrents/info to the fields the orchestrator needs', async () => {
     const { calls, fetchImpl } = createFetch((call) => {
       if (call.url.pathname === '/api/v2/auth/login') return loginOk();

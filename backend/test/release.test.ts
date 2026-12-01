@@ -85,6 +85,29 @@ describe('release parser: scene names', () => {
   });
 });
 
+describe('release parser: YTS / Prowlarr naming', () => {
+  it('takes the year from a parenthesized token', () => {
+    // Prowlarr reports YTS releases as `Blade Runner (1982) [1080p] …`; the
+    // bracketed tags are advertising, the year is the only identity signal
+    // left (YTS sends ids too, but other indexers do not).
+    expect(
+      parseRelease('Blade Runner (1982) [1080p] [BluRay] [5.1] [YTS.MX]'),
+    ).toMatchObject({ title: 'Blade Runner', year: 1982 });
+  });
+
+  it('keeps a numbered sequel title and its own year apart', () => {
+    expect(
+      parseRelease('Blade Runner 2049 (2017) [1080p] [BluRay] [YTS.MX]'),
+    ).toMatchObject({ title: 'Blade Runner', year: 2017 });
+  });
+
+  it('parses a foreign-titled release with a parenthesized year', () => {
+    expect(
+      parseRelease('Burêdo rannâ Burakku auto 2022 (2017) [720p] [YTS.MX]'),
+    ).toMatchObject({ year: 2017 });
+  });
+});
+
 describe('release parser: about Asia-specific naming', () => {
   it('parses a Korean-flagged BluRay DTS release', () => {
     expect(

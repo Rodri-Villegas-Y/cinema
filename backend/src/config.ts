@@ -16,7 +16,15 @@ const EnvSchema = z.object({
   ADMIN_PASSWORD: z
     .string()
     .min(1, 'ADMIN_PASSWORD is required (set it in .env)'),
+  /** Configuration + database only (never media): `./data` by default. */
   DATA_DIR: z.string().min(1).default('./data'),
+  /**
+   * Torrents and imported media. Defaults to `DATA_DIR` so a single-tree
+   * install keeps working; compose mounts the host's `MEDIA_ROOT` here
+   * (`/library`) so media can live on a different disk while the database
+   * and service configs stay in `DATA_ROOT`.
+   */
+  LIBRARY_DIR: z.string().min(1).optional(),
   /**
    * Built SPA directory. Resolved from the process cwd, which is `backend/`
    * for both `npm run dev` and `node dist/index.js`, so the default points at
@@ -53,7 +61,13 @@ const EnvSchema = z.object({
   HARDWARE_TRANSCODE: booleanFromEnv,
 });
 
-export type Config = z.infer<typeof EnvSchema>;
+type ParsedConfig = z.infer<typeof EnvSchema>;
+
+/**
+ * `LIBRARY_DIR` falls back to `DATA_DIR`: a single-tree install (the
+ * pre-split default) keeps working without any extra configuration.
+ */
+export type Config = ParsedConfig & { LIBRARY_DIR: string };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = EnvSchema.safeParse(env);
@@ -63,5 +77,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       .join('; ');
     throw new Error(`Invalid configuration: ${issues}`);
   }
-  return parsed.data;
+  return {
+    ...parsed.data,
+    LIBRARY_DIR: parsed.data.LIBRARY_DIR ?? parsed.data.DATA_DIR,
+  };
 }

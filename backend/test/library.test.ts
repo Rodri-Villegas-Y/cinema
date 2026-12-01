@@ -19,6 +19,7 @@ const GB = 1024 ** 3;
 const MATRIX_RAW = {
   id: 603,
   title: 'The Matrix',
+  imdb_id: 'tt0133093',
   overview: 'A hacker learns the truth.',
   poster_path: '/matrix.jpg',
   backdrop_path: null,
@@ -35,8 +36,29 @@ const WEB_DL_1080 = {
   leechers: 2,
   protocol: 'torrent',
   downloadUrl: 'https://prowlarr.test/dl/1',
+  magnetUrl: 'https://prowlarr.test/1/download?apikey=key&link=magnet',
   infoHash: 'aaa111',
   indexer: 'TestIndexer',
+};
+
+/** The same movie from an indexer that sends no ids, only a year. */
+const MATRIX_1999_LOOKALIKE = {
+  title: 'The.Matrix.1999.720p.WEB-DL.x264.AAC-NTb.YTS',
+  size: 2 * GB,
+  seeders: 12,
+  leechers: 1,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/9',
+  infoHash: 'eee555',
+  indexer: 'TestIndexer',
+};
+
+/** A different movie that shares the title: the year has to drop it. */
+const MATRIX_2021 = {
+  ...WEB_DL_1080,
+  title: 'The.Matrix.2021.1080p.WEB-DL.DDP5.1.H.264-GROUP',
+  magnetUrl: null,
+  infoHash: 'ddd444',
 };
 
 const WEB_DL_720 = {
@@ -201,7 +223,7 @@ describe('items migration', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4]);
 
     fresh
       .prepare(
@@ -271,18 +293,36 @@ describe('GET /api/library/availability', () => {
     expect(body.candidates[1].resolution).toBe('720p');
 
     const search = searchCalls()[0];
-    expect(search.searchParams.get('query')).toBe('tmdbid:603');
+    // The IMDb id leads: it is what Prowlarr's movie search actually
+    // supports on indexers such as YTS.
+    expect(search.searchParams.get('query')).toBe('imdbid:tt0133093');
     expect(search.searchParams.get('type')).toBe('search');
     expect(search.searchParams.get('categories')).toBe('2000');
     const indexerHeaders = headers[calls.indexOf(search)];
     expect(indexerHeaders['X-Api-Key']).toBe(PROWLARR_KEY);
   });
 
+  it('drops releases whose year belongs to another movie', async () => {
+    // Live failure: a "Blade Runner" title search mixed the 1982 film with
+    // its 2017 sequel. The year on the item is what separates them.
+    respond = (url) =>
+      url.pathname === '/api/v1/search'
+        ? { body: [MATRIX_1999_LOOKALIKE, MATRIX_2021] }
+        : defaultResponder(url);
+
+    const res = await authedGet('/api/library/availability?tmdbId=603');
+
+    expect(res.statusCode).toBe(200);
+    expect(
+      res.json().candidates.map((c: { title: string }) => c.title),
+    ).toEqual([MATRIX_1999_LOOKALIKE.title]);
+  });
+
   it('falls back to the sanitized title when the id search is empty', async () => {
     const search = (url: URL): FakeResponse => {
       if (url.pathname !== '/api/v1/search') return defaultResponder(url);
       const query = url.searchParams.get('query') ?? '';
-      if (query.startsWith('tmdbid:')) return { body: [] };
+      if (query.includes(':')) return { body: [] };
       return { body: [WEB_DL_1080] };
     };
     respond = (url) => search(url);
@@ -292,7 +332,7 @@ describe('GET /api/library/availability', () => {
     expect(res.json().candidates).toHaveLength(1);
 
     const queries = searchCalls().map((u) => u.searchParams.get('query'));
-    expect(queries).toEqual(['tmdbid:603', 'The Matrix']);
+    expect(queries).toEqual(['imdbid:tt0133093', 'tmdbid:603', 'The Matrix']);
   });
 
   it('reports nothing available when no release survives', async () => {
@@ -358,6 +398,10 @@ describe('POST /api/library/request', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({
       title: 'The Matrix',
+      // Filled at request time so the indexer can search by IMDb id (YTS has
+      // no tmdbId search type) and so later attempts keep it.
+      imdb_id: 'tt0133093',
+      selected_magnet_url: WEB_DL_1080.magnetUrl,
       year: 1999,
       media_state: 'searching',
       subtitle_state: 'pending',

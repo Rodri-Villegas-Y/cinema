@@ -52,6 +52,10 @@ const jellyfin = createJellyfin({
   baseUrl: config.JELLYFIN_URL,
   apiKey: config.JELLYFIN_API_KEY ?? '',
 });
+// Downloads and media live in LIBRARY_DIR (compose mounts the host's
+// MEDIA_ROOT at /library), which defaults to DATA_DIR. Keeping torrents/ and
+// media/ on one filesystem is what lets the import hardlink instead of copy.
+const libraryDir = config.LIBRARY_DIR;
 const downloads = createDownloads({
   library,
   indexer,
@@ -61,7 +65,7 @@ const downloads = createDownloads({
     password: config.QBITTORRENT_PASSWORD,
   }),
   savePath: config.QBITTORRENT_DOWNLOAD_PATH,
-  downloadDir: path.join(config.DATA_DIR, 'torrents'),
+  downloadDir: path.join(libraryDir, 'torrents'),
   broadcast: hub.broadcast,
   preferH264,
   stallTimeoutMs: config.TORRENT_STALL_TIMEOUT_MS,
@@ -71,7 +75,7 @@ const downloads = createDownloads({
 });
 const imports = createImports({
   library,
-  dataDir: config.DATA_DIR,
+  libraryDir,
   // Without an API key Jellyfin stays unmanaged: the media library still
   // exists, Jellyfin just finds the files on its own next scan.
   jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,

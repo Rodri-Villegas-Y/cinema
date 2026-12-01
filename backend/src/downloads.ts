@@ -2,13 +2,16 @@
  * Download orchestration — the media state machine driver.
  *
  * T6 leaves an item in `searching` with the selected release stored on it.
- * This service adds that magnet to qBittorrent paused, inspects the payload
- * before downloading anything, starts safe releases and then polls progress
- * until the item is `importing` (T8 hardlinks and rescans).
+ * This service resolves that release into something qBittorrent can actually
+ * download (the indexer's magnet, preferably: a bare-hash magnet has no
+ * trackers and never finds peers), adds it, inspects the payload before
+ * downloading anything, starts safe releases and then polls progress until
+ * the item is `importing` (T8 hardlinks and rescans).
  *
  * Unsafe releases and stalls fall back to the next best candidate, bounded to
- * `maxAttempts` per session. Nothing here starts a timer: `index.ts` calls
- * `startPoller`, tests call `startDownload` / `pollDownloads` directly.
+ * `maxAttempts` per session; the dead torrent is removed from qBittorrent so
+ * the retry does not collide with it. Nothing here starts a timer: `index.ts`
+ * calls `startPoller`, tests call `startDownload` / `pollDownloads` directly.
  */
 
 import {
@@ -34,8 +37,39 @@ const DEFAULT_METADATA_TIMEOUT_MS = 60_000;
 const DEFAULT_METADATA_POLL_MS = 2_000;
 const DEFAULT_STALL_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** qBittorrent states that mean the payload is fully downloaded. */
-const COMPLETE_STATES = new Set(['uploading', 'stalledUP', 'completed']);
+/**
+ * Trackers appended to a last-resort hash-only magnet.
+ *
+ * A magnet built from nothing but `xt=urn:btih:<hash>` has no trackers at
+ * all: qBittorrent then relies only on DHT/PeX/LSD, which live testing
+ * against qBittorrent 5.x + YTS never managed to connect (0 real trackers,
+ * `seeds 0 / num_complete 4`). These are long-lived public trackers; the
+ * indexer's own magnet is always preferred over this list.
+ */
+export const PUBLIC_TRACKERS = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://tracker.torrent.eu.org:451/announce',
+  'udp://exodus.desync.com:6969/announce',
+  'udp://tracker.openbittorrent.com:6969/announce',
+];
+
+const TORRENT_CONTENT_TYPE = 'application/x-bittorrent';
+
+/**
+ * qBittorrent states that mean the payload is fully downloaded.
+ * qBittorrent 5.x renamed the paused states (`pausedUP` → `stoppedUP`) and
+ * adds the queued/forced/checking variants on top.
+ */
+const COMPLETE_STATES = new Set([
+  'uploading',
+  'stalledUP',
+  'stoppedUP',
+  'queuedUP',
+  'forcedUP',
+  'checkingUP',
+  'completed',
+]);
 
 export interface DownloadEvent {
   type: 'item.progress';
@@ -47,16 +81,37 @@ export interface DownloadEvent {
 
 export type Broadcast = (event: DownloadEvent) => void;
 
+/** Subset of `fetch` needed to resolve a Prowlarr proxy url. */
+export type DownloadsFetch = (
+  url: string,
+  init?: { redirect?: 'follow' | 'error' | 'manual' },
+) => Promise<Response>;
+
+/**
+ * What to hand qBittorrent: a magnet/url, or a `.torrent` file body when the
+ * indexer's proxy answered with the torrent itself.
+ */
+export interface ResolvedSource {
+  source?: string;
+  file?: { name: string; data: Uint8Array };
+}
+
 export interface DownloadsOptions {
   library: LibraryStore;
   indexer: Indexer;
   torrent: TorrentClient;
   /** Where qBittorrent saves torrents (its container path, e.g. /downloads). */
   savePath: string;
-  /** Backend's view of the same torrent directory (`DATA_DIR/torrents`). */
+  /** Backend's view of the same torrent directory (`LIBRARY_DIR/torrents`). */
   downloadDir: string;
   /** WebSocket hub sink; progress is only emitted when provided. */
   broadcast?: Broadcast;
+  /**
+   * Injectable for tests. Used only to resolve an indexer proxy url into the
+   * real magnet or `.torrent` body: qBittorrent never sees that url, because
+   * a Prowlarr download link is not reachable from its container.
+   */
+  fetch?: DownloadsFetch;
   preferH264?: boolean;
   maxAttempts?: number;
   metadataTimeoutMs?: number;
@@ -89,6 +144,8 @@ interface CandidateRef {
   key: string;
   infoHash: string | null;
   title: string;
+  /** The indexer's magnet proxy url (or a real magnet). */
+  magnetUrl: string | null;
   downloadUrl: string | null;
   quality: string | null;
 }
@@ -108,9 +165,13 @@ export function toBackendPath(
 }
 
 function magnetFor(infoHash: string, title: string): string {
-  const base = `magnet:?xt=urn:btih:${infoHash}`;
+  const params = [`xt=urn:btih:${infoHash}`];
   const name = title.trim();
-  return name ? `${base}&dn=${encodeURIComponent(name)}` : base;
+  if (name) params.push(`dn=${encodeURIComponent(name)}`);
+  for (const tracker of PUBLIC_TRACKERS) {
+    params.push(`tr=${encodeURIComponent(tracker)}`);
+  }
+  return `magnet:?${params.join('&')}`;
 }
 
 function candidateKey(candidate: IndexerCandidate): string {
@@ -119,9 +180,27 @@ function candidateKey(candidate: IndexerCandidate): string {
 
 /** Machine-readable reason stored on an item whose download failed. */
 function errorCode(error: unknown): string {
-  if (error instanceof QbtError) return 'qbt_unavailable';
+  if (error instanceof QbtError) {
+    // Only transport/auth/server failures make qBittorrent "unavailable".
+    // A 4xx (e.g. 409 duplicate, 400 malformed) is our own request.
+    if (
+      error.status === 0 ||
+      error.status === 401 ||
+      error.status === 403 ||
+      error.status >= 500
+    ) {
+      return 'qbt_unavailable';
+    }
+    return 'download_failed';
+  }
   if (error instanceof IndexerError) return 'indexer_unavailable';
   return 'download_failed';
+}
+
+/** A `.torrent` file name qBittorrent accepts for the given release. */
+function torrentFileName(title: string): string {
+  const base = title.replace(/[/\\:*?"<>|]+/g, ' ').trim() || 'release';
+  return `${base}.torrent`;
 }
 
 /**
@@ -157,6 +236,8 @@ export function createDownloads(options: DownloadsOptions): Downloads {
   const metadataPollMs = options.metadataPollMs ?? DEFAULT_METADATA_POLL_MS;
   const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   const now = options.now ?? Date.now;
+  const doFetch: DownloadsFetch =
+    options.fetch ?? ((url, init) => globalThis.fetch(url, init));
   const sleep =
     options.sleep ??
     ((ms: number) =>
@@ -235,6 +316,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         key: item.selectedInfoHash,
         infoHash: item.selectedInfoHash,
         title,
+        magnetUrl: item.selectedMagnetUrl,
         downloadUrl: null,
         quality: item.selectedQuality ?? qualityLabel(parseRelease(title)),
       };
@@ -243,6 +325,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     const candidates = await indexer.search({
       tmdbId: item.tmdbId,
       imdbId: item.imdbId ?? undefined,
+      year: item.year ?? undefined,
       title: item.title,
     });
     const fresh = candidates.filter(
@@ -254,18 +337,78 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       key: candidateKey(picked),
       infoHash: picked.infoHash,
       title: picked.title,
+      magnetUrl: picked.magnetUrl,
       downloadUrl: picked.downloadUrl,
       quality: qualityLabel(picked.release),
     };
   }
 
-  function sourceFor(candidate: CandidateRef): string | null {
-    if (candidate.infoHash) {
-      return magnetFor(candidate.infoHash, candidate.title);
+  /**
+   * Resolve an indexer proxy url into something qBittorrent can use.
+   *
+   * Prowlarr answers `/download?link=...` with a redirect to the real magnet
+   * (the only copy that keeps the swarm's trackers) or with the `.torrent`
+   * body itself. qBittorrent cannot reach that url (it lives on another
+   * container internal port, with an api key), so the backend resolves it.
+   */
+  async function fetchVia(
+    url: string,
+    title: string,
+  ): Promise<ResolvedSource | null> {
+    let res: Response;
+    try {
+      res = await doFetch(url, { redirect: 'manual' });
+    } catch (error) {
+      report(error);
+      return null;
     }
-    return candidate.downloadUrl;
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || !location.startsWith('magnet:')) return null;
+      return { source: location };
+    }
+    if (!res.ok) return null;
+
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    const data = new Uint8Array(await res.arrayBuffer());
+    const head = new TextDecoder().decode(data.subarray(0, 3));
+    if (contentType.includes(TORRENT_CONTENT_TYPE) || head === 'd8:') {
+      return { file: { name: torrentFileName(title), data } };
+    }
+    return null;
   }
 
+  /**
+   * Best source for a candidate, in order: its magnet, the indexer proxy url
+   * (resolved here), then a hash magnet with public trackers.
+   */
+  async function resolveSource(
+    candidate: CandidateRef,
+  ): Promise<ResolvedSource | null> {
+    const urls: string[] = [];
+    for (const url of [candidate.magnetUrl, candidate.downloadUrl]) {
+      const value = url?.trim();
+      if (value && !urls.includes(value)) urls.push(value);
+    }
+
+    for (const url of urls) {
+      if (url.startsWith('magnet:')) return { source: url };
+      const resolved = await fetchVia(url, candidate.title);
+      if (resolved) return resolved;
+    }
+
+    if (candidate.infoHash) {
+      return { source: magnetFor(candidate.infoHash, candidate.title) };
+    }
+    // No hash and nothing resolvable: the last chance is the url itself.
+    return urls.length > 0 ? { source: urls[0] } : null;
+  }
+
+  /**
+   * Remove a torrent before trying the next candidate. `deleteFiles` is
+   * decided by the caller: an unsafe payload or a timed-out metadata fetch
+   * has nothing worth keeping, a stalled download keeps its partial data.
+   */
   async function removeTorrent(
     hash: string,
     deleteFiles: boolean,
@@ -316,16 +459,17 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
       session.attempts += 1;
       session.tried.add(candidate.key);
-      const source = sourceFor(candidate);
-      if (!source) {
-        // Nothing downloadable (no hash and no .torrent URL): next candidate.
+      const resolved = await resolveSource(candidate);
+      if (!resolved) {
+        // Nothing downloadable (no magnet, no hash, no url): next candidate.
         failure = 'unsafe';
         reason = 'no-video';
         continue;
       }
 
       const hash = await torrent.addTorrent({
-        source,
+        source: resolved.source,
+        file: resolved.file,
         infoHash: candidate.infoHash ?? undefined,
         paused: false,
         savePath: options.savePath,
@@ -336,7 +480,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       const metadata = await waitForMetadata(hash);
       if (!metadata) {
         failure = 'metadata_timeout';
-        await removeTorrent(hash, false);
+        await removeTorrent(hash, true);
         continue;
       }
 
@@ -360,6 +504,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         mediaState: 'downloading',
         selectedTitle: candidate.title,
         selectedInfoHash: hash,
+        selectedMagnetUrl: candidate.magnetUrl,
         selectedQuality: candidate.quality,
         error: null,
       });
@@ -369,15 +514,14 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     terminal(itemId, failure, reason);
   }
 
-  async function stall(item: LibraryItem, session: Session): Promise<void> {
+  async function stall(
+    item: LibraryItem,
+    session: Session,
+    progress: number,
+  ): Promise<void> {
     const hash = session.hash ?? item.selectedInfoHash;
-    if (hash) {
-      try {
-        await torrent.stop(hash);
-      } catch (error) {
-        report(error);
-      }
-    }
+    if (hash) await removeTorrent(hash, progress <= 0);
+    session.hash = null;
     session.failure = 'stalled';
     session.zeroSince = null;
     library.update(item.id, { mediaState: 'searching' });
@@ -464,14 +608,14 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       const session = ensureSession(item);
 
       if (info.state === 'stalledDL') {
-        await stall(item, session);
+        await stall(item, session, progress);
         continue;
       }
 
       if (progress <= 0) {
         if (session.zeroSince === null) session.zeroSince = now();
         else if (now() - session.zeroSince >= stallTimeoutMs) {
-          await stall(item, session);
+          await stall(item, session, progress);
           continue;
         }
       } else {

@@ -27,6 +27,12 @@ export interface IndexerCandidate extends ScoreableRelease {
   leechers: number;
   protocol: string;
   downloadUrl: string | null;
+  /**
+   * The indexer's magnet url. Prowlarr proxies it (`/1/download?...`), so it
+   * is usually an HTTP url that redirects to the real magnet — which is the
+   * only source that still carries the swarm's trackers (T7 resolves it).
+   */
+  magnetUrl: string | null;
   infoHash: string | null;
   indexer: string | null;
   release: ParsedRelease;
@@ -38,6 +44,12 @@ export interface IndexerQuery {
   tmdbId?: number;
   imdbId?: string;
   title: string;
+  /**
+   * Release year of the requested movie. Titles collide across sequels and
+   * remakes (`Blade Runner` 1982 / 2049), so releases whose parsed year is
+   * more than one year apart are dropped.
+   */
+  year?: number;
 }
 
 export interface Indexer {
@@ -81,7 +93,10 @@ interface RawRelease {
   leechers?: unknown;
   protocol?: unknown;
   downloadUrl?: unknown;
+  magnetUrl?: unknown;
   infoHash?: unknown;
+  imdbId?: unknown;
+  tmdbId?: unknown;
   indexer?: unknown;
 }
 
@@ -91,6 +106,47 @@ function asNumber(value: unknown, fallback = 0): number {
 
 function asText(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
+}
+
+/** `0083658`, ` tt0083658 ` and `TT0083658` are the same IMDb id. */
+export function normalizeImdbId(
+  value: string | null | undefined,
+): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) return null;
+  return /^\d+$/.test(trimmed) ? `tt${trimmed}` : trimmed;
+}
+
+/**
+ * Does this release really describe the requested movie?
+ *
+ * Prowlarr returns the ids of the movie a release belongs to, so a mismatch
+ * is authoritative. Only non-zero ids are a claim: plenty of indexers send
+ * `0`/`null`. The year is the fallback signal for indexers that send no ids
+ * at all; release/premiere dates disagree upstream by a year, so ±1 passes.
+ */
+function matchesRequest(
+  raw: RawRelease,
+  release: ParsedRelease,
+  query: IndexerQuery,
+): boolean {
+  const releaseTmdb = asNumber(raw.tmdbId);
+  if (releaseTmdb !== 0 && query.tmdbId && releaseTmdb !== query.tmdbId) {
+    return false;
+  }
+  const releaseImdb = normalizeImdbId(asText(raw.imdbId));
+  const queryImdb = normalizeImdbId(query.imdbId);
+  if (releaseImdb && queryImdb && releaseImdb !== queryImdb) return false;
+  if (
+    release.year !== undefined &&
+    typeof query.year === 'number' &&
+    Number.isFinite(query.year) &&
+    Math.abs(release.year - query.year) > 1
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /** Search terms are plain words: strip punctuation indexers choke on. */
@@ -144,26 +200,35 @@ export function createIndexer(options: IndexerOptions): Indexer {
     return Array.isArray(wrapped.releases) ? wrapped.releases : [];
   }
 
-  /** Search terms in preference order: ids first, then the title. */
+  /**
+   * Search terms in preference order: exact ids first, then the title.
+   * The IMDb id leads because it is what Prowlarr's movie search types
+   * actually support on indexers such as YTS (`q`, `imdbId`; no `tmdbId`).
+   */
   function queryTerms(query: IndexerQuery): string[] {
     const terms: string[] = [];
+    const imdbId = normalizeImdbId(query.imdbId);
+    if (imdbId) terms.push(`imdbid:${imdbId}`);
     if (typeof query.tmdbId === 'number' && Number.isFinite(query.tmdbId)) {
       terms.push(`tmdbid:${query.tmdbId}`);
     }
-    if (query.imdbId) terms.push(`imdbid:${query.imdbId}`);
     const title = sanitizeTitle(query.title);
     if (title) terms.push(title);
     return terms;
   }
 
-  function toCandidate(raw: RawRelease): IndexerCandidate | null {
+  function toCandidate(
+    raw: RawRelease,
+    query: IndexerQuery,
+  ): IndexerCandidate | null {
     const title = asText(raw.title);
-    const infoHash = asText(raw.infoHash);
+    const infoHash = asText(raw.infoHash)?.toLowerCase() ?? null;
     if (!title) return null;
     if (raw.protocol !== 'torrent') return null;
 
     const release = parseRelease(title);
     if (isRejected(release)) return null;
+    if (!matchesRequest(raw, release, query)) return null;
 
     const base: ScoreableRelease = {
       release,
@@ -176,6 +241,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
       leechers: asNumber(raw.leechers),
       protocol: 'torrent',
       downloadUrl: asText(raw.downloadUrl),
+      magnetUrl: asText(raw.magnetUrl),
       infoHash,
       indexer: asText(raw.indexer),
       release,
@@ -183,12 +249,22 @@ export function createIndexer(options: IndexerOptions): Indexer {
     };
   }
 
+  /** Results depend on the identity of the request, so it is in the key. */
+  function cacheKeyFor(terms: string[], query: IndexerQuery): string {
+    const identity = [
+      query.tmdbId ?? '',
+      normalizeImdbId(query.imdbId) ?? '',
+      query.year ?? '',
+    ].join('/');
+    return `${terms.join('|')}#${identity}`;
+  }
+
   return {
     async search(query: IndexerQuery) {
       const terms = queryTerms(query);
       if (terms.length === 0) return [];
 
-      const key = terms.join('|');
+      const key = cacheKeyFor(terms, query);
       const hit = cache.get(key);
       if (hit && hit.expiresAt > now()) return hit.value;
 
@@ -201,7 +277,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
 
       const candidates: IndexerCandidate[] = [];
       for (const release of raw) {
-        const candidate = toCandidate(release);
+        const candidate = toCandidate(release, query);
         if (candidate) candidates.push(candidate);
       }
       candidates.sort((a, b) => b.score - a.score);

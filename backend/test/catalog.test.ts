@@ -26,6 +26,7 @@ const MATRIX_RAW = {
 
 const MATRIX_MAPPED: TmdbMovie = {
   id: 603,
+  imdbId: null,
   title: 'The Matrix',
   year: 1999,
   overview: 'A hacker learns the truth.',
@@ -53,6 +54,7 @@ const PULP_FICTION_RAW = {
 
 const PULP_FICTION_MAPPED: TmdbMovie = {
   id: 680,
+  imdbId: null,
   title: 'Pulp Fiction',
   year: 1994,
   overview: 'Hitmen, a boxer and a gangster.',
@@ -67,6 +69,7 @@ const PULP_FICTION_MAPPED: TmdbMovie = {
 
 const MATRIX_DETAIL_RAW = {
   ...MATRIX_RAW,
+  imdb_id: 'tt0133093',
   genres: [
     { id: 28, name: 'Action' },
     { id: 878, name: 'Science Fiction' },
@@ -310,6 +313,9 @@ describe('catalog routes', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       ...MATRIX_MAPPED,
+      // The indexer searches by IMDb id (YTS has no tmdbId search type), so
+      // the detail payload has to carry it.
+      imdbId: 'tt0133093',
       genres: [
         { id: 28, name: 'Action' },
         { id: 878, name: 'Science Fiction' },

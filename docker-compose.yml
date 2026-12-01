@@ -1,9 +1,9 @@
 name: cinema
 
 # Phase 1 infrastructure services. The Cinema backend is in T3 and the
-# subtitle worker is added in T10 (they share this same /data tree). Only
-# localhost ports are published here for one-time setup; the backend becomes
-# the only LAN-facing port.
+# subtitle worker is added in T10. Only localhost ports are published here
+# for one-time setup; the backend becomes the only LAN-facing port — except
+# qBittorrent's peer port, which must stay reachable from the swarm.
 #
 # NOTE: this base file runs qBittorrent DIRECTLY (no VPN). For torrent
 # anonymity, run with the VPN override:
@@ -11,6 +11,12 @@ name: cinema
 #   docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
 #
 # (see docker-compose.vpn.yml and docs/ARCHITECTURE.md § Security model).
+#
+# Storage split (two host paths):
+#   DATA_ROOT   (default ./data)          configuration + database only
+#   MEDIA_ROOT  (default ./data/library)  downloaded torrents + imported media
+# MEDIA_ROOT holds BOTH torrents/ and media/ so the import step can hardlink
+# inside one filesystem instead of copying.
 
 services:
   qbittorrent:
@@ -19,6 +25,11 @@ services:
     ports:
       # WebUI, localhost-only, for one-time setup (get the temp password).
       - "127.0.0.1:8081:8080"
+      # Peer port. Without it the swarm cannot open an incoming connection
+      # back to us: live testing showed a healthy swarm (seeds > 0) but zero
+      # peers and no data. TCP and UDP, same number.
+      - "6881:6881"
+      - "6881:6881/udp"
     environment:
       - PUID=${PUID:-1000}
       - PGID=${PGID:-1000}
@@ -26,7 +37,7 @@ services:
       - WEBUI_PORT=8080
     volumes:
       - ${DATA_ROOT:-./data}/qbittorrent:/config
-      - ${DATA_ROOT:-./data}/torrents:/downloads
+      - ${MEDIA_ROOT:-./data/library}/torrents:/downloads
     restart: unless-stopped
 
   prowlarr:
@@ -57,7 +68,7 @@ services:
       - TZ=${TZ:-UTC}
     volumes:
       - ${DATA_ROOT:-./data}/jellyfin:/config
-      - ${DATA_ROOT:-./data}/media:/media
+      - ${MEDIA_ROOT:-./data/library}/media:/media
     restart: unless-stopped
 
   backend:
@@ -66,12 +77,15 @@ services:
       dockerfile: backend/Dockerfile
     container_name: cinema-backend
     ports:
-      # The only LAN-facing port: the Smart TV browser talks here.
+      # The only LAN-facing application port: the Smart TV browser talks here.
       - "${APP_PORT:-8082}:8080"
     environment:
       - APP_PORT=8080
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      # Configuration + database (no media).
       - DATA_DIR=/data
+      # Torrents + imported media. One mount so hardlinks stay possible.
+      - LIBRARY_DIR=/library
       - TMDB_API_KEY=${TMDB_API_KEY:-}
       - TMDB_API_BASE_URL=${TMDB_API_BASE_URL:-https://api.themoviedb.org/3}
       - SUBTITLE_LANGUAGES=${SUBTITLE_LANGUAGES:-es}
@@ -83,9 +97,12 @@ services:
       - PROWLARR_URL=${PROWLARR_URL:-http://prowlarr:9696}
       - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
     volumes:
-      # Single /data tree: SQLite db + torrents/ + media/ (same filesystem as
-      # qBittorrent's /downloads and Jellyfin's /media, so hardlinks work).
+      # SQLite db + service configs.
       - ${DATA_ROOT:-./data}:/data
+      # The same host tree qBittorrent writes to (as /downloads) and Jellyfin
+      # reads from (as /media): torrents/ and media/ are siblings here, which
+      # is what lets the import hardlink instead of copy.
+      - ${MEDIA_ROOT:-./data/library}:/library
     depends_on:
       - jellyfin
       - prowlarr
@@ -103,9 +120,11 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-# Path layout under DATA_ROOT (ONE filesystem so hardlinks work across it):
-#   torrents/     qBittorrent download target
-#   media/        Jellyfin library root (media/movies/<Title> (<Year>) [tmdbid-N]/)
+# Host path layout (MEDIA_ROOT is ONE filesystem so hardlinks work across it):
+#   torrents/     qBittorrent download target (backend: /library/torrents)
+#   media/        Jellyfin library root (backend: /library/media/movies/…)
+# DATA_ROOT keeps configuration and state only:
+#   cinema.db     backend database
 #   gluetun/      VPN config/state (only when using docker-compose.vpn.yml)
 #   qbittorrent/  qBittorrent config
 #   prowlarr/     Prowlarr config

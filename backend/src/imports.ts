@@ -21,10 +21,28 @@ import { VIDEO_EXTENSIONS } from './safety.js';
 const DEFAULT_JELLYFIN_TRIES = 5;
 const DEFAULT_JELLYFIN_RETRY_MS = 2000;
 
+/**
+ * Link failures that only mean "this filesystem cannot hardlink", where a
+ * copy is the correct degraded behaviour. Beyond the obvious EXDEV, Windows
+ * host bind mounts (the reference deployment) answer EPERM/ENOTSUP, while
+ * EMLINK/EINVAL show up on network shares and exFAT volumes.
+ */
+const LINK_LIMITATION_CODES = new Set([
+  'EXDEV',
+  'EPERM',
+  'ENOTSUP',
+  'EMLINK',
+  'EINVAL',
+]);
+
 export interface ImportsOptions {
   library: LibraryStore;
-  /** `DATA_DIR`; media is written under `${dataDir}/media/movies`. */
-  dataDir: string;
+  /**
+   * `LIBRARY_DIR` (the media root, mounted at `/library`): media is written
+   * under `${libraryDir}/media/movies`, next to `${libraryDir}/torrents`, so
+   * the hardlink never crosses a filesystem.
+   */
+  libraryDir: string;
   /** Jellyfin client; omitted when Jellyfin is not configured. */
   jellyfin?: Jellyfin;
   /** How many times to look the item up after a scan (default 5). */
@@ -101,7 +119,7 @@ function targetFor(
 
 export function createImports(options: ImportsOptions): Imports {
   const { library, jellyfin } = options;
-  const mediaRoot = path.join(options.dataDir, 'media', 'movies');
+  const mediaRoot = path.join(options.libraryDir, 'media', 'movies');
   const jellyfinTries = options.jellyfinTries ?? DEFAULT_JELLYFIN_TRIES;
   const jellyfinRetryMs = options.jellyfinRetryMs ?? DEFAULT_JELLYFIN_RETRY_MS;
   const sleep =
@@ -119,8 +137,9 @@ export function createImports(options: ImportsOptions): Imports {
 
   /**
    * Hardlink `source` to `dest` (the expected path: the torrent keeps
-   * seeding without using twice the disk). Cross-device layouts cannot
-   * hardlink, so the degraded fallback is a copy.
+   * seeding without using twice the disk). Filesystems that cannot hardlink
+   * (a different device, a Windows host bind mount, a network share) get a
+   * copy instead: degraded, but never a failed import.
    */
   function linkIntoLibrary(
     source: string,
@@ -133,8 +152,8 @@ export function createImports(options: ImportsOptions): Imports {
       const code = (error as NodeJS.ErrnoException).code;
       // A previous run already linked it (crash between link and update).
       if (code === 'EEXIST') return dest.file;
-      if (code !== 'EXDEV') throw error;
-      warn(`cannot hardlink across devices, copying ${source}`);
+      if (!code || !LINK_LIMITATION_CODES.has(code)) throw error;
+      warn(`cannot hardlink (${code}), copying ${source}`);
       fs.copyFileSync(source, dest.file);
     }
     return dest.file;

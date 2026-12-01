@@ -83,6 +83,12 @@ const NOT_GROUPS = new Set([
 ]);
 
 const YEAR_TOKEN = /^(?:19|20)\d{2}$/;
+/**
+ * YTS-style names put the year in parentheses (`Blade Runner (1982)`), which
+ * is also how Prowlarr reports them. Without this the year — and therefore
+ * the sequel/remake filter — would be invisible.
+ */
+const PAREN_YEAR = /^\(((?:19|20)\d{2})\)$/;
 
 /** Tokens that end the title part of a release name. */
 const TECH_TOKEN = new RegExp(
@@ -232,6 +238,20 @@ function detectAudio(text: string): AudioCodec | undefined {
 }
 
 /**
+ * Release year: a parenthesized year wins (it is the film's year), then the
+ * first year-shaped token after the title, then any year-shaped token.
+ */
+function yearOf(tokens: string[], cut: number): number | undefined {
+  for (const token of tokens) {
+    const paren = PAREN_YEAR.exec(token);
+    if (paren) return Number(paren[1]);
+  }
+  let index = tokens.findIndex((t, i) => i >= cut && YEAR_TOKEN.test(t));
+  if (index === -1) index = tokens.findIndex((t) => YEAR_TOKEN.test(t));
+  return index === -1 ? undefined : Number(tokens[index]);
+}
+
+/**
  * Parse a release name. Never throws: unrecognised names come back with only
  * `title`, `raw` and the three boolean flags.
  */
@@ -244,7 +264,11 @@ export function parseRelease(raw: string): ParsedRelease {
   let cut = tokens.length;
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
-    if (YEAR_TOKEN.test(token) || TECH_TOKEN.test(token)) {
+    if (
+      YEAR_TOKEN.test(token) ||
+      PAREN_YEAR.test(token) ||
+      TECH_TOKEN.test(token)
+    ) {
       // A title can itself be a year ("1917"); look for the real one.
       if (i === 0 && YEAR_TOKEN.test(token)) continue;
       cut = i;
@@ -252,10 +276,7 @@ export function parseRelease(raw: string): ParsedRelease {
     }
   }
   const title = tokens.slice(0, cut).join(' ').trim();
-
-  let yearIndex = tokens.findIndex((t, i) => i >= cut && YEAR_TOKEN.test(t));
-  if (yearIndex === -1) yearIndex = tokens.findIndex((t) => YEAR_TOKEN.test(t));
-  const year = yearIndex === -1 ? undefined : Number(tokens[yearIndex]);
+  const year = yearOf(tokens, cut);
 
   return {
     title,

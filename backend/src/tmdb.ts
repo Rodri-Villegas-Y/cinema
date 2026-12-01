@@ -16,6 +16,12 @@ export interface TmdbGenre {
 
 export interface TmdbMovie {
   id: number;
+  /**
+   * IMDb id (`tt…`) as returned by the details endpoint. Some indexers
+   * (YTS through Prowlarr) can only be searched by IMDb id, and more than one
+   * movie can share a title, so it is stored on the item at request time.
+   */
+  imdbId: string | null;
   title: string;
   year: number | null;
   overview: string;
@@ -83,6 +89,7 @@ interface RawGenre {
 
 interface RawMovie {
   id?: number;
+  imdb_id?: string;
   title?: string;
   overview?: string;
   poster_path?: string | null;
@@ -120,6 +127,7 @@ function mapMovie(raw: RawMovie): TmdbMovie {
     : Number.NaN;
   return {
     id: raw.id ?? 0,
+    imdbId: raw.imdb_id ? raw.imdb_id : null,
     title: raw.title ?? '',
     year: Number.isNaN(year) ? null : year,
     overview: raw.overview ?? '',

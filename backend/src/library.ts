@@ -47,6 +47,8 @@ export interface LibraryItem {
   qualityProfile: string;
   selectedTitle: string | null;
   selectedInfoHash: string | null;
+  /** The indexer's magnet (usually a Prowlarr proxy url) for that release. */
+  selectedMagnetUrl: string | null;
   selectedQuality: string | null;
   /** Absolute path of the completed download (torrent content). */
   downloadPath: string | null;
@@ -67,11 +69,13 @@ export interface CreateItemInput {
 }
 
 export interface UpdateItemInput {
+  imdbId?: string | null;
   mediaState?: MediaState;
   subtitleState?: SubtitleState;
   qualityProfile?: string;
   selectedTitle?: string | null;
   selectedInfoHash?: string | null;
+  selectedMagnetUrl?: string | null;
   selectedQuality?: string | null;
   downloadPath?: string | null;
   filePath?: string | null;
@@ -99,6 +103,7 @@ interface ItemRow {
   quality_profile: string;
   selected_title: string | null;
   selected_info_hash: string | null;
+  selected_magnet_url: string | null;
   selected_quality: string | null;
   download_path: string | null;
   file_path: string | null;
@@ -110,11 +115,13 @@ interface ItemRow {
 
 /** Patchable column per update key — a whitelist, never built from input. */
 const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
+  imdbId: 'imdb_id',
   mediaState: 'media_state',
   subtitleState: 'subtitle_state',
   qualityProfile: 'quality_profile',
   selectedTitle: 'selected_title',
   selectedInfoHash: 'selected_info_hash',
+  selectedMagnetUrl: 'selected_magnet_url',
   selectedQuality: 'selected_quality',
   downloadPath: 'download_path',
   filePath: 'file_path',
@@ -135,6 +142,7 @@ function mapRow(row: ItemRow): LibraryItem {
     qualityProfile: row.quality_profile,
     selectedTitle: row.selected_title,
     selectedInfoHash: row.selected_info_hash,
+    selectedMagnetUrl: row.selected_magnet_url,
     selectedQuality: row.selected_quality,
     downloadPath: row.download_path,
     filePath: row.file_path,

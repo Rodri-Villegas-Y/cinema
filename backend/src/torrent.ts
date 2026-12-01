@@ -199,7 +199,18 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
     const res = await request('/api/v2/torrents/add', {
       method: 'POST',
       body: form,
+    }).catch(async (error: unknown) => {
+      // qBittorrent 5.x answers 409 when the hash is already in the session
+      // (a torrent we tried before, e.g. after a stall). The payload exists,
+      // so report it as added and make sure it is running: the caller drives
+      // it through the normal metadata → safety → start flow.
+      if (error instanceof QbtError && error.status === 409 && explicit) {
+        await client.start(explicit);
+        return null;
+      }
+      throw error;
     });
+    if (res === null) return explicit as string;
     const body = (await res.text()).trim();
 
     if (explicit) return explicit;

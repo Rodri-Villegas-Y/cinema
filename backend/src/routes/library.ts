@@ -13,6 +13,7 @@ import {
   IndexerError,
   type Indexer,
   type IndexerCandidate,
+  type IndexerQuery,
 } from '../indexer.js';
 import {
   QUALITY_PROFILES,
@@ -92,6 +93,23 @@ function candidateDto(candidate: IndexerCandidate) {
   };
 }
 
+/**
+ * What the indexer needs to find this exact movie: the ids when TMDB knows
+ * them (the indexer falls back to the title) plus the year, which separates
+ * sequels and remakes that share a title.
+ */
+function searchQueryFor(
+  tmdbId: number,
+  movie: { imdbId: string | null; title: string; year: number | null },
+): IndexerQuery {
+  return {
+    tmdbId,
+    imdbId: movie.imdbId ?? undefined,
+    title: movie.title,
+    year: movie.year ?? undefined,
+  };
+}
+
 /** Item shape sent to the UI (already camelCase from the store). */
 function itemDto(item: LibraryItem): LibraryItem {
   return {
@@ -138,10 +156,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   app.get('/availability', async (req) => {
     const { tmdbId } = parse(AvailabilityQuery, req.query);
     const movie = await tmdb.movieDetails(tmdbId);
-    const candidates = await indexer.search({
-      tmdbId,
-      title: movie.title,
-    });
+    const candidates = await indexer.search(searchQueryFor(tmdbId, movie));
     const capped = candidates.slice(0, MAX_CANDIDATES);
     return {
       available: capped.length > 0,
@@ -161,12 +176,14 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     const existing = library.findByTmdb(body.tmdbId);
     const item = existing
       ? (library.update(existing.id, {
+          imdbId: movie.imdbId,
           mediaState: 'searching',
           qualityProfile: profile,
           error: null,
         }) ?? existing)
       : library.create({
           tmdbId: body.tmdbId,
+          imdbId: movie.imdbId,
           title: movie.title,
           year: movie.year,
           qualityProfile: profile,
@@ -174,10 +191,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
     let candidates: IndexerCandidate[];
     try {
-      candidates = await indexer.search({
-        tmdbId: body.tmdbId,
-        title: movie.title,
-      });
+      candidates = await indexer.search(searchQueryFor(body.tmdbId, movie));
     } catch (err) {
       // Keep the persisted item honest about why it never got a release.
       library.update(item.id, {
@@ -194,6 +208,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           mediaState: 'no-torrent-found',
           selectedTitle: null,
           selectedInfoHash: null,
+          selectedMagnetUrl: null,
           selectedQuality: null,
         }) ?? item;
       return { item: itemDto(notFound) };
@@ -204,6 +219,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         mediaState: 'searching',
         selectedTitle: selected.title,
         selectedInfoHash: selected.infoHash,
+        selectedMagnetUrl: selected.magnetUrl,
         selectedQuality: qualityLabel(selected.release),
         error: null,
       }) ?? item;
