@@ -68,6 +68,8 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e`, `9faa576`, `ea57a02`, `f418abe` |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
+| T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | worker | item 3 (extends the internal worker contract) | pending | — |
+| T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
@@ -815,3 +817,27 @@ commit for native review. Push / PR / merge are the user's decisions.
   (`docs/INSTALL.md` §10) on the Samsung TV, the live VPN kill-switch test
   (needs VPN credentials, deferred since L8), running the installer script,
   and the image build of the worker with faster-whisper (T14).
+- **L48** — User (verbatim): "esto porque pasa? Download stalled
+  (metadata_timeout) , probe y puedo ver cinema en la tv, pude borrar sin
+  problemas una peli, he descargado alguna peli koreana pero quedan en
+  metadata_timeout entonces no puedo hacer el proceso de crear subtitutlos,
+  deberia existir un log de lo que esta pasando con una peli en movies/{id}
+  deberia existir una seccion log y ver cuando se agrego, el comienzo del
+  download, encontro sub, sincronizo, encontro solo en ingles y esta
+  convirtiendo a es. etc porque pasa que no se si esta pegado o si esta
+  haciendo algo el sistema." **Diagnosis (live, T14/T15 stack running):**
+  qBittorrent itself is healthy (connected, 363 DHT nodes, 3 other torrents
+  downloading). The stalled items are old/niche YTS releases. The app waits
+  only 60 s per candidate (`DEFAULT_METADATA_TIMEOUT_MS`, 3 candidates).
+  Experiment: re-adding three stalled magnets at once, two went to
+  `queuedDL` immediately and one (Haemoo 2014, 0 seeds) sat in `metaDL` for
+  the full 7 minutes. qBittorrent has `queueing_enabled=true`,
+  `max_active_downloads=3`; two downloads were already active, so the dead
+  swarm held the single free slot and the others were queued — a queued
+  magnet does not fetch metadata, so the app's `files()` poll never saw a
+  file list and timed out. (My experiment loop counted `queuedDL` as
+  "metadata received"; that was a false positive, the state proves the
+  opposite.) So: part queueing (fixable, T18), part genuinely dead swarms
+  (Haemoo: no peers at all). The backend printed nothing about any of it —
+  hence the user's second request (T17): there is no per-item trail, so the
+  user cannot tell stuck from working.
