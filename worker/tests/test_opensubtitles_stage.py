@@ -296,6 +296,87 @@ class ValidationTest(StageTestCase):
         self.assertEqual(self.remaining_files(), [])
 
 
+class _Reporter:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, item_id, state, detail=None):
+        self.calls.append((item_id, state, detail))
+
+    @property
+    def details(self):
+        return [detail for _item, _state, detail in self.calls if detail]
+
+
+class ProgressTest(StageTestCase):
+    """T17b: search step, candidate verdicts and the quota are reported."""
+
+    def test_a_hash_match_is_reported(self):
+        self.fake.serve_file(555, SRT_BODY)
+        self.search_returns(hash_results=[candidate(555, hash_match=True)])
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        self.assertIn("hash match found", reporter.details)
+
+    def test_searching_by_imdb_id_is_reported_when_the_hash_misses(self):
+        self.fake.serve_file(555, SRT_BODY)
+        self.search_returns(imdb_results=[candidate(555)])
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        self.assertIn("searching by imdb id", reporter.details)
+        self.assertNotIn("hash match found", reporter.details)
+
+    def test_no_candidates_are_reported_when_nothing_is_found(self):
+        self.search_returns()
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        self.assertIn("no candidates", reporter.details)
+
+    def test_a_rejected_candidate_is_reported_with_its_position(self):
+        self.fake.serve_file(555, HTML_BODY)
+        self.fake.serve_file(556, SRT_BODY)
+        self.search_returns(
+            imdb_results=[
+                candidate(555, download_count=900),
+                candidate(556, download_count=1),
+            ]
+        )
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        self.assertIn("candidate 1/2: rejected (not a subtitle)", reporter.details)
+
+    def test_a_quota_exhaustion_is_reported_with_the_retry_time(self):
+        self.now = NOW
+        self.fake.reset_at = NOW + 120
+        self.fake.download_handler = lambda _file_id, _payload: (406, self.fake.quota_body())
+        self.search_returns(imdb_results=[candidate(555), candidate(556)])
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        # NOW is 2023-11-14T22:13:20Z; the reset is two minutes later.
+        self.assertIn("quota exhausted, retry at 22:15 UTC", reporter.details)
+
+    def test_a_failing_reporter_does_not_lose_the_downloaded_track(self):
+        self.fake.serve_file(555, SRT_BODY)
+        self.search_returns(imdb_results=[candidate(555)])
+
+        def reporter(*_args, **_kwargs):
+            raise RuntimeError("backend down")
+
+        outcome = self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        self.assertEqual(len(outcome.tracks), 1)
+
+
 class QuotaTest(StageTestCase):
     def test_a_406_returns_a_retry_time_and_downloads_nothing_else(self):
         self.now = NOW

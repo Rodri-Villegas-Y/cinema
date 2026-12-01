@@ -12,7 +12,8 @@ candidate against the film's speech, fix the bad ones with alass/ffsubsync);
 **T13** adds the `translate` stage (free OPUS-MT models converted to
 CTranslate2 at image build time, or an Ollama / OpenAI-compatible chat model);
 **T14** adds the `generate` stage (faster-whisper transcription with VAD,
-translated into the wanted language, GPU-yielding).
+translated into the wanted language, GPU-yielding); **T17b** adds the activity
+detail of every stage progress call (the per-item log the user sees, L51).
 
 - Design: `docs/ARCHITECTURE.md` § *Subtitle pipeline* and § *Components >
   Subtitle worker*.
@@ -33,6 +34,8 @@ translated into the wanted language, GPU-yielding).
    every download against the film's own speech before delivering it;
    `translate` turns a track an earlier stage left behind into a language that
    is still missing; `generate` transcribes the film when nothing was found.
+   The backend progress calls carry a short `detail` that becomes the item's
+   activity log (see *Activity detail* below).
 4. Posts the result: `ready` with all tracks, `none`, or — when a source asked
    for one — `none` plus `retryAfterSeconds` and a short `detail`.
 5. Sleeps `WORKER_POLL_SECONDS` only when the queue was empty.
@@ -41,6 +44,28 @@ Failures: a stage raising posts `{state: "failed", error}` and the loop keeps
 polling. A backend that is not up yet (or a token file that does not exist
 yet) is retried with exponential backoff, capped at 60 s. `SIGTERM`/`SIGINT`
 finish the job in flight and exit `0`.
+
+### Activity detail (T17b, L51)
+
+The pipeline reports one progress call per stage **before** it runs, with
+`detail: null`. Each stage adds short, secret-free, human lines with the same
+state, and every report is advisory: a backend hiccup is logged and the job
+keeps going (a `detail` is trimmed to 500 characters, what the backend stores).
+Never included: credentials, tokens, API keys, paths beyond a basename, or
+magnet/URL query strings. The logs look like this (Spanish wanted):
+
+| Stage | Detail |
+| ----- | ------ |
+| `sidecar` | `found es` / `found es, en` / `no sidecar subtitles` |
+| `opensubtitles` | `hash match found`, else `searching by imdb id` when the hash misses; `candidate 1/3: score 0.45, synced with alass, accepted` (or `rejected`), `candidate 1/3: rejected (not a subtitle)` / `(empty download)`; `quota exhausted, retry at 22:15 UTC`; `no candidates` |
+| `translate` | `translating en → es (748 cues)` then `translated: 748 cues in 14.3 s` |
+| `generate` | `transcribing in ko (model small, cpu)`, `transcribed: 36 cues`, `language detection not trusted: de 52%`, `waiting: playback is transcoding` |
+| any stage | `<stage> found nothing` — the stage ended without producing a track |
+
+Per-candidate scores only exist when sync/validation is on (`SUBTITLE_SYNC`,
+default `auto`); with `off` the stage still reports the candidates it throws
+away. A translation failure keeps its own `detail` in the job result (for
+example `translation timeout: …`), unchanged.
 
 ### `sidecar`
 

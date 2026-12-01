@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..config import parse_languages
-from ..pipeline import UNDETERMINED_LANGUAGE, StageOutcome, Track
+from ..pipeline import UNDETERMINED_LANGUAGE, StageOutcome, Track, report_progress
 from ..sidecar import discover_subtitle_tracks
 from ..state import atomic_write_text
 from ..subtitle_text import decode_subtitle
@@ -43,7 +43,7 @@ from .base import (
     UnsupportedPair,
     supports,
 )
-from .cues import translate_srt
+from .cues import parse_srt, translate_srt
 
 #: Every track this stage produces is attributed to this source (contract L22).
 TRACK_SOURCE = "translated"
@@ -142,7 +142,7 @@ class TranslationStage:
         for language, source_language, source_path in targets:
             try:
                 track = self._translate_one(
-                    video, language, source_language, source_path, deadline
+                    job, video, language, source_language, source_path, deadline
                 )
             except TranslationTimeout as exc:
                 self._log.warning(
@@ -196,6 +196,7 @@ class TranslationStage:
     # -- one language ------------------------------------------------------
     def _translate_one(
         self,
+        job: Mapping[str, Any],
         video: Path,
         language: str,
         source_language: str,
@@ -209,6 +210,9 @@ class TranslationStage:
             self._log.warning("cannot read %s: %s", source_path.name, exc)
             return None
 
+        self._report(
+            job, f"translating {source_language} → {language} ({_cues(_count_cues(text))})"
+        )
         translated, stats = translate_srt(
             text,
             source_language,
@@ -244,6 +248,10 @@ class TranslationStage:
             stats.seconds,
             stats.engine,
             stats.model or "?",
+        )
+        self._report(
+            job,
+            f"translated: {_cues(stats.cues)} in {float(stats.seconds):.1f} s",
         )
         return Track(
             language=language,
@@ -281,20 +289,15 @@ class TranslationStage:
 
     def _report_translating(self, job: Mapping[str, Any]) -> None:
         """Report `translating` once per job (contract L22); never fatal."""
-        if self.reporter is None:
-            return
-        item_id = job.get("itemId")
-        if not isinstance(item_id, int):
-            return
-        try:
-            self.reporter(item_id, self.state, None)
-        except Exception as exc:  # progress is advisory
-            self._log.warning(
-                "cannot report state %r for item_id=%s: %s",
-                self.state,
-                item_id,
-                exc,
-            )
+        report_progress(
+            self.reporter, job.get("itemId"), self.state, None, logger=self._log
+        )
+
+    def _report(self, job: Mapping[str, Any], detail: str) -> None:
+        """One `translating` line with a short human detail (T17b); never fatal."""
+        report_progress(
+            self.reporter, job.get("itemId"), self.state, detail, logger=self._log
+        )
 
     def _video_path(self, job: Mapping[str, Any]) -> Path | None:
         raw = job.get("filePath")
@@ -323,3 +326,16 @@ __all__ = [
     "TRACK_SOURCE",
     "TranslationStage",
 ]
+
+
+def _count_cues(text: str) -> int:
+    """The timed cues of a subtitle document (the rule `translate_srt` counts)."""
+    try:
+        return sum(1 for cue in parse_srt(text) if cue.timing is not None)
+    except Exception:  # pragma: no cover - defensive: parsing is already proven
+        return 0
+
+
+def _cues(count: int) -> str:
+    """`748 cues` / `1 cue`, for the activity log lines."""
+    return f"{count} cue" if count == 1 else f"{count} cues"

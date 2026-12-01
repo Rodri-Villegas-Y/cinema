@@ -94,7 +94,9 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
     `client.transcode_active()`.
     """
     log = logging.getLogger("cinema_worker")
-    stages: list[Any] = [SidecarStage(config.library_dir, config.languages)]
+    stages: list[Any] = [
+        SidecarStage(config.library_dir, config.languages, reporter=client.progress)
+    ]
 
     if config.opensubtitles_configured:
         log.info(

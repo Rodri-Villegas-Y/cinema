@@ -15,13 +15,14 @@ Recognised names, next to the video:
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from .config import parse_languages
-from .pipeline import UNDETERMINED_LANGUAGE, Track, select_tracks
+from .pipeline import UNDETERMINED_LANGUAGE, Track, report_progress, select_tracks
 
 #: Subtitle containers the backend can convert to WebVTT.
 SUBTITLE_EXTENSIONS = (".srt", ".vtt")
@@ -31,6 +32,8 @@ _EXTENSION_RANK = {".srt": 0, ".vtt": 1}
 _LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}$")
 #: Marker for hearing-impaired / forced-narrative tracks we ignore.
 _FORCED = "forced"
+#: `reporter(item_id, state, detail)` — the backend progress call (L22).
+ProgressReporter = Callable[..., Any]
 
 
 def find_sidecar_tracks(
@@ -144,9 +147,14 @@ class SidecarStage:
         self,
         library_dir: str | os.PathLike[str],
         languages: str | Iterable[str] | None = None,
+        *,
+        reporter: ProgressReporter | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         self.library_dir = Path(library_dir)
         self.languages = parse_languages(languages)
+        self.reporter = reporter
+        self._log = logger or logging.getLogger("cinema_worker.sidecar")
 
     def run(
         self, job: Mapping[str, Any], wanted: Sequence[str] | None = None
@@ -156,10 +164,22 @@ class SidecarStage:
         file_path = job.get("filePath")
         if not file_path:
             return []
-        return find_sidecar_tracks(
+        tracks = find_sidecar_tracks(
             file_path,
             library_dir=self.library_dir,
             languages=list(wanted or ()) or self.languages,
+        )
+        self._report_found(job, tracks)
+        return tracks
+
+    def _report_found(self, job: Mapping[str, Any], tracks: Sequence[Track]) -> None:
+        """`found es, en` / `no sidecar subtitles` (T17b); never fatal."""
+        if tracks:
+            detail = "found " + ", ".join(track.language for track in tracks)
+        else:
+            detail = "no sidecar subtitles"
+        report_progress(
+            self.reporter, job.get("itemId"), self.state, detail, logger=self._log
         )
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid

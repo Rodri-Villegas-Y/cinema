@@ -169,7 +169,16 @@ class TranslateTest(StageTestCase):
         self.assertEqual(translator.calls[0].tgt, "es")
         self.assertIn("HELLO THERE", self.delivered("es"))
         self.assertTrue(source.exists())
-        self.assertEqual(reporter.states, ["translating"])
+        # T17b: the state is still reported once; the detail lines follow it.
+        self.assertEqual(
+            [
+                detail
+                for _item, _state, detail in reporter.calls
+                if detail is None
+            ],
+            [None],
+        )
+        self.assertEqual(reporter.calls[0], (42, "translating", None))
 
     def test_the_timings_of_the_source_are_copied(self):
         self.provide("en")
@@ -250,6 +259,29 @@ class TranslateTest(StageTestCase):
         outcome = self.stage(reporter=reporter).run(self.job(), ("es",))
 
         self.assertEqual(len(outcome.tracks), 1)
+
+    def test_the_translation_is_reported_with_its_cues_in_and_out(self):
+        self.provide("en")
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        details = [detail for _item, _state, detail in reporter.calls if detail]
+        self.assertEqual(details[0], "translating en → es (1 cue)")
+        self.assertRegex(details[1], r"^translated: 1 cue in \d+\.\d s$")
+
+    def test_every_cue_of_the_source_is_counted_before_translating(self):
+        self.provide(
+            "en",
+            "1\n00:00:01,000 --> 00:00:02,000\nHello there\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\nGeneral Kenobi\n",
+        )
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ("es",))
+
+        details = [detail for _item, _state, detail in reporter.calls if detail]
+        self.assertEqual(details[0], "translating en → es (2 cues)")
 
     def test_an_empty_job_language_list_uses_the_configured_languages(self):
         self.provide("en")

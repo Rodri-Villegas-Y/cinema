@@ -12,6 +12,7 @@ from cinema_worker.generate_stage import (
     make_yield_check,
 )
 from cinema_worker.transcribe import (
+    LanguageNotTrusted,
     Segment,
     Transcription,
     TranscriptionFailed,
@@ -34,8 +35,12 @@ def fake_stats(cues=5, translated=5):
 
 
 class FakeTranscriber:
-    def __init__(self, device="cpu", language="es", segments=None, error=None):
+    def __init__(
+        self, device="cpu", language="es", segments=None, error=None, model_name="small"
+    ):
         self.device = device
+        self.language = language
+        self.model_name = model_name
         self.error = error
         self.transcription = Transcription(
             language=language,
@@ -50,7 +55,9 @@ class FakeTranscriber:
         return self.transcription
 
 
-class GenerateStageTest(unittest.TestCase):
+class StageTestCase(unittest.TestCase):
+    """Shared fixtures: a fresh library tree and the stage constructor."""
+
     def setUp(self):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -71,6 +78,7 @@ class GenerateStageTest(unittest.TestCase):
         transcode_active=None,
         yield_enabled=True,
         languages=("es",),
+        reporter=None,
     ):
         return GenerateStage(
             transcriber,
@@ -79,8 +87,11 @@ class GenerateStageTest(unittest.TestCase):
             languages=languages,
             transcode_active=transcode_active,
             yield_enabled=yield_enabled,
+            reporter=reporter,
         )
 
+
+class GenerateStageTest(StageTestCase):
     def test_delivers_the_transcription_directly_when_the_language_matches(self):
         transcriber = FakeTranscriber(device="cpu", language="es")
         stage = self.build(transcriber)
@@ -243,6 +254,91 @@ class GenerateStageTest(unittest.TestCase):
 
         self.assertEqual(outcome.tracks, ())
         self.assertEqual(transcriber.calls, [])
+
+
+class _Reporter:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, item_id, state, detail=None):
+        self.calls.append((item_id, state, detail))
+
+    @property
+    def details(self):
+        return [detail for _item, _state, detail in self.calls if detail]
+
+
+class GenerateProgressTest(StageTestCase):
+    """T17b: what the stage is doing, in a short human line (L51)."""
+
+    def test_transcribing_is_reported_with_language_model_and_device(self):
+        transcriber = FakeTranscriber(device="cpu", language="ko")
+        reporter = _Reporter()
+        job = dict(self.job(), originalLanguage="ko")
+
+        self.build(transcriber, reporter=reporter).run(job, ["es"])
+
+        self.assertIn((7, "generating", "transcribing in ko (model small, cpu)"), reporter.calls)
+
+    def test_the_transcription_is_reported_with_its_cue_count(self):
+        transcriber = FakeTranscriber(
+            device="cpu",
+            language="es",
+            segments=[Segment(1.0, 2.0, "hola"), Segment(3.0, 4.0, "adios")],
+        )
+        reporter = _Reporter()
+
+        self.build(transcriber, reporter=reporter).run(self.job(), ["es"])
+
+        self.assertIn((7, "generating", "transcribed: 2 cues"), reporter.calls)
+
+    def test_waiting_for_a_running_playback_is_reported(self):
+        transcriber = FakeTranscriber(device="cuda", language="es")
+        reporter = _Reporter()
+
+        outcome = self.build(
+            transcriber, transcode_active=lambda: True, reporter=reporter
+        ).run(self.job(), ["es"])
+
+        self.assertEqual(outcome.retry_after_seconds, YIELD_RETRY_SECONDS)
+        self.assertIn((7, "generating", "waiting: playback is transcoding"), reporter.calls)
+
+    def test_a_mid_transcription_yield_is_also_reported_as_waiting(self):
+        transcriber = FakeTranscriber(
+            device="cuda", language="es", error=TranscriptionYielded("yield")
+        )
+        reporter = _Reporter()
+
+        self.build(
+            transcriber, transcode_active=lambda: False, reporter=reporter
+        ).run(self.job(), ["es"])
+
+        self.assertIn((7, "generating", "waiting: playback is transcoding"), reporter.calls)
+
+    def test_an_untrusted_language_detection_is_reported(self):
+        error = LanguageNotTrusted(
+            "the language of Hope (2026).mkv was detected as 'de' with only 52% "
+            "confidence; not trusting it",
+            language="de",
+            probability=0.52,
+        )
+        transcriber = FakeTranscriber(device="cpu", language="es", error=error)
+        reporter = _Reporter()
+
+        outcome = self.build(transcriber, reporter=reporter).run(self.job(), ["es"])
+
+        self.assertIn((7, "generating", "language detection not trusted: de 52%"), reporter.calls)
+        self.assertIn("transcription failed", outcome.detail or "")
+
+    def test_a_failing_reporter_does_not_lose_the_transcription(self):
+        transcriber = FakeTranscriber(device="cpu", language="es")
+
+        def reporter(*_args, **_kwargs):
+            raise RuntimeError("backend down")
+
+        outcome = self.build(transcriber, reporter=reporter).run(self.job(), ["es"])
+
+        self.assertEqual(len(outcome.tracks), 1)
 
 
 class YieldCheckTest(unittest.TestCase):

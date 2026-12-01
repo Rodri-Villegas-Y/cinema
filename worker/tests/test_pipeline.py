@@ -3,10 +3,12 @@
 import unittest
 
 from cinema_worker.pipeline import (
+    MAX_DETAIL_CHARS,
     JobResult,
     Pipeline,
     StageOutcome,
     Track,
+    report_progress,
     select_tracks,
 )
 
@@ -86,6 +88,8 @@ class PipelineRunTest(unittest.TestCase):
         self.assertEqual(after.calls, 0)
 
     def test_progress_is_reported_per_stage_before_each_run(self):
+        """T17b: each stage start keeps `detail=None`; a stage that ends with
+        no track then adds one `<stage> found nothing` line, same state."""
         reported = []
 
         def reporter(item_id, state, detail=None):
@@ -99,7 +103,13 @@ class PipelineRunTest(unittest.TestCase):
         pipeline.run({"itemId": 11, "languages": ["es"]})
 
         self.assertEqual(
-            reported, [(11, "searching", None), (11, "syncing", None)]
+            reported,
+            [
+                (11, "searching", None),
+                (11, "searching", "fake-searching found nothing"),
+                (11, "syncing", None),
+                (11, "syncing", "fake-syncing found nothing"),
+            ],
         )
 
     def test_a_failing_progress_report_does_not_fail_the_job(self):
@@ -113,6 +123,39 @@ class PipelineRunTest(unittest.TestCase):
 
         self.assertEqual(result.state, "ready")
         self.assertEqual(len(result.tracks), 1)
+
+    def test_a_stage_that_ends_empty_is_reported_as_found_nothing(self):
+        reported = []
+        stages = [
+            FakeStage(name="sidecar"),
+            FakeStage(name="translate", state="translating"),
+        ]
+        pipeline = Pipeline(
+            stages,
+            languages=("es",),
+            reporter=lambda item_id, state, detail=None: reported.append(
+                (item_id, state, detail)
+            ),
+        )
+
+        pipeline.run({"itemId": 21, "languages": ["es"]})
+
+        self.assertIn((21, "searching", "sidecar found nothing"), reported)
+        self.assertIn((21, "translating", "translate found nothing"), reported)
+
+    def test_a_stage_that_delivered_a_track_is_not_reported_as_empty(self):
+        reported = []
+        pipeline = Pipeline(
+            [FakeStage(name="sidecar", tracks=[track("es")])],
+            languages=("es",),
+            reporter=lambda item_id, state, detail=None: reported.append(
+                (item_id, state, detail)
+            ),
+        )
+
+        pipeline.run({"itemId": 22, "languages": ["es"]})
+
+        self.assertEqual(reported, [(22, "searching", None)])
 
     def test_job_languages_missing_falls_back_to_config(self):
         stage = FakeStage([track("es")])
@@ -365,6 +408,27 @@ class StageOutcomePayloadTest(unittest.TestCase):
         self.assertEqual(
             JobResult("none").to_payload(), {"state": "none", "tracks": []}
         )
+
+
+class DetailLimitTest(unittest.TestCase):
+    def test_a_detail_is_trimmed_to_the_contract_limit(self):
+        calls = []
+        report_progress(
+            lambda item_id, state, detail=None: calls.append((item_id, state, detail)),
+            3,
+            "searching",
+            "x" * (MAX_DETAIL_CHARS + 100),
+        )
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls[0][2]), MAX_DETAIL_CHARS)
+
+    def test_a_report_without_a_usable_item_id_is_dropped(self):
+        calls = []
+        reporter = lambda item_id, state, detail=None: calls.append(item_id)
+        report_progress(reporter, None, "searching", "sidecar found nothing")
+        report_progress(reporter, "42", "searching", "sidecar found nothing")
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

@@ -270,7 +270,12 @@ class ProgressTest(SyncStageTestCase):
 
         self.sync_stage(reporter=reporter).run(self.job(), ("es",))
 
-        self.assertEqual(reporter.states, ["syncing"])
+        # T17b added the `searching` detail lines around it; `syncing` is
+        # still reported exactly once.
+        self.assertEqual(
+            [state for _item, state, _detail in reporter.calls if state == "syncing"],
+            ["syncing"],
+        )
         self.assertEqual(reporter.calls[0][0], 42)
 
     def test_syncing_is_reported_once_even_with_several_candidates(self):
@@ -285,7 +290,10 @@ class ProgressTest(SyncStageTestCase):
             reporter=reporter, runner=FakeRunner(fails("cannot sync"))
         ).run(self.job(), ("es",))
 
-        self.assertEqual(reporter.states, ["syncing"])
+        self.assertEqual(
+            [state for _item, state, _detail in reporter.calls if state == "syncing"],
+            ["syncing"],
+        )
 
     def test_a_failing_reporter_does_not_lose_the_job(self):
         self.serve(555, GOOD_SRT)
@@ -297,6 +305,55 @@ class ProgressTest(SyncStageTestCase):
         outcome = self.sync_stage(reporter=reporter).run(self.job(), ("es",))
 
         self.assertEqual(len(outcome.tracks), 1)
+
+
+class CandidateProgressTest(SyncStageTestCase):
+    """T17b: one line per candidate, with its score and the sync method."""
+
+    def details(self, reporter):
+        return [detail for _item, _state, detail in reporter.calls if detail]
+
+    def candidates(self, reporter):
+        return [
+            detail for detail in self.details(reporter) if detail.startswith("candidate ")
+        ]
+
+    def test_an_accepted_candidate_reports_its_score_and_sync_method(self):
+        self.serve(555, LATE_SRT)
+        self.search_returns(imdb_results=[candidate(555)])
+        reporter = _Reporter()
+
+        self.sync_stage(runner=FakeRunner(writes(ALASS_SRT)), reporter=reporter).run(
+            self.job(), ("es",)
+        )
+
+        self.assertRegex(
+            self.candidates(reporter)[-1],
+            r"^candidate 1/1: score \d\.\d\d, synced with alass, accepted$",
+        )
+
+    def test_each_candidate_reports_its_position_and_verdict(self):
+        self.serve(555, LATE_SRT)
+        self.serve(556, GOOD_SRT)
+        self.search_returns(
+            imdb_results=[
+                candidate(555, download_count=900),
+                candidate(556, download_count=1),
+            ]
+        )
+        reporter = _Reporter()
+
+        self.sync_stage(
+            runner=FakeRunner(fails("cannot sync")), reporter=reporter
+        ).run(self.job(), ("es",))
+
+        details = self.candidates(reporter)
+        self.assertRegex(
+            details[0], r"^candidate 1/2: score \d\.\d\d, (synced with \S+, )?rejected$"
+        )
+        self.assertRegex(
+            details[1], r"^candidate 2/2: score \d\.\d\d, (synced with \S+|already in sync), accepted$"
+        )
 
 
 class VadFallbackTest(SyncStageTestCase):

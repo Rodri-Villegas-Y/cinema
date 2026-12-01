@@ -75,6 +75,25 @@ class TranscriptionFailed(TranscriptionError):
     """The model ran but produced no usable transcription."""
 
 
+class LanguageNotTrusted(TranscriptionFailed):
+    """The auto-detected language is not plausible enough to deliver (L49).
+
+    Carries the detected language and its probability so the `generate` stage
+    can say `language detection not trusted: de 52%` in the item's log.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        language: str | None = None,
+        probability: float | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.language = language
+        self.probability = probability
+
+
 class TranscriptionYielded(TranscriptionError):
     """`pause_check` fired: the GPU was yielded to an active transcode."""
 
@@ -323,10 +342,12 @@ class Transcriber:
             and isinstance(probability, (int, float))
             and probability < MIN_LANGUAGE_PROBABILITY
         ):
-            raise TranscriptionFailed(
+            raise LanguageNotTrusted(
                 f"the language of {video_path.name} was detected as "
                 f"{_info_language(info)!r} with only {probability:.0%} "
-                "confidence; not trusting it"
+                "confidence; not trusting it",
+                language=_info_language(info),
+                probability=float(probability),
             )
 
         if not collected:
@@ -366,6 +387,7 @@ __all__ = [
     "CPU_MODEL",
     "Capability",
     "DEFAULT_BEAM_SIZE",
+    "LanguageNotTrusted",
     "MODELS",
     "Segment",
     "Transcriber",

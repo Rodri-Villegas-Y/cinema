@@ -31,6 +31,41 @@ MIN_RETRY_SECONDS = 60
 MAX_RETRY_SECONDS = 172_800
 
 ProgressReporter = Callable[[int, str, str | None], None]
+#: The backend keeps `detail` short; anything longer is trimmed (contract L51).
+MAX_DETAIL_CHARS = 500
+
+
+def report_progress(
+    reporter: ProgressReporter | None,
+    item_id: Any,
+    state: str | None,
+    detail: str | None = None,
+    *,
+    logger: logging.Logger | None = None,
+) -> None:
+    """One progress call to the backend, with a short human `detail` (L51).
+
+    Progress is advisory: a hiccup here (or an item id that is not a number)
+    must never lose a job, so every failure is logged and swallowed. The
+    detail is collapsed to one line and trimmed to `MAX_DETAIL_CHARS`, which
+    is what the backend stores in the item's activity log.
+    """
+    if reporter is None or not state or not isinstance(item_id, int):
+        return
+    try:
+        reporter(item_id, state, _trim_detail(detail))
+    except Exception as exc:
+        (logger or logging.getLogger("cinema_worker.pipeline")).warning(
+            "cannot report state %r for item_id=%s: %s", state, item_id, exc
+        )
+
+
+def _trim_detail(detail: str | None) -> str | None:
+    """One line, no run of spaces, at most `MAX_DETAIL_CHARS` characters."""
+    if detail is None:
+        return None
+    text = " ".join(str(detail).split())
+    return text[:MAX_DETAIL_CHARS] if text else None
 
 
 @dataclass(frozen=True)
@@ -194,6 +229,11 @@ class Pipeline:
                 detail = outcome.detail
             if outcome.retry_after_seconds is not None:
                 retry_after = _clamp_retry(outcome.retry_after_seconds)
+            if not outcome.tracks:
+                # T17b: the activity log says which stage came back empty.
+                self._report(
+                    item_id, getattr(stage, "state", None), f"{name} found nothing"
+                )
 
             selected = select_tracks(collected, wanted)
             if selected and _covers(selected, wanted):
@@ -221,16 +261,11 @@ class Pipeline:
             return JobResult("ready", tuple(selected), detail=detail)
         return JobResult("none", (), detail=detail, retry_after_seconds=retry_after)
 
-    def _report(self, item_id: int | None, state: str | None) -> None:
+    def _report(
+        self, item_id: int | None, state: str | None, detail: str | None = None
+    ) -> None:
         """Progress is advisory: a hiccup here must not lose the job."""
-        if self._reporter is None or item_id is None or not state:
-            return
-        try:
-            self._reporter(item_id, state, None)
-        except Exception as exc:
-            self._log.warning(
-                "cannot report state %r for item_id=%s: %s", state, item_id, exc
-            )
+        report_progress(self._reporter, item_id, state, detail, logger=self._log)
 
 
 def _item_id(job: Mapping[str, Any]) -> int | None:

@@ -136,5 +136,61 @@ class SidecarStageTest(SidecarTestCase):
         self.assertEqual(stage.run({}, ["es"]), [])
 
 
+class _Reporter:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, item_id, state, detail=None):
+        self.calls.append((item_id, state, detail))
+
+
+class SidecarProgressTest(SidecarTestCase):
+    """T17b: the stage says what it found, through the backend reporter."""
+
+    def stage(self, **kwargs) -> SidecarStage:
+        return SidecarStage(self.root, ("es",), **kwargs)
+
+    def job(self, languages=("es",)) -> dict:
+        return {
+            "itemId": 5,
+            "filePath": str(self.video),
+            "languages": list(languages),
+        }
+
+    def test_a_found_sidecar_is_reported_with_its_language(self):
+        self.touch(f"{BASE}.es.srt")
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ["es"])
+
+        self.assertEqual(reporter.calls, [(5, "searching", "found es")])
+
+    def test_every_found_language_is_reported_together(self):
+        self.touch(f"{BASE}.es.srt")
+        self.touch(f"{BASE}.en.srt")
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(("es", "en")), ["es", "en"])
+
+        self.assertEqual(reporter.calls, [(5, "searching", "found es, en")])
+
+    def test_a_video_without_sidecar_is_reported(self):
+        reporter = _Reporter()
+
+        self.stage(reporter=reporter).run(self.job(), ["es"])
+
+        self.assertEqual(reporter.calls, [(5, "searching", "no sidecar subtitles")])
+
+    def test_a_failing_reporter_does_not_lose_the_track(self):
+        path = self.touch(f"{BASE}.es.srt")
+
+        def reporter(*_args, **_kwargs):
+            raise RuntimeError("backend down")
+
+        tracks = self.stage(reporter=reporter).run(self.job(), ["es"])
+
+        self.assertEqual([track.path for track in tracks], [str(path)])
+
+
 if __name__ == "__main__":
     unittest.main()

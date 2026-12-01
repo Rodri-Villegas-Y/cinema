@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 from cinema_worker.transcribe import (
     Capability,
+    LanguageNotTrusted,
     Segment,
     Transcriber,
     Transcription,
@@ -224,6 +225,24 @@ class TranscriberTest(unittest.TestCase):
             )
             with self.assertRaises(TranscriptionFailed):
                 transcriber.transcribe(video)
+
+    def test_the_untrusted_language_failure_carries_language_and_probability(self):
+        # T17b: the `generate` stage reports `language detection not trusted:
+        # de 52%`, so the failure has to carry both numbers.
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+            model = make_model(
+                [make_segment(1.0, 2.0, "Zeichnosecken")],
+                SimpleNamespace(language="de", duration=5.0, language_probability=0.52),
+            )
+            transcriber = self.build(
+                segments=[], info=None, model_factory=model, video=video
+            )
+            with self.assertRaises(LanguageNotTrusted) as caught:
+                transcriber.transcribe(video)
+
+        self.assertEqual(caught.exception.language, "de")
+        self.assertAlmostEqual(caught.exception.probability, 0.52)
 
     def test_a_low_confidence_is_accepted_when_the_language_was_forced(self):
         with TemporaryDirectory() as temporary:

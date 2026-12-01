@@ -22,10 +22,11 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .config import parse_languages
-from .pipeline import UNDETERMINED_LANGUAGE, StageOutcome, Track
+from .pipeline import UNDETERMINED_LANGUAGE, StageOutcome, Track, report_progress
 from .state import atomic_write_text
 from .subtitle_text import decode_subtitle
 from .transcribe import (
+    LanguageNotTrusted,
     TranscriptionFailed,
     TranscriptionUnavailable,
     TranscriptionYielded,
@@ -46,6 +47,8 @@ TRACK_SOURCE = "generated"
 DEFAULT_MAX_SECONDS = 7200.0
 #: How long to wait before trying again while a transcode holds the GPU.
 YIELD_RETRY_SECONDS = 300
+#: Activity-log line while playback holds the GPU (T17b).
+WAITING_DETAIL = "waiting: playback is transcoding"
 #: Between segments, ask the backend about an active transcode at most this
 #: often (one HTTP call per segment would be hundreds of calls).
 YIELD_CHECK_INTERVAL_SECONDS = 30.0
@@ -146,12 +149,18 @@ class GenerateStage:
                 "generate stage: deferring item_id=%s while playback transcodes",
                 job.get("itemId"),
             )
+            self._report(job, WAITING_DETAIL)
             return StageOutcome(
                 retry_after_seconds=YIELD_RETRY_SECONDS,
                 detail="playback is transcoding; deferring subtitle generation",
             )
 
         self._report_generating(job)
+        self._report(
+            job,
+            f"transcribing in {self._language_label(job)} "
+            f"(model {self._model_label()}, {device})",
+        )
         deadline = (self._clock() + self.max_seconds) if self.max_seconds else None
         pause_check = (
             make_yield_check(
@@ -176,10 +185,18 @@ class GenerateStage:
             self._log.info(
                 "generate stage: yielded the GPU for item_id=%s", job.get("itemId")
             )
+            self._report(job, WAITING_DETAIL)
             return StageOutcome(
                 retry_after_seconds=YIELD_RETRY_SECONDS,
                 detail="playback is transcoding; deferring subtitle generation",
             )
+        except LanguageNotTrusted as exc:
+            # T19/L49: an implausible detection is a refusal, not a bad track.
+            self._log.warning(
+                "transcription refused for item_id=%s: %s", job.get("itemId"), exc
+            )
+            self._report(job, _untrusted_detail(exc))
+            return StageOutcome(detail=f"transcription failed: {exc}")
         except TranscriptionUnavailable as exc:
             self._log.warning(
                 "transcription unavailable for item_id=%s: %s",
@@ -194,6 +211,7 @@ class GenerateStage:
             return StageOutcome(detail=f"transcription failed: {exc}")
 
         source_language = transcription.language or UNDETERMINED_LANGUAGE
+        self._report(job, f"transcribed: {_cues(len(transcription.segments))}")
         source_path = self._write_transcription(
             video, source_language, transcription
         )
@@ -344,6 +362,26 @@ class GenerateStage:
         )
 
     # -- helpers -----------------------------------------------------------
+    def _language_label(self, job: Mapping[str, Any]) -> str:
+        """The language Whisper will transcribe in (`auto` when it must detect)."""
+        for value in (
+            job.get("originalLanguage"),
+            getattr(self.transcriber, "language", None),
+        ):
+            language = whisper_language(value)
+            if language:
+                return language
+        return "auto"
+
+    def _model_label(self) -> str:
+        return str(getattr(self.transcriber, "model_name", None) or "?")
+
+    def _report(self, job: Mapping[str, Any], detail: str) -> None:
+        """One `generating` line with a short human detail (T17b); never fatal."""
+        report_progress(
+            self.reporter, job.get("itemId"), self.state, detail, logger=self._log
+        )
+
     def _transcode_now(self) -> bool:
         try:
             return bool(self.transcode_active())
@@ -356,15 +394,7 @@ class GenerateStage:
         item_id = job.get("itemId")
         if not isinstance(item_id, int):
             return
-        try:
-            self.reporter(item_id, self.state, None)
-        except Exception as exc:  # progress is advisory
-            self._log.warning(
-                "cannot report state %r for item_id=%s: %s",
-                self.state,
-                item_id,
-                exc,
-            )
+        report_progress(self.reporter, item_id, self.state, None, logger=self._log)
 
     def _video_path(self, job: Mapping[str, Any]) -> Path | None:
         raw = job.get("filePath")
@@ -390,9 +420,24 @@ class GenerateStage:
         return f"GenerateStage(library_dir={str(self.library_dir)!r})"
 
 
+def _cues(count: int) -> str:
+    """`36 cues` / `1 cue`, for the activity log lines."""
+    return f"{count} cue" if count == 1 else f"{count} cues"
+
+
+def _untrusted_detail(exc: LanguageNotTrusted) -> str:
+    """`language detection not trusted: de 52%` (T19/L49)."""
+    language = exc.language or "unknown"
+    probability = exc.probability
+    if isinstance(probability, (int, float)):
+        return f"language detection not trusted: {language} {float(probability):.0%}"
+    return f"language detection not trusted: {language}"
+
+
 __all__ = [
     "DEFAULT_MAX_SECONDS",
     "TRACK_SOURCE",
+    "WAITING_DETAIL",
     "YIELD_CHECK_INTERVAL_SECONDS",
     "YIELD_RETRY_SECONDS",
     "GenerateStage",

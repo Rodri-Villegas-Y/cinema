@@ -53,7 +53,7 @@ from .opensubtitles import (
     QuotaExceeded,
     Transient,
 )
-from .pipeline import StageOutcome, Track
+from .pipeline import StageOutcome, Track, report_progress
 from .ranking import rank_candidates, result_attributes, result_file_id
 from .state import atomic_write_text
 from .subtitle_text import decode_subtitle, validate_subtitle_file
@@ -74,6 +74,10 @@ DEFAULT_QUOTA_WAIT_SECONDS = 60 * 60
 FALLBACK_LANGUAGE = "en"
 #: Every track this stage produces is attributed to this source.
 TRACK_SOURCE = "opensubtitles"
+#: The search steps `_queries` yields, most specific first.
+SEARCH_HASH = "hash"
+SEARCH_IMDB = "imdb"
+SEARCH_TMDB = "tmdb"
 Validator = Callable[[Path], bool]
 #: `verdict(video, downloaded_subtitle)` → what to do with that candidate.
 VerdictProvider = Callable[[Path, Path], Any]
@@ -82,15 +86,19 @@ ProgressReporter = Callable[..., Any]
 
 
 class _RunState:
-    """Per-job bookkeeping: the download budget and the sync fallback."""
+    """Per-job bookkeeping: the download budget, the sync fallback and what
+    has already been reported to the backend (T17b)."""
 
     def __init__(self, max_candidates: int | None) -> None:
         self.max_candidates = max_candidates
         self.downloads = 0
         self.candidates = 0
+        #: How many ranked candidates the searches returned for this job.
+        self.found = 0
         self.exhausted = False
         self.sync_broken = False
         self.syncing_reported = False
+        self.search_reported = False
         self.best_score: float | None = None
         self.best_method: str | None = None
 
@@ -197,7 +205,8 @@ class OpensubtitlesStage:
             and reset_at is not None
             and self._clock() < reset_at
         ):
-            retry_after, detail = self._quota_retry(reset_at)
+            retry_after, detail, quota_reset = self._quota_retry(reset_at)
+            self._report_quota(job, quota_reset)
             return StageOutcome(retry_after_seconds=retry_after, detail=detail)
 
         tracks: list[Track] = []
@@ -209,7 +218,8 @@ class OpensubtitlesStage:
             try:
                 track = self._deliver(video, job, language, run)
             except _QuotaReached as signal:
-                retry_after, detail = self._quota_retry(signal.reset_at)
+                retry_after, detail, quota_reset = self._quota_retry(signal.reset_at)
+                self._report_quota(job, quota_reset)
                 break
             except _TransientFailure:
                 retry_after = TRANSIENT_RETRY_SECONDS
@@ -232,7 +242,8 @@ class OpensubtitlesStage:
                     video, job, FALLBACK_LANGUAGE, run, fallback=True
                 )
             except _QuotaReached as signal:
-                retry_after, detail = self._quota_retry(signal.reset_at)
+                retry_after, detail, quota_reset = self._quota_retry(signal.reset_at)
+                self._report_quota(job, quota_reset)
             except _TransientFailure:
                 retry_after = TRANSIENT_RETRY_SECONDS
                 detail = "opensubtitles is temporarily unavailable"
@@ -256,6 +267,8 @@ class OpensubtitlesStage:
                 self._log.info(
                     "opensubtitles found nothing usable for item_id=%s", job.get("itemId")
                 )
+        if not tracks and retry_after is None and run.found == 0:
+            self._report(job, "no candidates")
         return StageOutcome(
             tracks=tuple(tracks), retry_after_seconds=retry_after, detail=detail
         )
@@ -280,25 +293,37 @@ class OpensubtitlesStage:
         *,
         fallback: bool = False,
     ) -> Track | None:
-        for candidate in self._candidates(video, job, language):
+        candidates = self._candidates(video, job, language, run)
+        total = len(candidates)
+        for position, candidate in enumerate(candidates, start=1):
             if run.exhausted or not run.can_download():
                 break
             file_id = result_file_id(candidate)
             if file_id is None:
                 continue
             track = self._try_candidate(
-                video, job, candidate, file_id, language, run, fallback=fallback
+                video,
+                job,
+                candidate,
+                file_id,
+                language,
+                run,
+                fallback=fallback,
+                position=(position, total),
             )
             if track is not None:
                 return track
         return None
 
     def _candidates(
-        self, video: Path, job: Mapping[str, Any], language: str
+        self, video: Path, job: Mapping[str, Any], language: str, run: _RunState
     ) -> list[Mapping[str, Any]]:
         results: list[Mapping[str, Any]] = []
         seen: set[int] = set()
-        for params in self._queries(video, job, language):
+        steps: list[str] = []
+        hash_match = False
+        for kind, params in self._queries(video, job, language):
+            steps.append(kind)
             try:
                 found = self.client.search(params)
             except Transient as exc:
@@ -321,27 +346,32 @@ class OpensubtitlesStage:
                 continue
             for candidate in found:
                 file_id = result_file_id(candidate)
+                if _hash_match(candidate):
+                    hash_match = True
                 if file_id is None or file_id in seen:
                     continue
                 seen.add(file_id)
                 results.append(candidate)
-        return rank_candidates(results, video.name, language)
+        self._report_search(job, run, hash_match=hash_match, steps=steps)
+        ranked = rank_candidates(results, video.name, language)
+        run.found += len(ranked)
+        return ranked
 
     def _queries(
         self, video: Path, job: Mapping[str, Any], language: str
-    ) -> Iterable[dict[str, str]]:
+    ) -> Iterable[tuple[str, dict[str, str]]]:
         """The search steps for one language, most specific first."""
         digest = movie_hash(video)
         if digest:
-            yield {"moviehash": digest, "languages": language}
+            yield SEARCH_HASH, {"moviehash": digest, "languages": language}
 
         imdb = imdb_number(job.get("imdbId"))
         if imdb:
-            yield {"imdb_id": imdb, "languages": language}
+            yield SEARCH_IMDB, {"imdb_id": imdb, "languages": language}
 
         tmdb = job.get("tmdbId")
         if isinstance(tmdb, int) and not isinstance(tmdb, bool) and tmdb > 0:
-            yield {"tmdb_id": str(tmdb), "languages": language}
+            yield SEARCH_TMDB, {"tmdb_id": str(tmdb), "languages": language}
 
     # -- one candidate -----------------------------------------------------
     def _try_candidate(
@@ -354,6 +384,7 @@ class OpensubtitlesStage:
         run: _RunState,
         *,
         fallback: bool = False,
+        position: tuple[int, int] | None = None,
     ) -> Track | None:
         cached = self.client.state.cached(file_id)
         if cached is None:
@@ -364,11 +395,12 @@ class OpensubtitlesStage:
                 self._log.info(
                     "opensubtitles candidate %s is empty; trying the next one", file_id
                 )
+                self._report_candidate(job, position, "rejected (empty download)")
                 return None
             cached = self.client.state.store_cache(file_id, data)
 
         hash_match = _hash_match(candidate)
-        text = self._accepted_text(video, job, cached, hash_match, run)
+        text = self._accepted_text(video, job, cached, hash_match, run, position)
         if text is None:
             return None
 
@@ -392,10 +424,11 @@ class OpensubtitlesStage:
         cached: Path,
         hash_match: bool,
         run: _RunState,
+        position: tuple[int, int] | None = None,
     ) -> str | None:
         """The text to deliver for one cached download, or `None` to reject it."""
         if self.verdict_provider is None:
-            return self._t11_validated_text(cached)
+            return self._t11_text(cached, job, position)
 
         try:
             looks_like_srt = bool(self.validator(cached))
@@ -411,6 +444,7 @@ class OpensubtitlesStage:
                 "opensubtitles candidate %s is not a subtitle; trying the next one",
                 cached.name,
             )
+            self._report_candidate(job, position, "rejected (not a subtitle)")
             return None
 
         # L37: a hash match is NOT trusted any more. Measured live, analysing
@@ -419,7 +453,7 @@ class OpensubtitlesStage:
         # badly timed file to the right hash. The hash still ranks the
         # candidate first (ranking.py); it just has to pass the same check.
         if run.sync_broken:
-            return self._t11_validated_text(cached)
+            return self._t11_text(cached, job, position)
 
         self._report_syncing(job, run)
         try:
@@ -433,7 +467,7 @@ class OpensubtitlesStage:
                 type(exc).__name__,
                 exc,
             )
-            return self._t11_validated_text(cached)
+            return self._t11_text(cached, job, position)
 
         run.candidates += 1
         run.note_verdict(verdict)
@@ -448,12 +482,22 @@ class OpensubtitlesStage:
             "accepted" if getattr(verdict, "accepted", False) else "rejected",
             str(getattr(verdict, "detail", "") or ""),
         )
+        self._report_candidate(job, position, _verdict_detail(verdict))
         if not getattr(verdict, "accepted", False):
             return None
         text = getattr(verdict, "text", None)
         if isinstance(text, str) and text.strip():
             return text
         return self._t11_validated_text(cached)
+
+    def _t11_text(
+        self, cached: Path, job: Mapping[str, Any], position: tuple[int, int] | None
+    ) -> str | None:
+        """`_t11_validated_text`, reporting a rejection (T17b)."""
+        text = self._t11_validated_text(cached)
+        if text is None:
+            self._report_candidate(job, position, "rejected (not a subtitle)")
+        return text
 
     def _t11_validated_text(self, cached: Path) -> str | None:
         """T11 behaviour: the file passed, deliver it decoded."""
@@ -467,18 +511,55 @@ class OpensubtitlesStage:
 
     def _report_syncing(self, job: Mapping[str, Any], run: _RunState) -> None:
         """Report `syncing` once per job (contract L22); never fatal."""
-        if run.syncing_reported or self.reporter is None:
+        if run.syncing_reported:
             return
         run.syncing_reported = True
-        item_id = job.get("itemId")
-        if not isinstance(item_id, int):
+        report_progress(
+            self.reporter, job.get("itemId"), "syncing", None, logger=self._log
+        )
+
+    # -- activity log (T17b) ------------------------------------------------
+    def _report(self, job: Mapping[str, Any], detail: str) -> None:
+        """One `searching` line with a short human detail; never fatal."""
+        report_progress(
+            self.reporter, job.get("itemId"), self.state, detail, logger=self._log
+        )
+
+    def _report_candidate(
+        self,
+        job: Mapping[str, Any],
+        position: tuple[int, int] | None,
+        verdict: str,
+    ) -> None:
+        """`candidate 1/3: …` for the candidate just decided on."""
+        if position is None:
             return
-        try:
-            self.reporter(item_id, "syncing", None)
-        except Exception as exc:  # progress is advisory
-            self._log.warning(
-                "cannot report state 'syncing' for item_id=%s: %s", item_id, exc
-            )
+        self._report(job, f"candidate {position[0]}/{position[1]}: {verdict}")
+
+    def _report_search(
+        self,
+        job: Mapping[str, Any],
+        run: _RunState,
+        *,
+        hash_match: bool,
+        steps: Sequence[str],
+    ) -> None:
+        """How the search itself went, once per job: `hash match found` when the
+        API matched the film's own hash, else `searching by imdb id` when the
+        hash missed and the imdb id is the next step."""
+        if run.search_reported:
+            return
+        if hash_match:
+            self._report(job, "hash match found")
+        elif SEARCH_IMDB in steps:
+            self._report(job, "searching by imdb id")
+        else:
+            return
+        run.search_reported = True
+
+    def _report_quota(self, job: Mapping[str, Any], reset_at: float) -> None:
+        """`quota exhausted, retry at HH:MM UTC` (the reset moment, not a path)."""
+        self._report(job, f"quota exhausted, retry at {_utc_hhmm(reset_at)} UTC")
 
     def _download(self, file_id: int, run: _RunState) -> bytes | None:
         self._guard_quota()
@@ -504,12 +585,13 @@ class OpensubtitlesStage:
         if reset_at is not None and self._clock() < reset_at:
             raise _QuotaReached(reset_at)
 
-    def _quota_retry(self, reset_at: float | None) -> tuple[int, str]:
+    def _quota_retry(self, reset_at: float | None) -> tuple[int, str, float]:
+        """The retry delay, the result detail and the reset moment used."""
         now = self._clock()
         if reset_at is None:
             reset_at = now + DEFAULT_QUOTA_WAIT_SECONDS
         seconds = int(reset_at - now) + QUOTA_MARGIN_SECONDS
-        return _clamp_retry(seconds), "opensubtitles quota exhausted"
+        return _clamp_retry(seconds), "opensubtitles quota exhausted", float(reset_at)
 
     # -- helpers -----------------------------------------------------------
     def _video_path(self, job: Mapping[str, Any]) -> Path | None:
@@ -551,6 +633,25 @@ def _score(verdict: Any, name: str) -> str:
     """Format one verdict score for the per-candidate log line."""
     value = getattr(verdict, name, None)
     return f"{float(value):.3f}" if isinstance(value, (int, float)) else "?"
+
+
+def _verdict_detail(verdict: Any) -> str:
+    """`score 0.45, synced with alass, accepted` for one analysed candidate."""
+    score = getattr(verdict, "score_after", None)
+    printed = f"{float(score):.2f}" if isinstance(score, (int, float)) else "?"
+    method = str(getattr(verdict, "method", None) or "as-is")
+    accepted = "accepted" if getattr(verdict, "accepted", False) else "rejected"
+    if method == "as-is":
+        # No sync tool ran: an accepted file was already in sync, a rejected
+        # one simply failed the check.
+        how = "already in sync, " if accepted == "accepted" else ""
+        return f"score {printed}, {how}{accepted}"
+    return f"score {printed}, synced with {method}, {accepted}"
+
+
+def _utc_hhmm(timestamp: float) -> str:
+    """`1700000120.0` → `22:15` (UTC, no date: the activity log shows the day)."""
+    return time.strftime("%H:%M", time.gmtime(float(timestamp)))
 
 
 __all__ = [

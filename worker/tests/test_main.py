@@ -59,7 +59,12 @@ class LoopTestCase(unittest.TestCase):
 
     def make_pipeline(self, config, client, *stages):
         return Pipeline(
-            list(stages) or [SidecarStage(config.library_dir, config.languages)],
+            list(stages)
+            or [
+                SidecarStage(
+                    config.library_dir, config.languages, reporter=client.progress
+                )
+            ],
             languages=config.languages,
             reporter=client.progress,
         )
@@ -97,23 +102,30 @@ class JobFlowTest(LoopTestCase):
             pipeline=self.make_pipeline(config, client),
         )
 
-        self.assertTrue(backend.wait_for_requests(3), backend.paths())
+        self.assertTrue(backend.wait_for_requests(4), backend.paths())
         stop.set()
         thread.join(timeout=5)
 
         self.assertFalse(thread.is_alive())
         self.assertEqual(failures, [])
+        # T17b adds the stage detail line: the state report keeps `detail=None`
+        # and the sidecar then says what it found, before the result.
         self.assertEqual(
-            backend.paths()[:3],
+            backend.paths()[:4],
             [
                 CLAIM,
+                "/api/internal/subtitle-jobs/42/progress",
                 "/api/internal/subtitle-jobs/42/progress",
                 "/api/internal/subtitle-jobs/42/result",
             ],
         )
         progress = backend.requests[1].json()
         self.assertEqual(progress, {"state": "searching"})
-        result = backend.requests[2].json()
+        self.assertEqual(
+            backend.requests[2].json(),
+            {"state": "searching", "detail": "found es"},
+        )
+        result = backend.requests[3].json()
         self.assertEqual(result["state"], "ready")
         self.assertEqual(
             result["tracks"],
@@ -313,12 +325,13 @@ class RetryOutcomeTest(LoopTestCase):
             pipeline=self.make_pipeline(config, client, QuotaStage()),
         )
 
-        self.assertTrue(backend.wait_for_requests(3), backend.paths())
+        self.assertTrue(backend.wait_for_requests(4), backend.paths())
         stop.set()
         thread.join(timeout=5)
 
         self.assertEqual(failures, [])
-        result = backend.requests[2].json()
+        # claim, the stage start, `<stage> found nothing`, the result.
+        result = backend.requests[3].json()
         self.assertEqual(result["state"], "none")
         self.assertEqual(result["tracks"], [])
         self.assertEqual(result["retryAfterSeconds"], 420)
