@@ -61,3 +61,19 @@ export function readyLibraryItem(
   const item = findLibraryItem(items, tmdbId);
   return item && isPlayable(item) ? item : null;
 }
+
+/** Subtitle states where asking for another search makes sense (L24 rule 8). */
+const RETRYABLE_SUBTITLE_STATES: SubtitleState[] = ['none', 'failed'];
+
+/**
+ * True when the detail page should offer "Search subtitles again": the last
+ * attempt finished without (usable) subtitles or failed outright. A queued or
+ * running job is never retried, so a double click cannot queue it twice.
+ */
+export function canRetrySubtitles(
+  item: LibraryItem | null | undefined,
+): boolean {
+  return Boolean(
+    item && RETRYABLE_SUBTITLE_STATES.includes(item.subtitleState),
+  );
+}

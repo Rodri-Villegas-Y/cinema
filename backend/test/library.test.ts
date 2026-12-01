@@ -223,7 +223,7 @@ describe('items migration', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
 
     fresh
       .prepare(
@@ -240,6 +240,7 @@ describe('items migration', () => {
       year: null,
       selected_title: null,
       download_path: null,
+      subtitle_retry_at: null,
     });
 
     fresh.close();

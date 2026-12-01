@@ -32,6 +32,9 @@ const ProgressBody = z.object({
 const ResultBody = z.object({
   state: z.enum(RESULT_STATES),
   error: z.string().max(500).optional(),
+  // L24 rule 7: how long the worker wants before another attempt.
+  retryAfterSeconds: z.number().int().min(60).max(172_800).optional(),
+  detail: z.string().max(500).optional(),
   tracks: z.array(
     z.object({
       language: z.string().trim().min(1).max(32),

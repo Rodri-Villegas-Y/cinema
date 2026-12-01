@@ -167,7 +167,7 @@ describe('migration v5', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
 
     fresh
       .prepare(
@@ -192,6 +192,29 @@ describe('migration v5', () => {
       auto_generated: 0,
       offset_ms: 0,
     });
+
+    fresh.close();
+  });
+});
+
+// --- migration v6 --------------------------------------------------------
+
+describe('migration v6', () => {
+  it('adds the subtitle retry timestamp to items', () => {
+    const fresh = new Database(':memory:');
+    migrate(fresh);
+    migrate(fresh);
+
+    fresh
+      .prepare(
+        'INSERT INTO items (tmdb_id, title, created_at, updated_at) ' +
+          'VALUES (1, ?, 0, 0)',
+      )
+      .run('Hope');
+
+    expect(
+      fresh.prepare('SELECT subtitle_retry_at FROM items').get(),
+    ).toMatchObject({ subtitle_retry_at: null });
 
     fresh.close();
   });
@@ -481,6 +504,175 @@ describe('POST /api/internal/subtitle-jobs/:itemId/result', () => {
   it('answers 404 for an unknown item', async () => {
     const res = await result(999, { state: 'none', tracks: [] });
     expect(res.statusCode).toBe(404);
+  });
+});
+
+// --- retry semantics (L24 rule 7) ---------------------------------------
+
+describe('POST /api/internal/subtitle-jobs/:itemId/result with retryAfterSeconds', () => {
+  it('puts the item back in the queue and keeps the tracks', async () => {
+    const item = pendingItem();
+    await claim();
+    const es = writeSubtitle('Hope.2026.es.srt', SRT);
+    const before = Date.now();
+
+    const res = await result(item.id, {
+      state: 'none',
+      tracks: [{ language: 'es', path: es, source: 'opensubtitles' }],
+      retryAfterSeconds: 900,
+      detail: 'opensubtitles is temporarily unavailable',
+    });
+
+    expect(res.statusCode).toBe(204);
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('pending');
+    expect(stored.subtitleClaimedAt).toBeNull();
+    expect(stored.subtitleRetryAt).toBeGreaterThanOrEqual(before + 900_000);
+    expect(stored.subtitleRetryAt).toBeLessThanOrEqual(Date.now() + 900_000);
+    expect(library.listTracks(item.id)).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({
+      type: 'item.subtitles',
+      itemId: item.id,
+      state: 'pending',
+      detail: 'opensubtitles is temporarily unavailable',
+    });
+  });
+
+  it('clears a previous error when the job is retried later', async () => {
+    const item = pendingItem({ error: 'subtitle_failed' });
+
+    await result(item.id, {
+      state: 'failed',
+      error: 'boom',
+      tracks: [],
+      retryAfterSeconds: 900,
+    });
+
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('pending');
+    expect(stored.error).toBeNull();
+  });
+
+  it('refuses a retry outside 60 s – 48 h', async () => {
+    const item = pendingItem();
+    for (const value of [0, 59, 172_801, 1.5, '900']) {
+      const res = await result(item.id, {
+        state: 'none',
+        tracks: [],
+        retryAfterSeconds: value,
+      });
+      expect(res.statusCode, String(value)).toBe(400);
+    }
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+    expect(library.get(item.id)!.subtitleRetryAt).toBeNull();
+  });
+
+  it('accepts the documented bounds', async () => {
+    const item = pendingItem();
+    for (const value of [60, 172_800]) {
+      const res = await result(item.id, {
+        state: 'none',
+        tracks: [],
+        retryAfterSeconds: value,
+      });
+      expect(res.statusCode, String(value)).toBe(204);
+    }
+  });
+
+  it('keeps the plain terminal behaviour without a retry delay', async () => {
+    const item = pendingItem();
+
+    await result(item.id, { state: 'none', tracks: [] });
+
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('none');
+    expect(stored.subtitleRetryAt).toBeNull();
+  });
+});
+
+describe('claim and subtitle_retry_at', () => {
+  it('skips an item whose retry moment has not arrived', async () => {
+    pendingItem({ subtitle_retry_at: Date.now() + 60_000 });
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(204);
+  });
+
+  it('claims an item whose retry moment passed and clears it', async () => {
+    const item = pendingItem({ subtitle_retry_at: Date.now() - 60_000 });
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().job.itemId).toBe(item.id);
+    expect(library.get(item.id)!.subtitleRetryAt).toBeNull();
+  });
+
+  it('claims items without a retry timestamp', async () => {
+    const item = pendingItem();
+    const res = await claim();
+    expect(res.json().job.itemId).toBe(item.id);
+  });
+});
+
+// --- public retry route (L24 rule 8) -------------------------------------
+
+describe('POST /api/subtitles/:itemId/retry', () => {
+  async function retry(itemId: number, cookie?: string) {
+    return app.inject({
+      method: 'POST',
+      url: `/api/subtitles/${itemId}/retry`,
+      headers: cookie ? { cookie: `cinema_session=${cookie}` } : {},
+    });
+  }
+
+  it('requires a session cookie', async () => {
+    const item = pendingItem();
+    const res = await retry(item.id);
+    expect(res.statusCode).toBe(401);
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+  });
+
+  it('moves a finished item back to pending and leaves the tracks alone', async () => {
+    const item = pendingItem();
+    const es = writeSubtitle('Hope.2026.es.srt', SRT);
+    await result(item.id, {
+      state: 'none',
+      tracks: [{ language: 'es', path: es, source: 'opensubtitles' }],
+      retryAfterSeconds: 60,
+    });
+    library.update(item.id, {
+      subtitleState: 'failed',
+      error: 'subtitle_failed',
+    });
+
+    const res = await retry(item.id, await sessionCookie());
+
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe('');
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('pending');
+    expect(stored.subtitleRetryAt).toBeNull();
+    expect(stored.subtitleClaimedAt).toBeNull();
+    expect(stored.error).toBeNull();
+    expect(library.listTracks(item.id)).toHaveLength(1);
+  });
+
+  it('makes the item claimable again immediately', async () => {
+    const item = pendingItem({ subtitle_retry_at: Date.now() + 600_000 });
+    await retry(item.id, await sessionCookie());
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().job.itemId).toBe(item.id);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await retry(999, await sessionCookie());
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
   });
 });
 

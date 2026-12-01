@@ -17,6 +17,7 @@ import {
   searchPath,
   subtitleListPath,
   subtitleOffsetPath,
+  subtitleRetryPath,
   subtitleUrl,
 } from '../src/lib/api';
 import { onSessionExpired } from '../src/lib/session';
@@ -58,6 +59,7 @@ describe('api paths', () => {
       subtitleListPath(7),
       subtitleUrl(7, 3, -500),
       subtitleOffsetPath(7, 3),
+      subtitleRetryPath(7),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -170,6 +172,31 @@ describe('api client', () => {
     expect(calls[0].url).toBe('/api/subtitles/7/3/offset');
     expect(calls[0].init?.method).toBe('PUT');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ offsetMs: -500 });
+  });
+
+  it('asks the backend to search subtitles again', async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    await expect(api.retrySubtitles(7)).resolves.toBeUndefined();
+
+    expect(calls[0].url).toBe('/api/subtitles/7/retry');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
+
+  it('surfaces a retry failure with its status', async () => {
+    stubFetch({ error: 'not_found' }, 404);
+    const failure = await api.retrySubtitles(7).catch((error) => error);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect(failure.status).toBe(404);
+    expect(failure.code).toBe('not_found');
   });
 });
 

@@ -92,6 +92,11 @@ export interface LibraryItem {
   mediaReadyAt: number | null;
   /** Lease timestamp of the subtitle worker (contract L22). */
   subtitleClaimedAt: number | null;
+  /**
+   * Epoch before which the subtitle job must not be claimed again
+   * (contract L24 rule 7: quota exhausted or a transient failure).
+   */
+  subtitleRetryAt: number | null;
   error: string | null;
   createdAt: number;
   updatedAt: number;
@@ -119,6 +124,7 @@ export interface UpdateItemInput {
   filePath?: string | null;
   mediaReadyAt?: number | null;
   subtitleClaimedAt?: number | null;
+  subtitleRetryAt?: number | null;
   error?: string | null;
 }
 
@@ -174,6 +180,7 @@ interface ItemRow {
   file_path: string | null;
   media_ready_at: number | null;
   subtitle_claimed_at: number | null;
+  subtitle_retry_at: number | null;
   error: string | null;
   created_at: number;
   updated_at: number;
@@ -193,6 +200,7 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   filePath: 'file_path',
   mediaReadyAt: 'media_ready_at',
   subtitleClaimedAt: 'subtitle_claimed_at',
+  subtitleRetryAt: 'subtitle_retry_at',
   error: 'error',
 };
 
@@ -215,6 +223,7 @@ function mapRow(row: ItemRow): LibraryItem {
     filePath: row.file_path,
     mediaReadyAt: row.media_ready_at,
     subtitleClaimedAt: row.subtitle_claimed_at,
+    subtitleRetryAt: row.subtitle_retry_at,
     error: row.error,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -364,18 +373,21 @@ export function createLibrary(db: Db): LibraryStore {
             'AND COALESCE(subtitle_claimed_at, updated_at) <= ?',
         ).run('pending', staleBefore);
 
+        // L24 rule 7: an item that asked for a later retry is not claimable
+        // before its moment arrives.
         const row = db
           .prepare(
             "SELECT * FROM items WHERE media_state = 'ready' " +
               "AND subtitle_state = 'pending' " +
+              'AND (subtitle_retry_at IS NULL OR subtitle_retry_at <= ?) ' +
               'ORDER BY updated_at ASC, id ASC LIMIT 1',
           )
-          .get() as ItemRow | undefined;
+          .get(now) as ItemRow | undefined;
         if (!row) return null;
 
         db.prepare(
-          'UPDATE items SET subtitle_state = ?, subtitle_claimed_at = ? ' +
-            'WHERE id = ?',
+          'UPDATE items SET subtitle_state = ?, subtitle_claimed_at = ?, ' +
+            'subtitle_retry_at = NULL WHERE id = ?',
         ).run('searching', now, row.id);
         return get(row.id);
       });

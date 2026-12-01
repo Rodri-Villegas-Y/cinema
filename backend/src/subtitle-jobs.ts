@@ -65,6 +65,13 @@ export interface ResultInput {
   state: ResultState;
   error?: string;
   tracks: ResultTrackInput[];
+  /**
+   * Ask for another attempt after this delay instead of finishing the job
+   * (L24 rule 7): the item goes back to `pending` with `subtitle_retry_at`.
+   */
+  retryAfterSeconds?: number;
+  /** Short, secret-free explanation kept for logs and the UI. */
+  detail?: string;
 }
 
 /** An error the routes map straight onto a response. */
@@ -213,17 +220,30 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
         );
       }
 
+      // L24 rule 7: a retry delay wins over the reported terminal state. The
+      // tracks above are kept (a later stage may translate or sync them) and
+      // the item is not claimable again until `subtitle_retry_at`.
+      const retryAfter = input.retryAfterSeconds;
+      const retryAt =
+        retryAfter !== undefined && retryAfter > 0
+          ? now() + retryAfter * 1000
+          : null;
+      const state = retryAt === null ? input.state : 'pending';
+
       library.update(itemId, {
-        subtitleState: input.state,
+        subtitleState: state,
         subtitleClaimedAt: null,
+        subtitleRetryAt: retryAt,
         error:
-          input.state === 'failed' ? (input.error ?? 'subtitle_failed') : null,
+          retryAt === null && input.state === 'failed'
+            ? (input.error ?? 'subtitle_failed')
+            : null,
       });
       broadcast?.({
         type: 'item.subtitles',
         itemId,
-        state: input.state,
-        detail: input.error ?? null,
+        state,
+        detail: input.detail ?? input.error ?? null,
       });
     },
   };

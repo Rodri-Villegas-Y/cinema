@@ -84,6 +84,15 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN subtitle_claimed_at INTEGER;
     `,
   },
+  {
+    version: 6,
+    name: 'subtitle_retry_at',
+    sql: `
+      -- Contract L24 rule 7: an item whose subtitle job asked for a retry
+      -- (quota exhausted, transient failure) is not claimable before this.
+      ALTER TABLE items ADD COLUMN subtitle_retry_at INTEGER;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

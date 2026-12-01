@@ -122,4 +122,23 @@ export const subtitleRoutes: FastifyPluginAsync<SubtitleRouteOptions> = async (
     if (!stored) return notFound(reply);
     return { offsetMs: stored.offsetMs };
   });
+
+  /**
+   * "Search subtitles again" (L24 rule 8): put the item back in the worker's
+   * queue. The tracks are kept — a new search replaces them per source — and
+   * a pending retry moment is cleared so the worker picks it up immediately.
+   */
+  app.post('/:itemId/retry', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    if (!library.get(itemId)) return notFound(reply);
+
+    library.update(itemId, {
+      subtitleState: 'pending',
+      subtitleRetryAt: null,
+      subtitleClaimedAt: null,
+      // The last subtitle attempt's error is what the user is retrying.
+      error: null,
+    });
+    return reply.status(204).send();
+  });
 };

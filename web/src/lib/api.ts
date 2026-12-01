@@ -233,6 +233,11 @@ export function subtitleOffsetPath(itemId: number, trackId: number): string {
   return `${subtitlesBasePath}/${itemId}/${trackId}/offset`;
 }
 
+/** "Search subtitles again": puts the item back in the worker's queue. */
+export function subtitleRetryPath(itemId: number): string {
+  return `${subtitlesBasePath}/${itemId}/retry`;
+}
+
 /** A failed API call: `status` is the HTTP status (0 = network failure). */
 export class ApiError extends Error {
   readonly status: number;
@@ -320,4 +325,6 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ offsetMs }),
     }),
+  retrySubtitles: (itemId: number) =>
+    request<void>(subtitleRetryPath(itemId), { method: 'POST' }),
 };

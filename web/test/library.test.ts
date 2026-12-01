@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import type { LibraryItem, MediaState } from '../src/lib/api';
+import type { LibraryItem, MediaState, SubtitleState } from '../src/lib/api';
 import {
+  canRetrySubtitles,
   findLibraryItem,
   isPlayable,
   mediaStateLabel,
@@ -100,5 +101,33 @@ describe('readyLibraryItem', () => {
       readyLibraryItem([item({ id: 1, tmdbId: 603, mediaState: 'ready' })], 603)
         ?.id,
     ).toBe(1);
+  });
+});
+
+describe('canRetrySubtitles', () => {
+  it('offers another search only after a finished, failed attempt', () => {
+    expect(canRetrySubtitles(item({ subtitleState: 'none' }))).toBe(true);
+    expect(canRetrySubtitles(item({ subtitleState: 'failed' }))).toBe(true);
+  });
+
+  it('stays hidden while a job is queued, running or done', () => {
+    const busy: SubtitleState[] = [
+      'pending',
+      'searching',
+      'syncing',
+      'translating',
+      'generating',
+      'ready',
+    ];
+    for (const state of busy) {
+      expect(canRetrySubtitles(item({ subtitleState: state })), state).toBe(
+        false,
+      );
+    }
+  });
+
+  it('needs an item in the library', () => {
+    expect(canRetrySubtitles(null)).toBe(false);
+    expect(canRetrySubtitles(undefined)).toBe(false);
   });
 });

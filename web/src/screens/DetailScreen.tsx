@@ -7,6 +7,7 @@ import {
 } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
+  canRetrySubtitles,
   findLibraryItem,
   mediaStateLabel,
   readyLibraryItem,
@@ -23,6 +24,9 @@ type RequestState =
   | { state: 'busy' }
   | { state: 'done'; item: LibraryItem }
   | { state: 'failed'; error: unknown };
+
+type RetryState =
+  { state: 'idle' } | { state: 'busy' } | { state: 'failed'; error: unknown };
 
 interface AvailabilityHint {
   text: string;
@@ -56,7 +60,11 @@ interface MovieDetailProps {
   playable: LibraryItem | null;
   availability: AsyncState<Availability>;
   request: RequestState;
+  retry: RetryState;
+  /** "Search subtitles again" is offered only for none/failed subtitles. */
+  retryable: boolean;
   onDownload: () => void;
+  onRetrySubtitles: () => void;
   onOpenLibrary: () => void;
 }
 
@@ -66,7 +74,10 @@ function MovieDetail({
   playable,
   availability,
   request,
+  retry,
+  retryable,
   onDownload,
+  onRetrySubtitles,
   onOpenLibrary,
 }: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
@@ -76,6 +87,7 @@ function MovieDetail({
       : '—';
   const hint = availabilityHint(availability);
   const busy = request.state === 'busy';
+  const retrying = retry.state === 'busy';
 
   return (
     <article className="detail">
@@ -144,6 +156,17 @@ function MovieDetail({
           >
             {busy ? 'Requesting…' : playable ? 'Download again' : 'Download'}
           </button>
+          {retryable && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--xl"
+              disabled={retrying}
+              onClick={onRetrySubtitles}
+              title="Search OpenSubtitles again for these subtitles"
+            >
+              {retrying ? 'Searching…' : 'Search subtitles again'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn--ghost"
@@ -169,6 +192,7 @@ function MovieDetail({
           </div>
         )}
         {request.state === 'failed' && <ErrorNotice error={request.error} />}
+        {retry.state === 'failed' && <ErrorNotice error={retry.error} />}
       </div>
     </article>
   );
@@ -183,11 +207,15 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
     () => api.availability(tmdbId),
     `availability:${tmdbId}`,
   );
+  // Bumping the version re-runs the library request, which is how the screen
+  // picks up the subtitle state the retry just changed.
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const libraryState = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
-    'library:items',
+    `library:items:${libraryVersion}`,
   );
   const [request, setRequest] = useState<RequestState>({ state: 'idle' });
+  const [retry, setRetry] = useState<RetryState>({ state: 'idle' });
 
   const download = () => {
     if (request.state === 'busy') return;
@@ -202,6 +230,18 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const libraryItems = libraryState.status === 'ready' ? libraryState.data : [];
   const tracked = findLibraryItem(libraryItems, tmdbId);
   const playable = readyLibraryItem(libraryItems, tmdbId);
+
+  const retrySubtitles = () => {
+    if (!tracked || retry.state === 'busy') return;
+    setRetry({ state: 'busy' });
+    api.retrySubtitles(tracked.id).then(
+      () => {
+        setRetry({ state: 'idle' });
+        setLibraryVersion((version) => version + 1);
+      },
+      (error: unknown) => setRetry({ state: 'failed', error }),
+    );
+  };
 
   return (
     <div className="page">
@@ -224,7 +264,10 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
           playable={playable}
           availability={availabilityState}
           request={request}
+          retry={retry}
+          retryable={canRetrySubtitles(tracked)}
           onDownload={download}
+          onRetrySubtitles={retrySubtitles}
           onOpenLibrary={() => navigate('/library')}
         />
       )}
