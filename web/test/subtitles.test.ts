@@ -101,6 +101,19 @@ describe('shiftOffset', () => {
       -OFFSET_LIMIT_MS,
     );
   });
+
+  it('shifting by minus the stored offset is the Reset button (L28)', () => {
+    // The menu's Reset sends delta = -offsetMs; the result must be exactly 0.
+    for (const stored of [
+      1000,
+      -500,
+      2000,
+      OFFSET_LIMIT_MS,
+      -OFFSET_LIMIT_MS,
+    ]) {
+      expect(shiftOffset(stored, -stored)).toBe(0);
+    }
+  });
 });
 
 describe('overlayTrackModes', () => {

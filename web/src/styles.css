@@ -1377,6 +1377,12 @@ button {
   white-space: nowrap;
 }
 
+/* A non-zero offset is easy to forget; make it stand out. */
+.player__ccvalue--shifted {
+  color: #ffd166;
+  font-weight: 700;
+}
+
 /*
  * Cue text. It is painted by our own overlay, never by the video element: a
  * native cue sits at the bottom of the *element*, which for a letterboxed film

@@ -106,7 +106,14 @@ export function SubtitleMenu({
               >
                 −0.5 s
               </button>
-              <span className="player__ccvalue" aria-live="polite">
+              <span
+                className={
+                  selected.offsetMs === 0
+                    ? 'player__ccvalue'
+                    : 'player__ccvalue player__ccvalue--shifted'
+                }
+                aria-live="polite"
+              >
                 {formatOffset(selected.offsetMs)}
               </span>
               <button
@@ -118,6 +125,19 @@ export function SubtitleMenu({
               >
                 +0.5 s
               </button>
+              {selected.offsetMs !== 0 && (
+                // A stored offset persists silently across plays: one click to
+                // get back to the file's own timing (L28).
+                <button
+                  type="button"
+                  className="player__ccstep player__ccreset"
+                  onClick={() => onShiftOffset(-selected.offsetMs)}
+                  disabled={offsetBusy}
+                  aria-label="Reset the subtitle offset to zero"
+                >
+                  Reset
+                </button>
+              )}
             </div>
           )}
         </div>
