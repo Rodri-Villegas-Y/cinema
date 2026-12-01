@@ -222,23 +222,23 @@ afterEach(() => {
 });
 
 describe('startDownload', () => {
-  it('adds the selected magnet paused, checks files and starts it', async () => {
+  it('adds the magnet, waits for files, pauses to check, then starts', async () => {
     const item = searchingItem();
-    torrent.setInfos('aaa', { state: 'metaDL' }, { state: 'pausedDL' });
     torrent.setFiles('aaa', [], [MOVIE_FILE]);
 
     await downloads.startDownload(item.id);
 
     expect(torrent.added).toHaveLength(1);
     expect(torrent.added[0]).toMatchObject({
-      paused: true,
+      paused: false,
       savePath: SAVE_PATH,
       category: 'movies',
       infoHash: 'aaa',
     });
     expect(torrent.added[0].source).toContain('magnet:?xt=urn:btih:aaa');
-    // Metadata polled until the torrent left metaDL.
-    expect(torrent.infoCalls).toHaveLength(2);
+    // Metadata polled until the file list is populated.
+    expect(torrent.infoCalls).toHaveLength(1);
+    expect(torrent.stopped).toEqual(['aaa']);
     expect(torrent.started).toEqual(['aaa']);
 
     const stored = library.get(item.id) as LibraryItem;
@@ -432,7 +432,8 @@ describe('pollDownloads', () => {
 
     await downloads.pollDownloads();
 
-    expect(torrent.stopped).toEqual(['aaa']);
+    expect(torrent.stopped).toEqual(['aaa', 'bbb']);
+    expect(torrent.started).toEqual(['bbb']);
     expect(torrent.added.map((a) => a.infoHash)).toEqual(['bbb']);
     const stored = library.get(item.id) as LibraryItem;
     expect(stored.mediaState).toBe('downloading');

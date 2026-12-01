@@ -268,14 +268,16 @@ export function createDownloads(options: DownloadsOptions): Downloads {
   ): Promise<{ state: string; files: TorrentFile[] } | null> {
     const deadline = now() + metadataTimeoutMs;
     for (;;) {
-      const infos = await torrent.info(hash);
-      const info = infos.find(
-        (entry) => entry.hash.toLowerCase() === hash.toLowerCase(),
-      );
-      const state = info?.state ?? 'metaDL';
+      // Metadata is ready when the file list is populated. A paused magnet
+      // never exposes its files, so the torrent must be active (unpaused)
+      // while this polls.
       const files = await torrent.files(hash);
-      if (state !== 'metaDL' || files.length > 0) {
-        return { state, files };
+      if (files.length > 0) {
+        const infos = await torrent.info(hash);
+        const info = infos.find(
+          (entry) => entry.hash.toLowerCase() === hash.toLowerCase(),
+        );
+        return { state: info?.state ?? 'unknown', files };
       }
       if (now() + metadataPollMs > deadline) return null;
       await sleep(metadataPollMs);
@@ -309,7 +311,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       const hash = await torrent.addTorrent({
         source,
         infoHash: candidate.infoHash ?? undefined,
-        paused: true,
+        paused: false,
         savePath: options.savePath,
         category: CATEGORY,
       });
@@ -321,6 +323,10 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         await removeTorrent(hash, false);
         continue;
       }
+
+      // Pause before inspecting: the file list is now known and no file data
+      // should download before the safety check has passed.
+      await torrent.stop(hash);
 
       const verdict = classifyFiles(metadata.files);
       if (!verdict.ok) {
