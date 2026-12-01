@@ -51,8 +51,10 @@ export interface DownloadsOptions {
   library: LibraryStore;
   indexer: Indexer;
   torrent: TorrentClient;
-  /** Where qBittorrent saves torrents (`DATA_DIR/torrents`). */
+  /** Where qBittorrent saves torrents (its container path, e.g. /downloads). */
   savePath: string;
+  /** Backend's view of the same torrent directory (`DATA_DIR/torrents`). */
+  downloadDir: string;
   /** WebSocket hub sink; progress is only emitted when provided. */
   broadcast?: Broadcast;
   preferH264?: boolean;
@@ -89,6 +91,20 @@ interface CandidateRef {
   title: string;
   downloadUrl: string | null;
   quality: string | null;
+}
+
+/** Map a qBittorrent path (savePath-based) to the backend's view. */
+export function toBackendPath(
+  qbtPath: string,
+  savePath: string,
+  downloadDir: string,
+): string {
+  const root = savePath.replace(/\/+$/, '');
+  if (qbtPath === root) return downloadDir;
+  if (qbtPath.startsWith(`${root}/`)) {
+    return `${downloadDir}/${qbtPath.slice(root.length + 1)}`;
+  }
+  return qbtPath;
 }
 
 function magnetFor(infoHash: string, title: string): string {
@@ -433,9 +449,12 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       });
 
       if (progress >= 1 || COMPLETE_STATES.has(info.state)) {
+        const qbtPath = info.content_path || info.save_path || null;
         library.update(item.id, {
           mediaState: 'importing',
-          downloadPath: info.content_path || info.save_path || null,
+          downloadPath: qbtPath
+            ? toBackendPath(qbtPath, options.savePath, options.downloadDir)
+            : null,
           error: null,
         });
         sessions.delete(item.id);

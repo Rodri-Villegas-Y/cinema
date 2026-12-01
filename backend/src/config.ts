@@ -29,9 +29,11 @@ const EnvSchema = z.object({
   SUBTITLE_LANGUAGES: z.string().default('es'),
   JELLYFIN_URL: z.string().url().default('http://jellyfin:8096'),
   JELLYFIN_API_KEY: z.string().optional(),
-  QBITTORRENT_URL: z.string().url().default('http://gluetun:8080'),
+  QBITTORRENT_URL: z.string().url().default('http://qbittorrent:8080'),
   QBITTORRENT_USERNAME: z.string().default('admin'),
   QBITTORRENT_PASSWORD: z.string().optional(),
+  /** qBittorrent's own download directory inside its container. */
+  QBITTORRENT_DOWNLOAD_PATH: z.string().min(1).default('/downloads'),
   /** Download progress poll interval (T7); 5 s is plenty for a TV UI. */
   DOWNLOAD_POLL_MS: z.coerce.number().int().min(250).default(5000),
   /** No progress / no metadata within this window → try the next candidate. */

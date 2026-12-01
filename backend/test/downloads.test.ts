@@ -16,6 +16,7 @@ import type {
 import {
   createDownloads,
   startPoller,
+  toBackendPath,
   type DownloadEvent,
   type Downloads,
 } from '../src/downloads.js';
@@ -180,6 +181,7 @@ function build(): void {
     indexer,
     torrent,
     savePath: SAVE_PATH,
+    downloadDir: SAVE_PATH,
     broadcast: (event) => broadcasts.push(event),
     maxAttempts: 3,
     metadataTimeoutMs: 2000,
@@ -470,5 +472,26 @@ describe('startPoller', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(polls).toBe(2);
     vi.useRealTimers();
+  });
+});
+
+describe('toBackendPath', () => {
+  it('maps qBittorrent /downloads paths to the backend /data/torrents view', () => {
+    expect(
+      toBackendPath(
+        '/downloads/Movie.2024/movie.mkv',
+        '/downloads',
+        '/data/torrents',
+      ),
+    ).toBe('/data/torrents/Movie.2024/movie.mkv');
+    expect(toBackendPath('/downloads', '/downloads', '/data/torrents')).toBe(
+      '/data/torrents',
+    );
+  });
+
+  it('leaves paths outside the save root untouched', () => {
+    expect(
+      toBackendPath('/other/movie.mkv', '/downloads', '/data/torrents'),
+    ).toBe('/other/movie.mkv');
   });
 });
