@@ -102,6 +102,13 @@ export interface Jellyfin {
   /** Ask Jellyfin to scan its libraries; resolves on 2xx. */
   refreshLibrary(): Promise<void>;
   /**
+   * True when a playback session is currently transcoding (a video or audio
+   * re-encode). The subtitle worker yields the GPU to it while it is active
+   * (T14). Direct play and remux leave `TranscodeInfo.TranscodeReasons`
+   * empty, so the common MP4 path never reports a transcode.
+   */
+  transcodeActive(): Promise<boolean>;
+  /**
    * Find the library item whose `ProviderIds.Tmdb` matches `tmdbId`.
    *
    * Jellyfin items carry no TMDB filter that is reliable across versions, so
@@ -250,6 +257,22 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
 
     async refreshLibrary(): Promise<void> {
       await request('/Library/Refresh', { method: 'POST' });
+    },
+
+    async transcodeActive(): Promise<boolean> {
+      const res = await request('/Sessions');
+      const body: unknown = await res.json();
+      const sessions = Array.isArray(body) ? body.map(asRecord) : [];
+      return sessions.some((session) => {
+        const playState = asRecord(session.PlayState ?? session.playState);
+        const transcode = asRecord(
+          playState.TranscodeInfo ?? playState.transcodeInfo,
+        );
+        const reasons = (
+          transcode.TranscodeReasons ?? transcode.transcodeReasons
+        ) as unknown;
+        return Array.isArray(reasons) && reasons.length > 0;
+      });
     },
 
     async findMovieByTmdbId(

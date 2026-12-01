@@ -346,3 +346,57 @@ describe('openStaticStream', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('transcodeActive', () => {
+  it('GETs /Sessions and reports true while any session transcodes', async () => {
+    const { calls, fetch } = fakeFetch(200, [
+      {
+        Id: 'a',
+        PlayState: { TranscodeInfo: { TranscodeReasons: ['VideoCodecNotSupported'] } },
+      },
+      { Id: 'b', PlayState: { TranscodeInfo: null } },
+    ]);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(true);
+    expect(calls[0].url).toBe('http://jellyfin.test:8096/Sessions');
+    expect(authHeaders(calls[0])).toEqual({
+      Authorization: `MediaBrowser Token="${KEY}"`,
+    });
+  });
+
+  it('reports false for direct play and empty transcode reasons', async () => {
+    const { fetch } = fakeFetch(200, [
+      { Id: 'a', PlayState: { TranscodeInfo: null } },
+      { Id: 'b', PlayState: { TranscodeInfo: { TranscodeReasons: [] } } },
+    ]);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(false);
+  });
+
+  it('reports false when the payload carries no sessions at all', async () => {
+    const { fetch } = fakeFetch(200, []);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(false);
+  });
+
+  it('tolerates lower-cased payload keys', async () => {
+    const { fetch } = fakeFetch(200, [
+      { playState: { transcodeInfo: { transcodeReasons: ['AudioCodecNotSupported'] } } },
+    ]);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(true);
+  });
+
+  it('wraps a non-2xx answer in JellyfinError', async () => {
+    const { fetch } = fakeFetch(500);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).rejects.toBeInstanceOf(
+      JellyfinError,
+    );
+  });
+});

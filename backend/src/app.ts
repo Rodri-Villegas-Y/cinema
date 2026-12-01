@@ -170,6 +170,7 @@ export function buildApp({
         broadcast: hub.broadcast,
       }),
       requireWorkerToken: createRequireWorkerToken(workerToken),
+      jellyfin,
     });
   }
 

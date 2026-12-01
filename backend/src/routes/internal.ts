@@ -16,10 +16,13 @@ import {
   type SubtitleJobs,
 } from '../subtitle-jobs.js';
 import type { RequireAuth } from '../auth-plugin.js';
+import type { Jellyfin } from '../jellyfin.js';
 
 export interface InternalRouteOptions {
   jobs: SubtitleJobs;
   requireWorkerToken: RequireAuth;
+  /** Present when the playback stack is wired (T14 GPU yield). */
+  jellyfin?: Jellyfin;
 }
 
 const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
@@ -56,7 +59,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 
 export const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (
   app,
-  { jobs, requireWorkerToken },
+  { jobs, requireWorkerToken, jellyfin },
 ) => {
   app.addHook('preHandler', requireWorkerToken);
 
@@ -90,4 +93,21 @@ export const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (
     jobs.result(itemId, body);
     return reply.status(204).send();
   });
+
+  /**
+   * Whether Jellyfin is transcoding right now (T14). The worker asks before
+   * and during GPU transcription so playback always wins. Fail-open: a
+   * Jellyfin error means there is no playback to protect.
+   */
+  if (jellyfin) {
+    app.post('/playback/transcode-active', async (_req, reply) => {
+      let transcodeActive = false;
+      try {
+        transcodeActive = await jellyfin.transcodeActive();
+      } catch {
+        transcodeActive = false;
+      }
+      return reply.send({ transcodeActive });
+    });
+  }
 };
