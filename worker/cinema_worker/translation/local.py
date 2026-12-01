@@ -21,9 +21,11 @@ A missing direct pair is pivoted through English when both legs exist
 T14 path too. Models load lazily and stay cached; `TRANSLATION_THREADS` maps to
 CTranslate2's `intra_threads` (0 = automatic).
 
-This engine is sentence-level: each cue is translated on its own, without the
-surrounding dialogue. That is a known quality limit (the chat engines get the
-preceding cues as context); see the README.
+This engine is sentence-level: each text it is given is translated on its own,
+without the surrounding dialogue. `translation/cues.py` therefore hands it one
+sentence at a time (T13b): a cue that holds several sentences used to lose all
+but one of them, because Marian stops after the first. That is a known quality
+limit (the chat engines get the preceding units as context); see the README.
 """
 
 from __future__ import annotations

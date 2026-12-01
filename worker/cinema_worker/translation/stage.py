@@ -224,21 +224,22 @@ class TranslationStage:
                 "translate stage: %s has no cues to translate", source_path.name
             )
             return None
-        if stats.kept_source >= stats.cues:
-            # The engine answered nothing usable for any cue: delivering a copy
-            # of the source under a translated label would be a lie.
+        if stats.units <= 0 or stats.translated <= 0:
+            # The engine answered nothing usable for any sentence: delivering a
+            # copy of the source under a translated label would be a lie.
             raise TranslationFailed(
-                f"the engine translated none of the {stats.cues} cue(s)"
+                f"the engine translated none of the {stats.units} sentence(s)"
             )
 
         target = video.with_name(f"{video.stem}.{language}.srt")
         atomic_write_text(target, translated)
         self._log.info(
-            "translated %s to %s: cues=%d kept_source=%d seconds=%.1f "
+            "translated %s to %s: cues=%d units=%d kept_source=%d seconds=%.1f "
             "engine=%s model=%s",
             source_language,
             language,
             stats.cues,
+            stats.units,
             stats.kept_source,
             stats.seconds,
             stats.engine,

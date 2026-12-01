@@ -115,7 +115,7 @@ verbatim** (the source was already validated by T12). Progress `translating`
 is reported once per job and one INFO line records the work:
 
 ```
-translated en to es: cues=775 kept_source=3 seconds=41.2 engine=local model=opus-mt-en-es
+translated en to es: cues=775 units=903 kept_source=3 seconds=41.2 engine=local model=opus-mt-en-es
 ```
 
 `TRANSLATION_ENGINE=off` does not register the stage at all. A misconfigured
@@ -136,16 +136,19 @@ delivering a copy of the source under a translated label would be a lie.
 | `off` | no translate stage | — |
 
 The two chat engines share **one** client (`translation/chat.py`): batches of
-`TRANSLATION_BATCH_SIZE` (default 40) cues plus the 3 preceding cues as
-context, a system prompt that asks for a JSON array of exactly N strings, and a
-hard validation of that answer (length, string types). A wrong-shaped answer
-or a 5xx halves the batch and retries; a single cue that still fails is
-retried alone and then keeps its source text. `401/403/404` mean the engine is
+`TRANSLATION_BATCH_SIZE` (default 40) cues plus the 3 preceding units (sentences
+since T13b) as context, a system prompt that asks for a JSON array of exactly N
+strings, and a hard validation of that answer (length, string types). A
+wrong-shaped answer or a 5xx halves the batch and retries; a single cue that
+still fails is retried alone and then keeps its source text. `401/403/404` mean
+the engine is
 misconfigured and stop the stage immediately. The api key travels in the
 `Authorization` header and never appears in a log line (nor does the prompt).
 
-The local engine is **sentence-level**: each cue is translated on its own,
-without the surrounding dialogue — that is the quality price of being free and
+The local engine is **sentence-level**: each text it is given is translated on
+its own, without the surrounding dialogue, and `cues.py` gives it one sentence at
+a time (a cue with several sentences used to lose all but one of them, see the
+sentence-splitting row below). That is the quality price of being free and
 offline. Measured on a hand-written English SRT inside the image (6 cues:
 italic, two-speaker dashes, `♪`, `[brackets]`, two-line, long line): 5 cues
 translated and the `♪` lyric kept as source (the model answered a "la la la"
@@ -165,17 +168,44 @@ puts everything back:
 | `<i> <b> <u>` | stripped, translated, re-applied around the whole cue (nested in order) |
 | `{\an8}` (and other `{\anN}`) | kept, moved to the very start of the cue |
 | `- Hi` / `- Hello` (two speakers) | translated **per line**, the dash goes back on its line |
+| **several sentences in one cue or line** | **each sentence is its own engine item**, the answers are rejoined with one space and re-wrapped (T13b) |
 | soft-wrapped lines | joined into one sentence for translation, re-wrapped to ≤ 2 balanced lines of ~42 chars |
 | `♪`/`♫` | music-only lines are kept verbatim and never sent to the engine; notes around words are taken out of the text and put back (a live run answered `* La la *` for `♪ La la ♪`) |
 | `[door slams]` / `(phone rings)` | the inner text is translated, the brackets are preserved |
 | numbers, names | left to the engine: no rule rewrites them |
 | ids and timings | never touched; blocks (`WEBVTT` header, comments) pass through |
 
+**Why the sentence split (T13b, L41).** The local Marian models answer only part
+of a cue that holds several sentences and silently drop the rest. Measured on
+the real English subtitle of Blade Runner (748 cues, **109 with 2+ sentences**):
+`A tortoise? What's that?` → `¿Una tortuga?`, `No. Four. Two, two, four.` →
+`Dos, dos, cuatro.`, `Cold! Those are my eyes! Freezing!` → `¡Esos son mis ojos!`.
+The splitter is deliberately conservative, because a wrong split is worse than
+a long item:
+
+- it splits after a run of `.`, `?`, `!`, `…` (`?!`, `...`) only when a space and
+  then an uppercase letter, a digit, an opening quote, `¿`/`¡` or a dash-dialogue
+  marker follow; a lowercase word continues the sentence;
+- never after `Mr.`, `Mrs.`, `Ms.`, `Dr.`, `Prof.`, `St.`, `Sr.`, `Jr.`, `vs.`,
+  `etc.`, after `No.`/`Nr.` in front of a number, after a single-letter initial
+  (`J. F.`, `J.F.`) or a dotted abbreviation (`U.S.`), inside a decimal (`3.5`);
+- an ellipsis is a hesitation, not an end: `Well... I guess` stays one item;
+- joining the result with one space gives back the whitespace-normalised input,
+  so nothing but the space between sentences can change.
+
+Every sentence is one more item of the same batched engine call, so the extra
+units do not add a request; the translated sentences are rejoined with a single
+space, and the re-wrapping, tags, dashes and brackets behave exactly as before.
+
 Guards around a bad answer: an **empty** output, an output longer than **4×** its
 source, or one that repeats a 1–3 word n-gram **4+ times** in a row is retried
 once with `no_repeat_ngram_size=3` (honoured by the local models, ignored by the
-chat engines); if it is still bad, **that cue keeps its source text** and is
-counted in `kept_source`, so one bad cue never loses the subtitle.
+chat engines); the guard runs **per sentence** (the sentence is what the engine
+was given, so that is what its length is compared with). If a sentence is still
+bad, **its whole cue keeps its source text** (a half-translated cue reads worse
+than an English one) and every sentence of it is counted in `kept_source`, so
+one bad sentence never loses the subtitle. The stats report `cues` and `units`
+(sentences), e.g. `cues=775 units=903 kept_source=0`.
 
 #### Models, licensing and how to add a pair
 
@@ -226,7 +256,7 @@ JSON stats on **stdout**, human lines on **stderr**, non-zero exit on failure:
 
 ```json
 {
-  "cues": 6, "translated": 6, "kept_source": 0, "seconds": 0.385,
+  "cues": 6, "units": 6, "translated": 6, "kept_source": 0, "seconds": 0.385,
   "cues_per_second": 15.57, "engine": "local", "model": "opus-mt-en-es",
   "from": "en", "to": "es", "in": "/tmp/in.en.srt", "out": "/tmp/out.es.srt"
 }

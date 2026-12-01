@@ -4,17 +4,17 @@ Everything above this module (the cue handling, the stage, the CLI) talks to a
 `Translator` and never to a specific engine, so the local CTranslate2 models and
 the chat engines are interchangeable — and replaceable in tests.
 
-`translate` takes *plain text* segments (formatting tags and position markers
-are stripped by `cues.py` before the call and re-applied after it) and returns
-one string per input, in the same order.
+`translate` takes *plain text* units — one sentence each since T13b (formatting
+tags and position markers are stripped by `cues.py` before the call and
+re-applied after it) — and returns one string per input, in the same order.
 
 Errors are typed because the callers react differently:
 
 - `TranslationUnavailable` — the engine cannot run at all (library missing, no
   model configured, credentials rejected). Nothing to retry per cue.
 - `UnsupportedPair` — this engine has no model for `src → tgt`.
-- `TranslationFailed` — this batch (or this cue) failed; the cue keeps its
-  source text and is counted in `kept_source`.
+- `TranslationFailed` — this batch (or this sentence) failed; the cue keeps its
+  source text and its sentences are counted in `kept_source`.
 - `TranslationTimeout` — the job deadline passed (or the request timed out);
   the stage gives up and delivers the source-language track instead.
 """

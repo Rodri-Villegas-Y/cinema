@@ -5,9 +5,10 @@
         [--batch-size N] [--max-seconds S] [--threads N]
     python -m cinema_worker.translate_tool pairs [--models-dir DIR]
 
-`translate` reads one subtitle, translates it cue by cue (the same code the
+`translate` reads one subtitle, translates it cue by cue — every sentence of a
+cue is its own engine item (T13b) — (the same code the
 worker runs, so what you measure here is what a job does) and writes the result
-atomically. JSON stats go to **stdout** (cues, translated, kept_source,
+atomically. JSON stats go to **stdout** (cues, units, translated, kept_source,
 seconds, cues_per_second, engine, model) so they can be piped into `jq`; human
 lines go to **stderr**; anything that fails exits non-zero.
 
@@ -218,9 +219,9 @@ def _translate(
         logger=log,
     )
 
-    if stats.cues > 0 and stats.kept_source >= stats.cues:
+    if stats.units > 0 and stats.translated <= 0:
         raise TranslationFailed(
-            f"the engine translated none of the {stats.cues} cue(s)"
+            f"the engine translated none of the {stats.units} sentence(s)"
         )
 
     target = Path(args.target)
@@ -237,8 +238,10 @@ def _translate(
     )
     _print_json(payload, out)
     log.info(
-        "translated %d cue(s) %s→%s (%d kept as source) in %.2fs → %s",
+        "translated %d cue(s) / %d sentence(s) %s→%s (%d kept as source) "
+        "in %.2fs → %s",
         stats.cues,
+        stats.units,
         args.src,
         args.tgt,
         stats.kept_source,

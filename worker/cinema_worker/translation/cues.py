@@ -21,14 +21,26 @@ Text rules (design L40 rule 3), for one cue:
 - Text inside `[..]`/`(..)` is translated and the brackets are put back.
 - Numbers and names are left to the engine: no rule rewrites them.
 
+Sentence splitting (T13b): every translatable text unit is finally split into
+**sentences** (`split_sentences`), and each sentence is one engine item. The
+local OPUS-MT models translate only part of a cue that holds several sentences
+and silently drop the rest — measured live on the real Blade Runner subtitle,
+"A tortoise? What's that?" → "¿Una tortuga?", "Cold! Those are my eyes!
+Freezing!" → "¡Esos son mis ojos!" (L41, 109 of 748 cues had 2+ sentences). The
+translated sentences are rejoined with one space and re-wrapped as before.
+
 Guards (rule 3): an empty answer, an answer longer than `MAX_OUTPUT_RATIO` times
 its source, or one that repeats an n-gram in a loop is retried once with
 `no_repeat_ngram_size=3` (the local engine honours it, the chat engines ignore
-it); when it is still bad the cue keeps its **source text** and is counted in
-`kept_source`, so one bad cue never loses the subtitle.
+it); the guard runs **per sentence**, and when a sentence is still bad its whole
+cue keeps its **source text** (a half-translated cue reads worse than an English
+one). The sentences of such a cue are counted in `kept_source`; the stats
+report both `cues` and `units` (sentence units), so one bad sentence never loses
+the subtitle.
 
-Batching: up to `batch_size` cues go to the engine at once, each batch carrying
-the `CONTEXT_CUES` preceding cues as context for the chat engines.
+Batching: up to `batch_size` cues go to the engine at once — every sentence of
+those cues is one item — each batch carrying the `CONTEXT_CUES` preceding units
+as context for the chat engines.
 """
 
 from __future__ import annotations
@@ -65,6 +77,23 @@ RETRY_NGRAM_SIZE = 3
 MIN_NGRAM_REPEATS = 4
 #: Characters that only decorate music.
 MUSIC_CHARS = " \t\u00a0♪♫♬♩♭♮"
+#: Characters that end a sentence; a run of them (`?!`, `...`) ends one too.
+SENTENCE_TERMINATORS = ".?!…"
+#: A sentence may open with one of these before its first letter.
+SENTENCE_OPENERS = "\"'“‘«„¿¡"
+#: A closing quote after the terminator still belongs to that sentence.
+SENTENCE_CLOSERS = "\"'”’»"
+#: A dash at the start of the text opens a new speaker: a boundary too.
+DASH_MARKERS = ("-", "–", "—")
+#: Titles that end in a period without ending the sentence.
+ABBREVIATIONS = frozenset(
+    {"mr", "mrs", "ms", "dr", "prof", "st", "sr", "jr", "vs", "etc"}
+)
+#: Abbreviations that are one only in front of a number (`No. 5`, `Nr. 3`);
+#: `No. Four.` is the answer "No" and does end a sentence.
+NUMBERED_ABBREVIATIONS = frozenset({"no", "nr"})
+#: A dotted word made of initials (`J.F.`, `U.S.`, `a.m.`).
+_DOTTED_WORD = re.compile(r"^(?:[^\W\d_]\.)+[^\W\d_]$")
 
 _ARROW = "-->"
 #: `<i>`, `</i>`, `<b>`, `<u>` — the tags SRT players honour.
@@ -91,7 +120,7 @@ class Cue:
 
 @dataclass(frozen=True)
 class Segment:
-    """One piece of a cue that the engine sees as a single string."""
+    """One piece of a cue (a line's prose, one dialogue-dash line)."""
 
     text: str
     keep: bool = False
@@ -102,6 +131,18 @@ class Segment:
     #: tend to rewrite them (`*`), so they never reach the engine.
     lead: str = ""
     trail: str = ""
+    #: The sentences of `text`, one engine item each (`()` for a kept segment:
+    #: a music-only line never reaches the engine).
+    sentences: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Unit:
+    """One sentence of one segment: one item of one engine call."""
+
+    segment: int
+    sentence: int
+    text: str
 
 
 @dataclass(frozen=True)
@@ -118,16 +159,31 @@ class CuePlan:
         """Indexes of the segments that go to the engine."""
         return [index for index, segment in enumerate(self.segments) if not segment.keep]
 
+    @property
+    def units(self) -> tuple[Unit, ...]:
+        """Every sentence the engine has to translate, in cue order."""
+        return tuple(
+            Unit(segment_index, sentence_index, sentence)
+            for segment_index, segment in enumerate(self.segments)
+            for sentence_index, sentence in enumerate(segment.sentences)
+        )
+
 
 @dataclass(frozen=True)
 class TranslationStats:
-    """What one subtitle translation cost, for the log line and the CLI."""
+    """What one subtitle translation cost, for the log line and the CLI.
+
+    `units` counts the sentences (one engine item each) and `translated` /
+    `kept_source` count them too, so a cue with three sentences weighs three.
+    `cues` stays the number of cues the file has.
+    """
 
     cues: int
     translated: int
     kept_source: int
     seconds: float
     engine: str
+    units: int = 0
     model: str | None = None
 
     @property
@@ -139,6 +195,7 @@ class TranslationStats:
         """The JSON body of the CLI and the log line."""
         return {
             "cues": self.cues,
+            "units": self.units,
             "translated": self.translated,
             "kept_source": self.kept_source,
             "seconds": round(self.seconds, 3),
@@ -250,6 +307,112 @@ def _balanced(words: Sequence[str], count: int) -> list[str] | None:
     return None if best is None else best[2]
 
 
+def split_sentences(text: str) -> list[str]:
+    """Split one translatable text unit into sentences (T13b).
+
+    Why: on a cue that holds several sentences the local OPUS-MT models
+    translate only one of them and silently drop the rest — measured live on the
+    real Blade Runner subtitle, "A tortoise? What's that?" → "¿Una tortuga?"
+    (L41). Each sentence is therefore its own engine item.
+
+    Rules (pure; `" ".join(split_sentences(x))` is the whitespace-normalised
+    `x`, so nothing but the spaces between sentences can change):
+
+    - a run of `.`, `?`, `!`, `…` (`?!`, `...`) ends a sentence when a space and
+      then a sentence starter follow: an uppercase letter, a digit, an opening
+      quote, `¿`/`¡`, or a dash-dialogue marker;
+    - the terminator stays with its sentence, and so does a closing quote right
+      after it (`He said "Stop." Then`);
+    - no split after a title (`Mr.`, `Mrs.`, `Ms.`, `Dr.`, `Prof.`, `St.`,
+      `Sr.`, `Jr.`, `vs.`, `etc.`), after `No.`/`Nr.` followed by a digit, after
+      a single-letter initial (`J. F.`, `J.F.`) or a dotted abbreviation
+      (`U.S.`);
+    - no split inside a decimal (`3.5`) — no space follows its point anyway;
+    - an ellipsis (`...`, `…`) is a hesitation rather than an end, so it only
+      splits in front of a real word: `Well... I guess` stays one unit;
+    - never an empty unit; empty or whitespace-only input has no sentences.
+    """
+    if not isinstance(text, str):
+        return []
+    normalized = " ".join(text.split())
+    if not normalized:
+        return []
+
+    sentences: list[str] = []
+    start = 0
+    index = 0
+    length = len(normalized)
+    while index < length:
+        if normalized[index] not in SENTENCE_TERMINATORS:
+            index += 1
+            continue
+        end = index
+        while end < length and normalized[end] in SENTENCE_TERMINATORS:
+            end += 1
+        boundary = end
+        while boundary < length and normalized[boundary] in SENTENCE_CLOSERS:
+            boundary += 1
+        if boundary >= length or normalized[boundary] != " ":
+            index = end
+            continue
+        rest = normalized[boundary + 1 :]
+        if not rest:
+            index = end
+            continue
+        if not _starts_sentence(rest) or _suppressed(
+            normalized, index, normalized[index:end], rest
+        ):
+            index = end
+            continue
+        sentences.append(normalized[start:boundary].strip())
+        start = boundary + 1
+        index = boundary + 1
+
+    tail = normalized[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return [sentence for sentence in sentences if sentence]
+
+
+def _starts_sentence(rest: str) -> bool:
+    """True when `rest` looks like the beginning of a new sentence."""
+    first = rest[0]
+    if first.isupper() or first.isdigit() or first in SENTENCE_OPENERS:
+        return True
+    return any(rest.startswith(f"{marker} ") for marker in DASH_MARKERS)
+
+
+def _is_ellipsis(run: str) -> bool:
+    """True when a terminator run is an ellipsis (`...`, `…`)."""
+    return "\u2026" in run or run.count(".") >= 3
+
+
+def _suppressed(text: str, start: int, run: str, rest: str) -> bool:
+    """True when this terminator run does not end a sentence (see the doc)."""
+    if "." not in run:
+        return False
+    word = text[:start].rstrip().rsplit(" ", 1)[-1].strip("\"'“‘«„([")
+    letters = word.replace(".", "")
+    if not letters.isalpha():
+        # A number (`3.5`, `1982.`) or bare punctuation: a real sentence end.
+        return False
+    if len(letters) == 1:
+        # `J. F.` / `J.F.`: an initial, not the end of a sentence.
+        return True
+    if _DOTTED_WORD.match(word):
+        # `U.S.`, `a.m.`: a dotted abbreviation, not the end of a sentence.
+        return True
+    keyword = letters.lower()
+    if keyword in ABBREVIATIONS:
+        return True
+    if keyword in NUMBERED_ABBREVIATIONS and rest[0].isdigit():
+        return True
+    if _is_ellipsis(run) and len(rest.split(" ", 1)[0].strip("\"'“‘«„")) < 2:
+        # `Well... I guess` is one unit: the ellipsis only hands over to a word.
+        return True
+    return False
+
+
 def repeated_ngram(
     text: str, *, max_ngram: int = 3, min_repeats: int = MIN_NGRAM_REPEATS
 ) -> str | None:
@@ -310,21 +473,24 @@ def _split_music(text: str) -> tuple[str, str, str]:
 
 
 def _content_segment(text: str, *, dash: bool = False) -> Segment:
-    """Build the segment of one line: notes and brackets out, text in."""
+    """Build the segment of one line: notes and brackets out, sentences in."""
     lead, core, trail = _split_music(text)
     if not core:
         # A music-only line is kept exactly as written (notes and all).
         return Segment(text.strip(), keep=True, dash=dash)
+    wrapper = ""
     bracket = _bracketed(core)
     if bracket is not None:
-        return Segment(
-            bracket[1],
-            dash=dash,
-            wrapper=bracket[0],
-            lead=lead,
-            trail=trail,
-        )
-    return Segment(core, dash=dash, lead=lead, trail=trail)
+        wrapper, core = bracket
+    sentences = tuple(split_sentences(core)) or (core.strip(),)
+    return Segment(
+        core,
+        dash=dash,
+        wrapper=wrapper,
+        lead=lead,
+        trail=trail,
+        sentences=sentences,
+    )
 
 
 def _is_dash(line: str) -> bool:
@@ -447,11 +613,12 @@ def _render_plan(plan: CuePlan, translations: Sequence[str]) -> tuple[str, ...]:
 
 @dataclass
 class _CueJob:
-    """One cue in flight: its plan and the answers collected so far."""
+    """One cue in flight: its plan and the sentence answers collected so far."""
 
     cue: Cue
     plan: CuePlan | None
-    translations: list[str | None] = field(default_factory=list)
+    #: One answer list per segment, one entry per sentence (see `Unit`).
+    translations: list[list[str | None]] = field(default_factory=list)
     keep_source: bool = False
 
     @property
@@ -474,7 +641,7 @@ def translate_srt(
 
     `deadline` is an absolute `clock()` value: once it passes, the next batch
     raises `TranslationTimeout` instead of starting. `TranslationFailed` is
-    handled inside (per cue retry, then the cue keeps its source text);
+    handled inside (per sentence retry, then the cue keeps its source text);
     `TranslationUnavailable`/`UnsupportedPair`/`TranslationTimeout` propagate so
     the caller can report them once.
     """
@@ -492,6 +659,7 @@ def translate_srt(
         log.info("nothing to translate: the subtitle has no cues")
         return text, TranslationStats(
             cues=0,
+            units=0,
             translated=0,
             kept_source=0,
             seconds=max(0.0, clock() - started),
@@ -508,7 +676,9 @@ def translate_srt(
     ]
     for job in jobs:
         if job.plan is not None:
-            job.translations = [None] * len(job.plan.segments)
+            job.translations = [
+                [None] * len(segment.sentences) for segment in job.plan.segments
+            ]
 
     size = _batch_size(batch_size)
     history: list[str] = []
@@ -516,7 +686,7 @@ def translate_srt(
         if deadline is not None and clock() > deadline:
             raise TranslationTimeout(
                 f"the translation deadline ({float(deadline):.0f}s) passed after "
-                f"{len(history)} cue(s)"
+                f"{len(history)} unit(s)"
             )
         _run_chunk(
             chunk,
@@ -526,43 +696,62 @@ def translate_srt(
             context=history[-CONTEXT_CUES:],
             log=log,
         )
-        for job, _index in chunk:
-            if job.plan is None:
-                continue
-            for segment_index in job.plan.translatable:
-                history.append(job.plan.segments[segment_index].text)
+        history.extend(unit.text for _job, unit in chunk)
 
     rendered: list[Cue] = []
     kept_source = 0
     cue_count = 0
+    unit_count = 0
     for job in jobs:
         if job.plan is None:
             rendered.append(job.cue)
             continue
         cue_count += 1
-        answers = [
-            job.translations[index] for index in job.plan.translatable
-        ]
-        if job.keep_source or any(answer is None for answer in answers):
-            kept_source += 1
+        unit_count += len(job.plan.units)
+        answers = _segment_answers(job)
+        if answers is None:
+            # One sentence the engine never got right: the whole cue keeps its
+            # source lines (a half-translated cue reads worse than an English
+            # one), and every one of its sentences counts as kept.
+            kept_source += len(job.plan.units)
             rendered.append(job.cue)
             continue
         rendered.append(
             Cue(
                 number=job.cue.number,
                 timing=job.cue.timing,
-                lines=_render_plan(job.plan, [answer or "" for answer in answers]),
+                lines=_render_plan(job.plan, answers),
             )
         )
 
     return render_srt(rendered), TranslationStats(
         cues=cue_count,
-        translated=cue_count - kept_source,
+        units=unit_count,
+        translated=unit_count - kept_source,
         kept_source=kept_source,
         seconds=max(0.0, clock() - started),
         engine=engine_of(translator),
         model=model_of(translator),
     )
+
+
+def _segment_answers(job: _CueJob) -> list[str] | None:
+    """The rejoined translation of each translatable segment, or `None`.
+
+    `None` means this cue cannot be rendered as a translation: the engine gave
+    up on one of its sentences (`keep_source`) or an answer is missing. The
+    sentences of one segment are rejoined with a single space, and the whole
+    segment is re-wrapped by `_render_plan`.
+    """
+    if job.plan is None or job.keep_source:
+        return None
+    answers: list[str] = []
+    for index in job.plan.translatable:
+        parts = job.translations[index]
+        if any(part is None for part in parts):
+            return None
+        answers.append(" ".join((part or "").strip() for part in parts).strip())
+    return answers
 
 
 def _batch_size(value: int | None) -> int:
@@ -573,19 +762,22 @@ def _batch_size(value: int | None) -> int:
     return size if size > 0 else DEFAULT_BATCH_SIZE
 
 
-def _chunks(
-    jobs: Sequence[_CueJob], size: int
-) -> list[list[tuple[_CueJob, int]]]:
-    """Group the translatable units of up to `size` cues per engine call."""
-    chunks: list[list[tuple[_CueJob, int]]] = []
-    current: list[tuple[_CueJob, int]] = []
+def _chunks(jobs: Sequence[_CueJob], size: int) -> list[list[tuple[_CueJob, Unit]]]:
+    """Group the sentence units of up to `size` cues per engine call.
+
+    A cue's sentences are never split across two calls — `TRANSLATION_BATCH_SIZE`
+    counts cues, so a cue with several sentences sends more items than `size`
+    (each engine batches them internally anyway).
+    """
+    chunks: list[list[tuple[_CueJob, Unit]]] = []
+    current: list[tuple[_CueJob, Unit]] = []
     cues_in_chunk = 0
     last_job: _CueJob | None = None
     for job in jobs:
         if job.plan is None:
             continue
-        units = [(job, index) for index in job.plan.translatable]
-        if not units:
+        jobs_units = [(job, unit) for unit in job.plan.units]
+        if not jobs_units:
             continue
         if job is not last_job:
             if cues_in_chunk >= size and current:
@@ -594,14 +786,14 @@ def _chunks(
                 cues_in_chunk = 0
             cues_in_chunk += 1
             last_job = job
-        current.extend(units)
+        current.extend(jobs_units)
     if current:
         chunks.append(current)
     return chunks
 
 
 def _run_chunk(
-    chunk: Sequence[tuple[_CueJob, int]],
+    chunk: Sequence[tuple[_CueJob, Unit]],
     *,
     translator: object,
     src: str,
@@ -609,13 +801,13 @@ def _run_chunk(
     context: Sequence[str],
     log: logging.Logger,
 ) -> None:
-    """Translate one chunk, with the per-cue and per-batch fallbacks."""
-    texts = [job.plan.segments[index].text for job, index in chunk]  # type: ignore[union-attr]
+    """Translate one chunk, with the per-sentence and per-batch fallbacks."""
+    texts = [unit.text for _job, unit in chunk]
     try:
         answers = _ask(translator, texts, src, tgt, context=context)
     except TranslationFailed as exc:
         log.warning(
-            "translating %d cue(s) failed (%s); retrying them one by one",
+            "translating %d sentence(s) failed (%s); retrying them one by one",
             len(texts),
             exc,
         )
@@ -624,14 +816,14 @@ def _run_chunk(
             try:
                 answers.extend(_ask(translator, [text], src, tgt, context=context))
             except TranslationFailed as single:
-                log.warning("keeping the source text of one cue (%s)", single)
+                log.warning("keeping the source text of one sentence (%s)", single)
                 answers.append(None)
 
     _store(chunk, answers, translator=translator, src=src, tgt=tgt, context=context, log=log)
 
 
 def _store(
-    chunk: Sequence[tuple[_CueJob, int]],
+    chunk: Sequence[tuple[_CueJob, Unit]],
     answers: Sequence[str | None],
     *,
     translator: object,
@@ -642,21 +834,22 @@ def _store(
 ) -> None:
     """Keep the good answers; retry the degenerate ones once, then give up."""
     bad: list[int] = []
-    for position, (job, index) in enumerate(chunk):
+    for position, (job, unit) in enumerate(chunk):
         answer = answers[position] if position < len(answers) else None
-        source = job.plan.segments[index].text  # type: ignore[union-attr]
-        if answer is None or is_degenerate(source, answer):
+        if answer is None or is_degenerate(unit.text, answer):
             bad.append(position)
             continue
-        job.translations[index] = answer
+        job.translations[unit.segment][unit.sentence] = answer
 
     if not bad:
         return
 
-    retry_texts = [chunk[position] for position in bad]
-    texts = [job.plan.segments[index].text for job, index in retry_texts]  # type: ignore[union-attr]
+    retry_units = [chunk[position] for position in bad]
+    texts = [unit.text for _job, unit in retry_units]
     log.info(
-        "retrying %d cue(s) with no_repeat_ngram_size=%d", len(texts), RETRY_NGRAM_SIZE
+        "retrying %d sentence(s) with no_repeat_ngram_size=%d",
+        len(texts),
+        RETRY_NGRAM_SIZE,
     )
     try:
         retried = _ask(
@@ -671,10 +864,10 @@ def _store(
         log.warning("the retry failed too (%s); keeping the source text", exc)
         retried = []
 
-    for position, (job, index) in enumerate(retry_texts):
+    for position, (job, unit) in enumerate(retry_units):
         answer = retried[position] if position < len(retried) else None
         if answer is not None and not is_degenerate(texts[position], answer):
-            job.translations[index] = answer
+            job.translations[unit.segment][unit.sentence] = answer
         else:
             job.keep_source = True
 
@@ -699,28 +892,36 @@ def _ask(
     answers = list(answers or ())
     if len(answers) != len(texts):
         raise TranslationFailed(
-            f"the engine returned {len(answers)} text(s) for {len(texts)} cue(s)"
+            f"the engine returned {len(answers)} text(s) for {len(texts)} item(s)"
         )
     return answers
 
 
 __all__ = [
+    "ABBREVIATIONS",
     "CONTEXT_CUES",
     "Cue",
     "CuePlan",
+    "DASH_MARKERS",
     "DEFAULT_BATCH_SIZE",
     "is_degenerate",
     "MAX_LINES",
     "MAX_OUTPUT_RATIO",
+    "NUMBERED_ABBREVIATIONS",
     "parse_srt",
     "plan_cue",
     "render_srt",
     "repeated_ngram",
     "RETRY_NGRAM_SIZE",
     "Segment",
+    "SENTENCE_CLOSERS",
+    "SENTENCE_OPENERS",
+    "SENTENCE_TERMINATORS",
     "split_formatting",
+    "split_sentences",
     "translate_srt",
     "TranslationStats",
+    "Unit",
     "wrap_text",
     "WRAP_WIDTH",
 ]

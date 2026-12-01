@@ -18,6 +18,7 @@ from cinema_worker.translation.cues import (
     parse_srt,
     render_srt,
     repeated_ngram,
+    split_sentences,
     translate_srt,
     wrap_text,
 )
@@ -98,6 +99,156 @@ class WrapTest(unittest.TestCase):
         self.assertEqual(wrap_text("  hola   mundo  "), ["hola mundo"])
 
 
+class SplitSentencesTest(unittest.TestCase):
+    """The sentence splitter of T13b, on the examples measured live (L41)."""
+
+    def test_the_real_multi_sentence_cues_split_into_every_sentence(self):
+        table = [
+            ("A tortoise? What's that?", ["A tortoise?", "What's that?"]),
+            ("No. Four. Two, two, four.", ["No.", "Four.", "Two, two, four."]),
+            (
+                "Stop right where you are! You know the score, pal.",
+                ["Stop right where you are!", "You know the score, pal."],
+            ),
+            (
+                "Cold! Those are my eyes! Freezing!",
+                ["Cold!", "Those are my eyes!", "Freezing!"],
+            ),
+            (
+                "You wouldn't have come if I just asked you to. Sit down, pal.",
+                [
+                    "You wouldn't have come if I just asked you to.",
+                    "Sit down, pal.",
+                ],
+            ),
+        ]
+        for text, expected in table:
+            with self.subTest(text=text):
+                self.assertEqual(split_sentences(text), expected)
+
+    def test_a_terminator_run_ends_one_sentence(self):
+        self.assertEqual(split_sentences("Really?! Yes."), ["Really?!", "Yes."])
+        self.assertEqual(split_sentences("Stop!! Now."), ["Stop!!", "Now."])
+
+    def test_titles_and_abbreviations_do_not_end_a_sentence(self):
+        table = [
+            ("Mr. Deckard has 3 kids", ["Mr. Deckard has 3 kids"]),
+            (
+                "Ask Dr. Smith and Mrs. Jones about it.",
+                ["Ask Dr. Smith and Mrs. Jones about it."],
+            ),
+            (
+                "Ms. Lane met Prof. Tyrell yesterday.",
+                ["Ms. Lane met Prof. Tyrell yesterday."],
+            ),
+            ("He is Sr. Jones Jr. today.", ["He is Sr. Jones Jr. today."]),
+            ("Bring tape, glue, etc. Then go.", ["Bring tape, glue, etc. Then go."]),
+            (
+                "The fight was Smith vs. Jones. Then it ended.",
+                ["The fight was Smith vs. Jones.", "Then it ended."],
+            ),
+            (
+                "It was built by St. Peter. Then it burned.",
+                ["It was built by St. Peter.", "Then it burned."],
+            ),
+        ]
+        for text, expected in table:
+            with self.subTest(text=text):
+                self.assertEqual(split_sentences(text), expected)
+
+    def test_no_followed_by_a_number_is_not_a_sentence_end(self):
+        self.assertEqual(split_sentences("No. 5 is missing."), ["No. 5 is missing."])
+        self.assertEqual(
+            split_sentences("No. Four. Two, two, four."),
+            ["No.", "Four.", "Two, two, four."],
+        )
+
+    def test_single_letter_initials_are_not_a_sentence_end(self):
+        self.assertEqual(
+            split_sentences("J.F. Sebastian built them."),
+            ["J.F. Sebastian built them."],
+        )
+        self.assertEqual(
+            split_sentences("J. F. Sebastian built them."),
+            ["J. F. Sebastian built them."],
+        )
+        self.assertEqual(
+            split_sentences("He fought in the U.S. Army."),
+            ["He fought in the U.S. Army."],
+        )
+
+    def test_a_decimal_is_not_a_sentence_end(self):
+        self.assertEqual(
+            split_sentences("It costs 3.5 million. That's a lot."),
+            ["It costs 3.5 million.", "That's a lot."],
+        )
+        self.assertEqual(split_sentences("It costs 3.5 million"), ["It costs 3.5 million"])
+
+    def test_an_ellipsis_is_a_hesitation_not_an_end(self):
+        self.assertEqual(
+            split_sentences("Well... I guess you're right."),
+            ["Well... I guess you're right."],
+        )
+        self.assertEqual(split_sentences("I can't believe it..."), ["I can't believe it..."])
+        self.assertEqual(split_sentences("Wait... What?"), ["Wait...", "What?"])
+        self.assertEqual(
+            split_sentences("I don't know\u2026 Maybe."),
+            ["I don't know\u2026", "Maybe."],
+        )
+
+    def test_a_closing_quote_stays_with_its_sentence(self):
+        self.assertEqual(
+            split_sentences('He said "Stop." Then he left.'),
+            ['He said "Stop."', "Then he left."],
+        )
+
+    def test_spanish_openers_start_a_sentence(self):
+        self.assertEqual(
+            split_sentences("\u00bfQu\u00e9 haces? \u00a1Cuidado!"),
+            ["\u00bfQu\u00e9 haces?", "\u00a1Cuidado!"],
+        )
+        self.assertEqual(
+            split_sentences("\u00bfVienes? S\u00ed."), ["\u00bfVienes?", "S\u00ed."]
+        )
+
+    def test_a_dash_dialogue_marker_starts_a_sentence(self):
+        self.assertEqual(
+            split_sentences("Stop. - No, wait."), ["Stop.", "- No, wait."]
+        )
+
+    def test_a_lowercase_word_after_the_terminator_does_not_split(self):
+        self.assertEqual(
+            split_sentences("A tortoise? what's that?"), ["A tortoise? what's that?"]
+        )
+
+    def test_a_single_short_sentence_is_one_unit(self):
+        self.assertEqual(split_sentences("Hello."), ["Hello."])
+        self.assertEqual(split_sentences("Hola"), ["Hola"])
+
+    def test_empty_and_whitespace_have_no_sentences(self):
+        self.assertEqual(split_sentences(""), [])
+        self.assertEqual(split_sentences("   \t\n "), [])
+
+    def test_joining_the_sentences_gives_back_the_normalised_text(self):
+        table = [
+            "A tortoise? What's that?",
+            "No. Four. Two, two, four.",
+            "Mr. Deckard has 3 kids",
+            "J. F. Sebastian built them.",
+            "It costs 3.5 million. That's a lot.",
+            "Well... I guess you're right.",
+            'He said "Stop." Then he left.',
+            "\u00bfQu\u00e9 haces? \u00a1Cuidado!",
+            "  lots   of   space.   Then   more.  ",
+            "Hola",
+        ]
+        for text in table:
+            with self.subTest(text=text):
+                sentences = split_sentences(text)
+                self.assertEqual(" ".join(sentences), " ".join(text.split()))
+                self.assertTrue(all(sentence for sentence in sentences), sentences)
+
+
 class GuardTest(unittest.TestCase):
     def test_empty_output_is_degenerate(self):
         self.assertTrue(is_degenerate("Hello", ""))
@@ -146,7 +297,8 @@ class TranslateSrtTest(unittest.TestCase):
         )
         self.assertEqual(parse_srt(result)[0].timing, "00:00:01,000 --> 00:00:02,500")
         self.assertEqual(stats.cues, 3)
-        self.assertEqual(stats.translated, 3)
+        self.assertEqual(stats.units, 4)
+        self.assertEqual(stats.translated, 4)
         self.assertEqual(stats.kept_source, 0)
         self.assertEqual(stats.engine, "fake")
         self.assertEqual(stats.model, "fake-model")
@@ -215,7 +367,7 @@ class TranslateSrtTest(unittest.TestCase):
         self.assertEqual(translator.calls, [])
         self.assertEqual(body(result), ["♪"])
         self.assertEqual(stats.cues, 1)
-        self.assertEqual(stats.translated, 1)
+        self.assertEqual(stats.units, 0)
         self.assertEqual(stats.kept_source, 0)
 
     def test_music_notes_next_to_words_are_kept_verbatim(self):
@@ -255,6 +407,83 @@ class TranslateSrtTest(unittest.TestCase):
 
         self.assertEqual(translator.batches, [["Mr. Deckard has 3 kids"]])
         self.assertEqual(body(result), ["MR. DECKARD HAS 3 KIDS"])
+
+    # -- sentences (T13b, defect L41) ---------------------------------------
+
+    def test_every_sentence_of_a_cue_is_its_own_engine_item(self):
+        (result, stats), translator = self.translate(one("A tortoise? What's that?"))
+
+        # The engine used to answer only the first sentence and the rest of the
+        # cue vanished; each sentence is one item now.
+        self.assertEqual(translator.batches, [["A tortoise?", "What's that?"]])
+        self.assertEqual(body(result), ["A TORTOISE? WHAT'S THAT?"])
+        self.assertEqual((stats.cues, stats.units), (1, 2))
+
+    def test_the_real_multi_sentence_cues_keep_every_sentence_in_the_output(self):
+        for text in [
+            "A tortoise? What's that?",
+            "No. Four. Two, two, four.",
+            "Stop right where you are! You know the score, pal.",
+            "Cold! Those are my eyes! Freezing!",
+            "You wouldn't have come if I just asked you to. Sit down, pal.",
+        ]:
+            with self.subTest(text=text):
+                translator = FakeTranslator()
+                result, stats = translate_srt(one(text), "en", "es", translator)
+                sentences = split_sentences(text)
+                self.assertGreaterEqual(len(sentences), 2)
+                self.assertEqual(translator.batches, [sentences])
+                self.assertEqual(" ".join(body(result)), " ".join(sentences).upper())
+                self.assertEqual((stats.units, stats.kept_source), (len(sentences), 0))
+
+    def test_a_dialogue_dash_line_with_two_sentences_sends_both(self):
+        (result, stats), translator = self.translate(one("- Stop! Wait!", "- Go."))
+
+        self.assertEqual(translator.batches, [["Stop!", "Wait!", "Go."]])
+        self.assertEqual(body(result), ["- STOP! WAIT!", "- GO."])
+        self.assertEqual(stats.units, 3)
+
+    def test_an_italic_two_sentence_cue_wraps_the_tags_around_the_whole_text(self):
+        (result, _stats), translator = self.translate(
+            one("<i>A tortoise? What's that? It's not a tortoise at all.</i>")
+        )
+
+        self.assertEqual(
+            translator.batches,
+            [["A tortoise?", "What's that?", "It's not a tortoise at all."]],
+        )
+        lines = body(result)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("<i>"), lines)
+        self.assertTrue(lines[-1].endswith("</i>"), lines)
+        self.assertEqual(
+            " ".join(lines).removeprefix("<i>").removesuffix("</i>"),
+            "A TORTOISE? WHAT'S THAT? IT'S NOT A TORTOISE AT ALL.",
+        )
+
+    def test_brackets_wrap_a_split_sentence_list(self):
+        (result, _stats), translator = self.translate(
+            one("[phone rings. Nobody answers.]")
+        )
+
+        self.assertEqual(translator.batches, [["phone rings.", "Nobody answers."]])
+        self.assertEqual(body(result), ["[PHONE RINGS. NOBODY ANSWERS.]"])
+
+    def test_music_notes_wrap_a_two_sentence_line(self):
+        (result, _stats), translator = self.translate(
+            one("♪ Hello there. How are you? ♪")
+        )
+
+        self.assertEqual(translator.batches, [["Hello there.", "How are you?"]])
+        self.assertEqual(body(result), ["♪ HELLO THERE. HOW ARE YOU? ♪"])
+
+    def test_a_music_line_between_two_sentences_still_splits_the_prose(self):
+        (result, _stats), translator = self.translate(
+            one("One. Two.", "♪", "Three. Four.")
+        )
+
+        self.assertEqual(translator.batches, [["One.", "Two.", "Three.", "Four."]])
+        self.assertEqual(body(result), ["ONE. TWO.", "♪", "THREE. FOUR."])
 
     def test_the_original_timings_and_numbers_are_untouched(self):
         (result, _stats), _translator = self.translate(SRT)
@@ -329,6 +558,52 @@ class EmptyOutputGuardTest(unittest.TestCase):
 
         self.assertEqual(body(result), ["<i>Hello</i>", "and goodbye"])
 
+    # -- the same guards, per sentence (T13b) -------------------------------
+
+    def test_a_degenerate_sentence_is_retried_alone_and_the_cue_is_translated(self):
+        seen = []
+
+        def mapper(text):
+            seen.append(text)
+            return "" if text == "Bad." and seen.count("Bad.") == 1 else text.upper()
+
+        translator = FakeTranslator(mapper)
+        result, stats = translate_srt(one("Good. Bad."), "en", "es", translator)
+
+        self.assertEqual(translator.batches, [["Good.", "Bad."], ["Bad."]])
+        self.assertEqual(translator.calls[1].no_repeat_ngram_size, 3)
+        self.assertEqual(body(result), ["GOOD. BAD."])
+        self.assertEqual((stats.units, stats.kept_source), (2, 0))
+
+    def test_a_sentence_that_stays_bad_keeps_its_whole_cue_as_source(self):
+        def mapper(text):
+            return "" if text == "Bad." else text.upper()
+
+        translator = FakeTranslator(mapper)
+        text = one("Good. Bad.") + "\n" + one("Fine.", number="2")
+        result, stats = translate_srt(text, "en", "es", translator)
+
+        self.assertEqual(translator.batches, [["Good.", "Bad.", "Fine."], ["Bad."]])
+        self.assertEqual(body(result, cue=0), ["Good. Bad."])
+        self.assertEqual(body(result, cue=1), ["FINE."])
+        self.assertEqual((stats.cues, stats.units), (2, 3))
+        self.assertEqual((stats.kept_source, stats.translated), (2, 1))
+
+    def test_the_ratio_guard_uses_the_sentence_not_the_whole_cue(self):
+        # `Hi!` is 3 characters: 13 is over 4x the sentence (the item the engine
+        # was given) and only a third of the 31-character cue.
+        def mapper(text):
+            return "x" * 13 if text == "Hi!" else text.upper()
+
+        translator = FakeTranslator(mapper)
+        result, stats = translate_srt(
+            one("Hi! This is the second sentence."), "en", "es", translator
+        )
+
+        self.assertEqual(translator.batches, [["Hi!", "This is the second sentence."], ["Hi!"]])
+        self.assertEqual(body(result), ["Hi! This is the second sentence."])
+        self.assertEqual((stats.units, stats.kept_source), (2, 2))
+
 
 class BatchingTest(unittest.TestCase):
     def setUp(self):
@@ -380,6 +655,38 @@ class BatchingTest(unittest.TestCase):
         self.assertEqual(body(result, cue=1), ["cue 2"])
         self.assertEqual(stats.kept_source, 1)
         self.assertEqual(stats.translated, 2)
+
+    def test_sentence_units_keep_cue_order_across_batches(self):
+        translator = FakeTranslator()
+        text = "\n".join(
+            [
+                one("One? Two.", number="1"),
+                one("Three!", number="2"),
+                one("Four. Five.", number="3"),
+            ]
+        )
+        result, stats = translate_srt(text, "en", "es", translator, batch_size=1)
+
+        self.assertEqual(
+            translator.batches, [["One?", "Two."], ["Three!"], ["Four.", "Five."]]
+        )
+        self.assertEqual(
+            [unit for batch in translator.batches for unit in batch],
+            ["One?", "Two.", "Three!", "Four.", "Five."],
+        )
+        self.assertEqual(stats.units, 5)
+        self.assertEqual(
+            [body(result, cue=index) for index in range(3)],
+            [["ONE? TWO."], ["THREE!"], ["FOUR. FIVE."]],
+        )
+
+    def test_a_cue_is_never_split_across_two_calls(self):
+        translator = FakeTranslator()
+        text = "\n".join(one("A? B.", number=str(index)) for index in range(1, 6))
+
+        translate_srt(text, "en", "es", translator, batch_size=2)
+
+        self.assertEqual([len(batch) for batch in translator.batches], [4, 4, 2])
 
 
 class DeadlineTest(unittest.TestCase):
@@ -468,6 +775,8 @@ class StatsTest(unittest.TestCase):
 
         self.assertEqual(stats.engine, "local")
         self.assertEqual(stats.model, "opus-mt-en-es")
+        self.assertEqual(stats.cues, 3)
+        self.assertEqual(stats.units, 4)
         self.assertGreaterEqual(stats.cues_per_second, 0.0)
         payload = stats.to_payload()
         self.assertEqual(
@@ -475,6 +784,7 @@ class StatsTest(unittest.TestCase):
             sorted(
                 [
                     "cues",
+                    "units",
                     "translated",
                     "kept_source",
                     "seconds",
@@ -484,6 +794,7 @@ class StatsTest(unittest.TestCase):
                 ]
             ),
         )
+        self.assertEqual(payload["units"], 4)
 
 
 if __name__ == "__main__":
