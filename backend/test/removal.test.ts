@@ -84,7 +84,7 @@ describe('remove', () => {
     expect(library.get(created.id)).toBeNull();
   });
 
-  it('keeps the row when the torrent cannot be deleted', async () => {
+  it('keeps the row and media when the torrent cannot be deleted', async () => {
     const library = createLibrary(db);
     const created = item();
     fake.fail = true;
@@ -99,12 +99,12 @@ describe('remove', () => {
     await expect(removal.remove(created.id)).rejects.toMatchObject({
       status: 502,
     });
-    // The media was already removed (it goes first), but the row survives so
-    // a retry can delete the still-referenced torrent.
+    // The torrent is deleted first, so its failure leaves the media and the
+    // row untouched: the row still references the torrent for a retry.
     expect(library.get(created.id)).not.toBeNull();
     expect(
       fs.existsSync(path.join(libraryDir, 'media', 'movies', 'Film (2026)')),
-    ).toBe(false);
+    ).toBe(true);
     expect(warnings.length).toBe(1);
   });
 

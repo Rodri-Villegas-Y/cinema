@@ -64,23 +64,9 @@ export function createRemoval(options: RemovalOptions): Removal {
         }
       }
 
-      // Delete the media first: a media failure aborts with the torrent intact
-      // (nothing irreversible has happened yet).
-      if (movieDir) {
-        try {
-          fs.rmSync(movieDir, { recursive: true, force: true });
-        } catch (error) {
-          onWarning(
-            `cannot delete media for item ${itemId}: ${
-              error instanceof Error ? error.message : 'unknown error'
-            }`,
-          );
-          throw new RemovalError(500, 'delete_failed');
-        }
-      }
-
-      // Delete the torrent; a failure keeps the row so the user can retry the
-      // whole delete (and the torrent stays referenced, not orphaned).
+      // Delete the torrent first: stopping the seed is the primary goal, and a
+      // failure aborts cleanly with the media and the row untouched (the row
+      // still references the torrent, so a retry can finish the delete).
       if (item.selectedInfoHash) {
         try {
           await torrent.delete(item.selectedInfoHash, true);
@@ -91,6 +77,21 @@ export function createRemoval(options: RemovalOptions): Removal {
             }`,
           );
           throw new RemovalError(502, 'torrent_delete_failed');
+        }
+      }
+
+      // Delete the media folder (the video plus its sidecar subtitles). The
+      // row still carries `filePath`, so a media failure here is retryable.
+      if (movieDir) {
+        try {
+          fs.rmSync(movieDir, { recursive: true, force: true });
+        } catch (error) {
+          onWarning(
+            `cannot delete media for item ${itemId}: ${
+              error instanceof Error ? error.message : 'unknown error'
+            }`,
+          );
+          throw new RemovalError(500, 'delete_failed');
         }
       }
 
