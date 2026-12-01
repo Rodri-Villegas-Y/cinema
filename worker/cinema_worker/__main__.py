@@ -21,8 +21,11 @@ from typing import Any, Mapping, Sequence
 from . import __version__
 from .client import WorkerClient, WorkerClientError
 from .config import Config, load_config
+from .opensubtitles import OpensubtitlesClient
+from .opensubtitles_stage import OpensubtitlesStage
 from .pipeline import JobResult, Pipeline
 from .sidecar import SidecarStage
+from .state import StateStore
 
 #: First retry delay after a transient failure, doubling up to the cap.
 DEFAULT_BACKOFF_INITIAL = 1.0
@@ -43,9 +46,35 @@ def configure_logging(level: int = logging.INFO) -> None:
 
 
 def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
-    """T10 has one stage; T11–T14 append search / sync / translate / generate."""
+    """The default stage list: local sidecars, then OpenSubtitles (T11).
+
+    The OpenSubtitles stage is only registered when the api key, the username
+    and the password are all set; otherwise one log line says why it is off.
+    """
+    log = logging.getLogger("cinema_worker")
+    stages: list[Any] = [SidecarStage(config.library_dir, config.languages)]
+
+    if config.opensubtitles_configured:
+        log.info(
+            "opensubtitles source enabled (base_url=%s, state_dir=%s)",
+            config.opensubtitles_base_url,
+            config.state_dir,
+        )
+        stages.append(
+            OpensubtitlesStage(
+                OpensubtitlesClient(config, state=StateStore(config.state_dir)),
+                library_dir=config.library_dir,
+                languages=config.languages,
+            )
+        )
+    else:
+        log.info(
+            "opensubtitles source is disabled: set OPENSUBTITLES_API_KEY, "
+            "OPENSUBTITLES_USERNAME and OPENSUBTITLES_PASSWORD to enable it"
+        )
+
     return Pipeline(
-        [SidecarStage(config.library_dir, config.languages)],
+        stages,
         languages=config.languages,
         reporter=client.progress,
     )
@@ -136,10 +165,12 @@ def _process_job(
         outcome = JobResult("failed", (), f"unexpected error: {exc}")
 
     logger.info(
-        "job finished item_id=%s state=%s tracks=%d",
+        "job finished item_id=%s state=%s tracks=%d retry_after=%s detail=%r",
         item_id,
         outcome.state,
         len(outcome.tracks),
+        outcome.retry_after_seconds,
+        outcome.detail,
     )
     if not isinstance(item_id, int):
         logger.error("job has no usable itemId: %r", job)
@@ -151,6 +182,8 @@ def _process_job(
             state=outcome.state,
             tracks=[track.to_payload() for track in outcome.tracks],
             error=outcome.error,
+            detail=outcome.detail,
+            retry_after_seconds=outcome.retry_after_seconds,
         )
     except WorkerClientError as exc:
         # The backend recycles a claim that is older than 30 minutes, so a
@@ -168,10 +201,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     log.info(
         "subtitle worker starting version=%s backend_url=%s library_dir=%s "
-        "languages=%s poll_seconds=%s token_source=%s",
+        "state_dir=%s opensubtitles=%s languages=%s poll_seconds=%s "
+        "token_source=%s",
         __version__,
         config.backend_url,
         config.library_dir,
+        config.state_dir,
+        "enabled" if config.opensubtitles_configured else "disabled",
         ",".join(config.languages),
         config.poll_seconds,
         config.token_source,

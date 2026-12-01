@@ -71,5 +71,56 @@ class LoadConfigTest(unittest.TestCase):
         self.assertEqual(config.library_dir, Path("/media/lib"))
 
 
+class OpensubtitlesConfigTest(unittest.TestCase):
+    def test_state_dir_defaults_to_the_container_volume(self):
+        self.assertEqual(load_config({}).state_dir, Path("/state"))
+
+    def test_state_dir_override(self):
+        self.assertEqual(
+            load_config({"STATE_DIR": "/var/state"}).state_dir, Path("/var/state")
+        )
+
+    def test_the_base_url_defaults_to_the_public_api(self):
+        config = load_config({})
+        self.assertEqual(
+            config.opensubtitles_base_url, "https://api.opensubtitles.com/api/v1"
+        )
+
+    def test_the_base_url_can_be_overridden_and_loses_trailing_slashes(self):
+        config = load_config({"OPENSUBTITLES_BASE_URL": "http://127.0.0.1:9/api/v1/"})
+        self.assertEqual(config.opensubtitles_base_url, "http://127.0.0.1:9/api/v1")
+
+    def test_credentials_are_read_from_the_environment(self):
+        config = load_config(
+            {
+                "OPENSUBTITLES_API_KEY": " key ",
+                "OPENSUBTITLES_USERNAME": "user",
+                "OPENSUBTITLES_PASSWORD": " password ",
+            }
+        )
+        self.assertEqual(config.opensubtitles_api_key, "key")
+        self.assertEqual(config.opensubtitles_username, "user")
+        self.assertEqual(config.opensubtitles_password, "password")
+        self.assertTrue(config.opensubtitles_configured)
+
+    def test_a_missing_credential_disables_the_source(self):
+        for key in (
+            "OPENSUBTITLES_API_KEY",
+            "OPENSUBTITLES_USERNAME",
+            "OPENSUBTITLES_PASSWORD",
+        ):
+            with self.subTest(missing=key):
+                values = {
+                    "OPENSUBTITLES_API_KEY": "key",
+                    "OPENSUBTITLES_USERNAME": "user",
+                    "OPENSUBTITLES_PASSWORD": "password",
+                }
+                values[key] = ""
+                self.assertFalse(load_config(values).opensubtitles_configured)
+
+    def test_no_credentials_means_disabled(self):
+        self.assertFalse(load_config({}).opensubtitles_configured)
+
+
 if __name__ == "__main__":
     unittest.main()

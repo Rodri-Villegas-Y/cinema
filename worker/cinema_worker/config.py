@@ -17,6 +17,10 @@ DEFAULT_TOKEN_FILE = "/data/worker.token"
 DEFAULT_LANGUAGES = "es"
 DEFAULT_POLL_SECONDS = 10.0
 DEFAULT_LIBRARY_DIR = "/library"
+#: Worker-owned state: quota/login file + the download cache (compose volume).
+DEFAULT_STATE_DIR = "/state"
+#: The public OpenSubtitles API; `OPENSUBTITLES_BASE_URL` overrides it (tests).
+DEFAULT_OPENSUBTITLES_BASE_URL = "https://api.opensubtitles.com/api/v1"
 
 
 def parse_languages(value: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -64,6 +68,22 @@ class Config:
     languages: tuple[str, ...] = (DEFAULT_LANGUAGES,)
     poll_seconds: float = DEFAULT_POLL_SECONDS
     library_dir: Path = Path(DEFAULT_LIBRARY_DIR)
+    #: Quota/login file and the download cache live here (`worker-state`).
+    state_dir: Path = Path(DEFAULT_STATE_DIR)
+    #: OpenSubtitles credentials; all three must be set for the source to run.
+    opensubtitles_api_key: str | None = None
+    opensubtitles_username: str | None = None
+    opensubtitles_password: str | None = None
+    opensubtitles_base_url: str = DEFAULT_OPENSUBTITLES_BASE_URL
+
+    @property
+    def opensubtitles_configured(self) -> bool:
+        """True when the API key, the username and the password are all set."""
+        return bool(
+            self.opensubtitles_api_key
+            and self.opensubtitles_username
+            and self.opensubtitles_password
+        )
 
     @property
     def token_source(self) -> str:
@@ -92,4 +112,11 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
             values.get("WORKER_POLL_SECONDS"), DEFAULT_POLL_SECONDS
         ),
         library_dir=Path(text("LIBRARY_DIR") or DEFAULT_LIBRARY_DIR),
+        state_dir=Path(text("STATE_DIR") or DEFAULT_STATE_DIR),
+        opensubtitles_api_key=text("OPENSUBTITLES_API_KEY") or None,
+        opensubtitles_username=text("OPENSUBTITLES_USERNAME") or None,
+        opensubtitles_password=text("OPENSUBTITLES_PASSWORD") or None,
+        opensubtitles_base_url=(
+            text("OPENSUBTITLES_BASE_URL") or DEFAULT_OPENSUBTITLES_BASE_URL
+        ).rstrip("/"),
     )

@@ -145,14 +145,24 @@ class WorkerClient:
         state: str,
         tracks: Iterable[Mapping[str, Any]] = (),
         error: str | None = None,
+        detail: str | None = None,
+        retry_after_seconds: int | None = None,
     ) -> None:
-        """Report the terminal state of a job and the tracks it produced."""
+        """Report the terminal state of a job and the tracks it produced.
+
+        `retryAfterSeconds` puts the item back in the queue after that delay
+        instead of finishing it (L24 rule 7).
+        """
         payload: dict[str, Any] = {
             "state": state,
             "tracks": [dict(track) for track in tracks],
         }
         if error:
             payload["error"] = error
+        if detail:
+            payload["detail"] = detail
+        if retry_after_seconds is not None:
+            payload["retryAfterSeconds"] = int(retry_after_seconds)
         path = f"/subtitle-jobs/{item_id}/result"
         status, body = self._post(path, payload)
         self._expect_no_content(status, body, path)

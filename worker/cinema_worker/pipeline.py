@@ -1,12 +1,15 @@
 """Stage runner and job result types.
 
 A job is a list of stages (`search` → `sync` → `translate` → `generate` in the
-final pipeline; only `sidecar` in T10). Each stage reports its own progress
-state, returns the tracks it found, and the runner stops at the first stage
-that produces tracks for one of the wanted languages.
+final pipeline; `sidecar` then `opensubtitles` in T11). Each stage reports its
+own progress state, returns the tracks it found, and the runner stops once
+every wanted language is covered.
 
-A stage raising is a job failure, never a worker failure: the loop keeps
-polling after the failure is reported.
+Tracks from earlier stages are kept in the final result (L24 rule 6), and a
+stage may report a `retry`: the backend puts the item back in the queue with
+`subtitle_retry_at = now + retryAfterSeconds` instead of marking it done
+(L24 rule 7). A stage raising is still a job failure, never a worker failure:
+the loop keeps polling after the failure is reported.
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ PROGRESS_STATES = ("searching", "syncing", "translating", "generating")
 RESULT_STATES = ("ready", "none", "failed")
 #: A subtitle with no detectable language is stored as `und` (ISO 639-2).
 UNDETERMINED_LANGUAGE = "und"
+#: The backend refuses a retry outside 60 s – 48 h (L24 rule 7).
+MIN_RETRY_SECONDS = 60
+MAX_RETRY_SECONDS = 172_800
 
 ProgressReporter = Callable[[int, str, str | None], None]
 
@@ -35,6 +41,9 @@ class Track:
     path: str
     source: str = "sidecar"
     auto_generated: bool = False
+    #: A last-resort track for a language nobody asked for (L24 rule 6: English
+    #: when no wanted language could be found, so T13 can translate it).
+    fallback: bool = False
 
     def to_payload(self) -> dict[str, Any]:
         """The `tracks[]` entry the backend expects."""
@@ -47,12 +56,36 @@ class Track:
 
 
 @dataclass(frozen=True)
+class StageOutcome:
+    """What one stage produced: tracks, and optionally a retry request."""
+
+    tracks: tuple[Track, ...] = ()
+    #: Ask the backend to retry this item after N seconds (L24 rule 7).
+    retry_after_seconds: int | None = None
+    #: Short, secret-free explanation for the backend log/UI.
+    detail: str | None = None
+
+
+def as_outcome(value: Any) -> StageOutcome:
+    """Accept either a bare track list or a `StageOutcome` from a stage."""
+    if isinstance(value, StageOutcome):
+        return value
+    if value is None:
+        return StageOutcome()
+    return StageOutcome(tracks=tuple(value))
+
+
+@dataclass(frozen=True)
 class JobResult:
     """What happened to one job, ready to POST to `/result`."""
 
     state: str
     tracks: tuple[Track, ...] = ()
     error: str | None = None
+    #: Free-form, secret-free summary (`opensubtitles quota exhausted`, …).
+    detail: str | None = None
+    #: Present when the backend should re-queue the item later (L24 rule 7).
+    retry_after_seconds: int | None = None
 
     def to_payload(self) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -61,13 +94,18 @@ class JobResult:
         }
         if self.error:
             body["error"] = self.error
+        if self.detail:
+            body["detail"] = self.detail
+        if self.retry_after_seconds is not None:
+            body["retryAfterSeconds"] = self.retry_after_seconds
         return body
 
 
 def select_tracks(
     tracks: Iterable[Track], wanted: str | Iterable[str] | None
 ) -> list[Track]:
-    """Keep the usable tracks: wanted languages (in priority order) then `und`.
+    """Keep the usable tracks: wanted languages (in priority order), then
+    `und`, then explicit fallbacks (`en` found for a job that wanted `es`).
 
     One track per language, so two files for the same language (e.g. a `.srt`
     and a `.vtt`) never become two tracks of the same subtitle.
@@ -75,6 +113,7 @@ def select_tracks(
     order = parse_languages(wanted)
     rank = {code: index for index, code in enumerate(order)}
     und_rank = len(order)
+    fallback_rank = len(order) + 1
 
     ranked: list[tuple[int, int, Track]] = []
     seen: set[str] = set()
@@ -86,6 +125,8 @@ def select_tracks(
             position = und_rank
         elif language in rank:
             position = rank[language]
+        elif track.fallback:
+            position = fallback_rank
         else:
             continue
         if language in seen:
@@ -101,7 +142,8 @@ class Pipeline:
     """Runs a job through its stages and reports progress.
 
     A stage is any object with `name`, `state` (a `PROGRESS_STATES` value) and
-    `run(job, wanted) -> Iterable[Track]`.
+    `run(job, wanted)` returning either an iterable of tracks or a
+    `StageOutcome`.
     """
 
     def __init__(
@@ -131,26 +173,53 @@ class Pipeline:
         item_id = _item_id(job)
         wanted = self.wanted_languages(job)
 
+        collected: list[Track] = []
+        retry_after: int | None = None
+        detail: str | None = None
+
         for stage in self._stages:
             name = getattr(stage, "name", stage.__class__.__name__)
             self._report(item_id, getattr(stage, "state", None))
             try:
-                tracks = stage.run(job, wanted) or ()
+                outcome = as_outcome(stage.run(job, wanted) or ())
             except Exception as exc:  # a stage bug must not kill the worker
                 self._log.warning(
                     "stage %r failed for item_id=%s: %s", name, item_id, exc
                 )
                 return JobResult("failed", (), f"{name}: {exc}")
 
-            selected = select_tracks(tracks, wanted)
+            # L24 rule 6: earlier stages keep their tracks.
+            collected.extend(outcome.tracks)
+            if outcome.detail and detail is None:
+                detail = outcome.detail
+            if outcome.retry_after_seconds is not None:
+                retry_after = _clamp_retry(outcome.retry_after_seconds)
+
+            selected = select_tracks(collected, wanted)
+            if selected and _covers(selected, wanted):
+                self._log.info(
+                    "stages covered %s for item_id=%s with %d track(s)",
+                    ",".join(wanted) or "any language",
+                    item_id,
+                    len(selected),
+                )
+                # A delivered language means the job is done, not retried.
+                return JobResult("ready", tuple(selected), detail=detail)
             if selected:
                 self._log.info(
-                    "stage %r produced %d track(s) for item_id=%s", name, len(selected), item_id
+                    "stage %r produced %d track(s) for item_id=%s",
+                    name,
+                    len(selected),
+                    item_id,
                 )
-                return JobResult("ready", tuple(selected))
-            self._log.info("stage %r produced nothing for item_id=%s", name, item_id)
+            else:
+                self._log.info("stage %r produced nothing for item_id=%s", name, item_id)
 
-        return JobResult("none")
+        selected = select_tracks(collected, wanted)
+        if selected:
+            # Partial coverage: keep what arrived instead of asking again.
+            return JobResult("ready", tuple(selected), detail=detail)
+        return JobResult("none", (), detail=detail, retry_after_seconds=retry_after)
 
     def _report(self, item_id: int | None, state: str | None) -> None:
         """Progress is advisory: a hiccup here must not lose the job."""
@@ -169,3 +238,20 @@ def _item_id(job: Mapping[str, Any]) -> int | None:
         return None
     value = job.get("itemId")
     return value if isinstance(value, int) else None
+
+
+def _covers(tracks: Iterable[Track], wanted: Sequence[str]) -> bool:
+    """True when every wanted language has a track (or nothing was wanted)."""
+    if not wanted:
+        return True
+    present = {(track.language or "").strip().lower() for track in tracks}
+    return all(code in present for code in wanted)
+
+
+def _clamp_retry(seconds: int) -> int:
+    """Keep the request inside the backend's accepted 60 s – 48 h range."""
+    try:
+        value = int(seconds)
+    except (TypeError, ValueError):
+        return MIN_RETRY_SECONDS
+    return max(MIN_RETRY_SECONDS, min(value, MAX_RETRY_SECONDS))

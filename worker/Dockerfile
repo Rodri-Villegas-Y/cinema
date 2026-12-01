@@ -1,13 +1,14 @@
-# Cinema subtitle worker (own code — Python 3.12, stdlib only in T10).
+# Cinema subtitle worker (own code — Python 3.12, stdlib only).
 #
-# The unit tests are part of the build: `docker compose build worker` fails
-# when they fail, and the tests stay in the image so they can be re-run on the
-# built image:
+# Stages: `sidecar` (subtitles next to the video) and, since T11,
+# `opensubtitles` (hash-first search, quota-aware downloads) — still stdlib
+# only. The unit tests are part of the build: `docker compose build worker`
+# fails when they fail, and the tests stay in the image so they can be re-run:
 #
 #   docker compose run --rm worker python -m unittest discover -s tests -v
 #
-# T11–T14 add the real toolchain (alass, ffsubsync, faster-whisper) to this
-# image; T10 deliberately ships nothing but the standard library.
+# T12–T14 add the real toolchain (alass, ffsubsync, faster-whisper) to this
+# image; today it deliberately ships nothing but the standard library.
 ARG PYTHON_IMAGE=python:3.12-slim
 
 FROM ${PYTHON_IMAGE} AS tests

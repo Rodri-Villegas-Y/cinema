@@ -136,6 +136,25 @@ class ResultTest(ClientTestCase):
             {"state": "failed", "tracks": [], "error": "sidecar: boom"},
         )
 
+    def test_result_can_ask_the_backend_to_retry_later(self):
+        backend = self.make_backend()
+        backend.queue(204, None)
+        self.make_client(backend).result(
+            7,
+            state="none",
+            detail="opensubtitles quota exhausted",
+            retry_after_seconds=420,
+        )
+        self.assertEqual(
+            backend.requests[0].json(),
+            {
+                "state": "none",
+                "tracks": [],
+                "detail": "opensubtitles quota exhausted",
+                "retryAfterSeconds": 420,
+            },
+        )
+
 
 class TokenTest(ClientTestCase):
     def test_missing_token_file_never_reaches_the_backend(self):
