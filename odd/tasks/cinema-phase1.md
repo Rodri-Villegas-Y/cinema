@@ -68,7 +68,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e`, `9faa576`, `ea57a02`, `f418abe` |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
-| T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | 2 parallel writers (T17a backend+web, T17b worker) | item 3 (extends the internal worker contract) | in progress | — |
+| T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | 2 parallel writers (T17a backend+web, T17b worker) | item 3 (extends the internal worker contract) | done | `a27055f`, `f69fbc8` |
 | T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | done | `a8247ae` |
 | T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | done | `f4c0c0a` |
 
@@ -917,3 +917,17 @@ commit for native review. Push / PR / merge are the user's decisions.
   item is not terminal (`ready` + subtitles `ready|none|failed`, or media
   `failed|stalled|rejected|no-torrent-found`). Pure helpers (formatting,
   terminal check) unit-tested. Pointer-first, no new dependency.
+- **L52** — T17 executed by two parallel writers against L51 (T17a backend+web
+  `f69fbc8`, T17b worker `a27055f`); verified by the parent: backend 416 / web
+  198 / worker 649 tests, both typechecks, `vite build`. One wording fix by
+  the parent (`synced with as-is` → `already in sync`, and a rejected unsynced
+  candidate no longer claims to be "in sync"). Deployed: migration 9 and the
+  `item_events` table verified in the running backend, `GET
+  /api/library/:id/events` answers 401 without a session. Known, accepted:
+  the log only records events from now on (older items start empty); the
+  web polls every 5 s because the app has no WebSocket client (`item.event` is
+  already broadcast for one); a stage may log two `Subtitles: <state>` lines
+  (it already re-reported its own state); an empty sidecar/opensubtitles
+  stage logs both its own line and `<stage> found nothing`. **Owed (live):**
+  watch a real download + subtitle run in the Activity section, and the T18
+  queue behaviour on the stalled Korean films.
