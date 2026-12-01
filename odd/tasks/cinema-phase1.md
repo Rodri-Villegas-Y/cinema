@@ -60,6 +60,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10d | Subtitle display fixes (user report L26): (a) stop Jellyfin burning a second subtitle into the video — DeviceProfile declares external subtitle delivery (`f52e913`); (b) render the subtitles in our own overlay placed OVER the picture (not in the black bar under it), OFF hides everything, offset applies to what is shown, size/legibility on the TV | S4, S5, S7 | (a) inline, (b) worker | item 3 (DeviceProfile is shared by all playback) | done | `f52e913`, `955b53a` |
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
+| T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | in progress | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -470,3 +471,27 @@ commit for native review. Push / PR / merge are the user's decisions.
   web tests, served bundle uses `createObjectURL`, list and VTT answer
   `no-store`. On-screen confirmation owed by the user. Note: Breeder's track
   has +0.5 s stored by the user's testing.
+- **L32** — User (verbatim): "sigo sin ver la correccion del desfase de
+  subtitulos hiciste el build? http://localhost:8082/watch/4 puede mirar aca
+  pass `…`" (password given in chat; never stored). **Measured with a real
+  headless Chrome over CDP** (Windows Chrome, `tools/` scripts, deleted):
+  the new bundle and Blob track are live; at currentTime 133.43 the active
+  cue is 133.13–137.36 = the SRT (cues follow currentTime exactly). Server
+  side, the HLS segments carry the file's timestamps exactly (segment 100
+  fetched cold: stamped 595.261 s, same frame in the source at 595.273 s,
+  pixel match error 0.00). **Root cause (proven):** instrumenting
+  `SourceBuffer.timestampOffset` in Chrome: on a seek to 600 hls.js loads
+  segment 93 and sets `timestampOffset = -6.903`. Jellyfin's stream-copy
+  playlist says every segment is 6.000 s but real segments cut on keyframes
+  and drift; once the drift exceeds a segment duration hls.js re-bases
+  `initPTS` so the fragment starts at its playlist time. Picture and audio
+  stay together, but `currentTime` = file time − 6.9 s, and the subtitles
+  (file time) appear 6.9 s off. Frame matching agreed (+6.75 s at 600,
+  r=0.948). Continuous play from 0 has no re-base. Things tried that did not
+  help: `AllowOnDemandMetadataBasedKeyframeExtractionForExtensions` +mp4
+  (Jellyfin only reads Matroska cues; playlist stayed 6.000; reverted).
+  **Fix plan (T10f):** listen to hls.js `INIT_PTS_FOUND` (initPTS/timescale
+  = the shift applied) and `FRAG_BUFFERED` (record media range → shift), map
+  currentTime → file time with the shift of the fragment covering it, and
+  pick cues from our own parsed VTT (no native `<track>` timing). Native HLS
+  (no hls.js) keeps shift 0.
