@@ -225,14 +225,26 @@ describe('POST /api/playback/:itemId/start', () => {
     expect(body.DeviceProfile).toBeTruthy();
   });
 
-  it('never lets Jellyfin select or burn in a subtitle (L26)', async () => {
+  it('declares external subtitle delivery so Jellyfin never burns one in (L26)', async () => {
     await startStream();
 
     const body = JSON.parse(String(playbackInfoCall().init?.body));
-    // -1 = no subtitle stream; without it a sidecar .srt gets burned into the
-    // picture (a 2nd subtitle OFF/offset cannot touch + a video transcode).
-    expect(body.SubtitleStreamIndex).toBe(-1);
-    expect(body.AlwaysBurnInSubtitleWhenTranscoding).toBe(false);
+    // Without a subtitle profile the device accepts, Jellyfin picks a sidecar
+    // .srt (user SubtitleMode=Default) and burns it into the picture
+    // (SubtitleMethod=Encode): a 2nd subtitle OFF/offset cannot touch plus a
+    // full video transcode. `SubtitleStreamIndex: -1` does NOT prevent it.
+    expect(body.DeviceProfile.SubtitleProfiles).toEqual(
+      expect.arrayContaining([
+        { Format: 'vtt', Method: 'External' },
+        { Format: 'srt', Method: 'External' },
+      ]),
+    );
+    expect(
+      body.DeviceProfile.SubtitleProfiles.every(
+        (profile: { Method: string }) => profile.Method === 'External',
+      ),
+    ).toBe(true);
+    expect(body).not.toHaveProperty('SubtitleStreamIndex');
   });
 
   it('builds a profile that forbids MKV and DTS/TrueHD', async () => {

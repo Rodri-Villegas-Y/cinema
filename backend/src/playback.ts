@@ -164,6 +164,18 @@ export function buildDeviceProfile(
       { Container: 'ts', ...hlsProfile },
     ],
     CodecProfiles: codecProfiles,
+    // The player renders subtitles itself from /api/subtitles (OFF, offset,
+    // position over the picture). Declaring external delivery is what stops
+    // Jellyfin from BURNING a sidecar .srt into the video: with the user's
+    // default subtitle mode it picked one and, with no subtitle profile the
+    // device accepts, chose `SubtitleMethod=Encode` — a second subtitle nothing
+    // can hide plus a full video transcode. Verified live (L26): neither
+    // `SubtitleStreamIndex=-1` in the body nor in the query changes that.
+    SubtitleProfiles: [
+      { Format: 'vtt', Method: 'External' },
+      { Format: 'srt', Method: 'External' },
+      { Format: 'ass', Method: 'External' },
+    ],
   };
 }
 
