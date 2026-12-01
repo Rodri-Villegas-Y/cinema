@@ -59,10 +59,11 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
 | T10d | Subtitle display fixes (user report L26): (a) stop Jellyfin burning a second subtitle into the video — DeviceProfile declares external subtitle delivery (`f52e913`); (b) render the subtitles in our own overlay placed OVER the picture (not in the black bar under it), OFF hides everything, offset applies to what is shown, size/legibility on the TV | S4, S5, S7 | (a) inline, (b) worker | item 3 (DeviceProfile is shared by all playback) | done | `f52e913`, `955b53a` |
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
+| T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
-| T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
+| T15 | Torrent retention policy (seed until ratio / remove after import — decision L28) + Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
@@ -391,3 +392,29 @@ commit for native review. Push / PR / merge are the user's decisions.
   tracks still fire `cuechange`, `getCueAsHTML` exists (text fallback
   covers it), ResizeObserver on Tizen 9, font size/position look, offset
   buttons moving the text while paused.
+- **L28** — User (verbatim): "wait, 2 preguntas … al ejecutarlo con mi
+  reproductor los subtitulos estan sincronizados bn, pero desde cinema estan
+  desfasados se esta agregando algunos segundos o algo. en el reproductor los
+  tengo con 0 segundos esta raro eso. y la otra pregunta en X:\Cinema tengo
+  archivos viejos alli que puedo borrar? en torrents y media estan los
+  archivos de mp4 no creo q esten usando ambos uno para descargar y otro para
+  visualizar seria redunante no?". **Q1 (desync), measured:** Blade Runner
+  `es` track had stored `offsetMs = +1000` (left over from testing the ±0.5 s
+  buttons; the menu shows the real stored value). SRT→VTT conversion is exact:
+  775 cues, max |vtt − srt − offset| = 0.000 s, first/last cue shifted
+  uniformly. The HLS stream keeps the file's timeline (video pts 0.000,
+  audio −0.043 s, identical to the source; mid-film segments carry
+  source-range timestamps). Not the cause, but noted: the VOD playlist claims
+  6.0 s per segment while real stream-copy segments grow to 7.3 s (60 %) and
+  10.3 s (90 %) because of the GOP length — hls.js corrects by tfdt, so no
+  subtitle shift expected; watch it in T16 on the TV. Offset reset to 0 and a
+  Reset button added. **Q2 (disk):** `torrents/` and `media/` hold the SAME
+  data: `du` over both counts 6.6 GB total (media shows only 224 KB extra =
+  the `.srt` files) → hardlinks, no duplication. Containers mount only
+  `X:\Cinema\torrents` and `X:\Cinema\media`; configuration lives in
+  `C:\projectjs\cinema\data`. Leftovers safe to delete in `X:\Cinema`:
+  `cinema.db*`, `jellyfin\`, `prowlarr\`, `qbittorrent\` (from the
+  DATA_ROOT=X:/Cinema experiment). **Finding:** qBittorrent has no seeding
+  limits (`max_ratio_enabled=false`), so every torrent seeds forever — with no
+  VPN that keeps the user's real IP in the swarm. Policy to decide (user) and
+  implement in T15.
