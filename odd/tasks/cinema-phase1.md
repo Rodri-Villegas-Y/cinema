@@ -56,7 +56,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | worker (context backstop) | none | done | `50f7b53` |
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
 | T9c | Player controls (user report L19): overlay controls that auto-hide after inactivity and reappear on pointer movement; progress/seek bar (click/drag to seek) with current time / duration; skip back/forward buttons (±10 s / ±30 s); volume/mute; fullscreen; buffered range; all pointer-first (large hit targets, no key dependency). Verify seeking against the live Jellyfin HLS (seek to the middle of Blade Runner and confirm playback resumes) | S4, S7 | worker (context backstop) | none | done | `da358c5` |
-| T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | in progress | — |
+| T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
 | T11 | Subtitle search: OpenSubtitles hash-first, then id/release name; second source (subdl); target language from config; quota-aware one-at-a-time downloads; cache | S5 | worker candidate (parallel with T12) | none | pending | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
@@ -272,3 +272,20 @@ commit for native review. Push / PR / merge are the user's decisions.
     track = `<track kind="subtitles" default>` with `?v=<offset>` cache
     buster; −0.5 s / +0.5 s offset control showing the current offset, PUT
     then reload the track; last language remembered in localStorage.
+- **L23** — T10 execution: T10a backend+web (`8cc34c3`, 250 backend + 109
+  web tests) and T10b worker+compose (`93d6e0a`, 68 unittest, tests run in
+  the image build) built in parallel against L22. Live round-trip found two
+  integration bugs the fakes could not: (1) the backend runs as root and
+  wrote `worker.token` 0600 root → worker (uid 1000) got EACCES;
+  (2) movie folders created by the root import were `755 root` → the worker
+  could never write `.srt` files next to the video (needed from T11). Fix
+  (`be762ac`): when running as root the backend chowns the token file (every
+  start, repairs old files) and new movie folders to `PUID/PGID`; compose
+  passes PUID/PGID to the backend. Existing folders repaired once by hand.
+  Verified live: stale `searching` items from the old import were re-queued
+  and finished `none`; with a test `Blade Runner (1982).es.srt` sidecar →
+  worker `state=ready tracks=1` → `GET /api/subtitles/4` lists "Español"
+  → `.vtt` 200 `text/vtt` no-store with converted cues → `PUT offset 1500`
+  shifts cues by +1.5 s → `.vtt` without session 401 → internal claim with
+  only a session cookie 401. The test `.es.srt` stays next to Blade Runner
+  for the user's on-screen check (offset currently +1.5 s).
