@@ -62,7 +62,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
 | T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | partial — superseded by T9d for MP4 | `73cc500` |
 | T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | done | `6cb50a4` |
-| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | in progress (implemented `ac36cef`, deployed; live calibration + end-to-end pending) | `ac36cef` |
+| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | done | `ac36cef`, `d4b0da6`, `f1bf6b6` |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
@@ -604,3 +604,16 @@ commit for native review. Push / PR / merge are the user's decisions.
   then falls through to ffsubsync (constant shift + framerate) and, failing
   that, to the next candidate. The global f1/lag cannot see this class of
   error. (Binary name is `alass`, not `alass-cli`.)
+- **L39** — T12 verified live after the guard (`f1bf6b6`, 375 worker tests,
+  image build runs 376). Real pipeline, Blade Runner, hash-matched candidate
+  shifted +4.5 s in the cache (no quota spent): **run A** (defaults, split
+  penalty 30): `score_before=0.345 method=alass score_after=0.448 accepted`,
+  delivered vs original: median −0.31 s, max 0.31 s, 0 cues off >1 s.
+  **run B** (penalty forced back to 7): `alass moved 14/775 cues
+  independently (median shift −4.811s) → rejected`, ffsubsync accepted
+  (`0.345 → 0.452`), max deviation 0.17 s, 0 off. **Restored case:** the
+  untouched original candidate → `method=as-is score 0.445 already in sync`,
+  delivered unchanged (it would have been REJECTED with the old 0.5 floor).
+  Cleaned: cache restored, test files removed, worker back to defaults.
+  Not exercised live: quota-exhausted/406 path, English fallback, "all
+  candidates rejected" (fakes only), a wrong-film subtitle.
