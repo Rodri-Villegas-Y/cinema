@@ -61,7 +61,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
 | T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | partial — superseded by T9d for MP4 | `73cc500` |
-| T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | in progress | — |
+| T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | done | `6cb50a4` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -510,3 +510,13 @@ commit for native review. Push / PR / merge are the user's decisions.
   unsupported); Jellyfin's MKV remux uses Matroska cues for accurate
   playlists, so the 6 s drift is an MP4-stream-copy problem. Requires Range
   forwarding in the backend proxy (known gap since T9).
+- **L34** — T9d executed (`6cb50a4`, worker): backend 341, web 179 tests.
+  **Verified in real headless Chrome** (item 4): `delivery=direct`, video src
+  `/api/playback/4/file`, hls.js never ran (no `timestampOffset` ever set).
+  Painted cue vs SRT at file time: start 10/10, seeks to 802, 1735, 3205,
+  357, 5008 all 10/10, +30 s button 10/10, back to 150 9/10 (one sample on
+  a cue boundary), 5–9 samples with dialogue each. All 5 library titles
+  negotiate `direct`; Range answers 206 `bytes 0-1023/<size>`,
+  `accept-ranges: bytes`, `video/mp4`. T10f's hls.js mapping now only
+  applies to HLS (non-MP4 / incompatible codecs) and stays best-effort.
+  Owed: Samsung browser check of progressive MP4 + seeking.

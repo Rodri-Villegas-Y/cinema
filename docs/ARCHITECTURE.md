@@ -154,8 +154,18 @@ The orchestrator and the **only** component the client talks to.
     profiles/levels, HEVC, AAC, AC3…);
   - the backend builds a Jellyfin **DeviceProfile** from them and calls
     `PlaybackInfo`, so Jellyfin decides remux vs transcode for *this* TV;
-  - the backend **proxies** the resulting HLS playlist/segments, so the
-    Jellyfin token never reaches the browser and there is no CORS issue;
+  - **direct play first** (T9d): an MP4/M4V/MOV whose video (H.264 8-bit,
+    or HEVC when the browser claims it) and audio (AAC/MP3, or AC3/E-AC3
+    when claimed) the browser can decode is streamed as the **original
+    file over HTTP Range** (`/api/playback/:id/file` → Jellyfin
+    `Videos/{id}/stream?static=true`). No ffmpeg, instant seeks, and the
+    player's clock is the file's own time, so subtitles line up by
+    definition. Reason: with stream-copy HLS Jellyfin's playlist claims
+    fixed 6 s segments that really cut on keyframes; after a seek hls.js
+    re-bases its timeline by several seconds and subtitles drift (L32);
+  - everything else (MKV, DTS/TrueHD, unsupported codecs) uses **HLS**;
+    the backend **proxies** the playlist/segments, so the Jellyfin token
+    never reaches the browser and there is no CORS issue;
   - subtitles are **not** burned in and **not** served by Jellyfin: the
     backend converts the `.srt` to WebVTT, applies the user's stored offset
     and serves it as a side track. This avoids a forced full video
