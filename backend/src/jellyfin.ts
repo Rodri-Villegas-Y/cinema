@@ -119,11 +119,10 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
   const doFetch: JellyfinFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
 
+  // Jellyfin 10.11+/12 accepts only the MediaBrowser Authorization header;
+  // `X-Emby-Token` and `?api_key=` are rejected with 401.
   function headers(): Record<string, string> {
-    return {
-      Authorization: `MediaBrowser Token="${apiKey}"`,
-      'X-Emby-Token': apiKey,
-    };
+    return { Authorization: `MediaBrowser Token="${apiKey}"` };
   }
 
   async function request(
@@ -208,9 +207,8 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       query: string,
     ): Promise<Response> {
       if (!apiKey) throw new JellyfinUnavailableError();
-      const key = `api_key=${encodeURIComponent(apiKey)}`;
-      const search = query ? `${query}&${key}` : key;
-      const path = `/videos/${encodeURIComponent(itemId)}/${child}?${search}`;
+      const search = query ? `?${query}` : '';
+      const path = `/videos/${encodeURIComponent(itemId)}/${child}${search}`;
       return doFetch(`${baseUrl}${path}`, { headers: headers() });
     },
   };

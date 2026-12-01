@@ -199,8 +199,8 @@ describe('POST /api/playback/:itemId/start', () => {
     expect(info.init?.method).toBe('POST');
     expect(authHeaders(info)).toMatchObject({
       Authorization: `MediaBrowser Token="${JELLYFIN_KEY}"`,
-      'X-Emby-Token': JELLYFIN_KEY,
     });
+    expect(authHeaders(info)).not.toHaveProperty('X-Emby-Token');
   });
 
   it('builds a profile that forbids MKV and DTS/TrueHD', async () => {
@@ -317,9 +317,10 @@ describe('GET /api/playback/:itemId/stream', () => {
     expect(upstreamUrl.origin).toBe(JELLYFIN_BASE);
     expect(upstreamUrl.pathname).toBe(`/videos/${JF_ITEM_ID}/master.m3u8`);
     expect(upstreamUrl.searchParams.get('DeviceId')).toBe('tv1');
-    expect(upstreamUrl.searchParams.get('api_key')).toBe(JELLYFIN_KEY);
-    expect(authHeaders(mediaCalls()[0])).toMatchObject({
-      'X-Emby-Token': JELLYFIN_KEY,
+    // Jellyfin 12 rejects ?api_key=: the key travels only in the header.
+    expect(upstreamUrl.searchParams.get('api_key')).toBeNull();
+    expect(authHeaders(mediaCalls()[0])).toEqual({
+      Authorization: `MediaBrowser Token="${JELLYFIN_KEY}"`,
     });
   });
 
@@ -387,9 +388,8 @@ describe('GET /api/playback/:itemId/stream', () => {
     });
 
     const forwarded = mediaCalls()[0].url;
-    expect(forwarded).toContain(`api_key=${JELLYFIN_KEY}`);
     expect(forwarded).not.toContain('evil-key');
-    expect(new URL(forwarded).searchParams.getAll('api_key')).toHaveLength(1);
+    expect(new URL(forwarded).searchParams.getAll('api_key')).toHaveLength(0);
   });
 
   it('maps upstream 401 and 404 to 404 not_found', async () => {

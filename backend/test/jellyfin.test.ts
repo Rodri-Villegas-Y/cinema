@@ -42,9 +42,9 @@ describe('refreshLibrary', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('http://jellyfin.test:8096/Library/Refresh');
     expect(calls[0].init?.method).toBe('POST');
-    expect(authHeaders(calls[0])).toMatchObject({
+    // Jellyfin 12 accepts only the MediaBrowser Authorization header.
+    expect(authHeaders(calls[0])).toEqual({
       Authorization: `MediaBrowser Token="${KEY}"`,
-      'X-Emby-Token': KEY,
     });
   });
 
