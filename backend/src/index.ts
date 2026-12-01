@@ -10,6 +10,7 @@ import { createDownloads, startPoller } from './downloads.js';
 import { createImports } from './imports.js';
 import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
+import { createRetention, type PurgeEvent } from './retention.js';
 import { createWsHub } from './ws.js';
 import { parseLanguages } from './subtitle-jobs.js';
 import { resolveWorkerToken } from './worker-token.js';
@@ -65,14 +66,17 @@ const jellyfin = createJellyfin({
 // MEDIA_ROOT at /library), which defaults to DATA_DIR. Keeping torrents/ and
 // media/ on one filesystem is what lets the import hardlink instead of copy.
 const libraryDir = config.LIBRARY_DIR;
+// One qBittorrent client for the whole process: the download orchestrator
+// drives it and the retention sweep purges finished torrents through it.
+const torrent = createTorrentClient({
+  baseUrl: config.QBITTORRENT_URL,
+  username: config.QBITTORRENT_USERNAME,
+  password: config.QBITTORRENT_PASSWORD,
+});
 const downloads = createDownloads({
   library,
   indexer,
-  torrent: createTorrentClient({
-    baseUrl: config.QBITTORRENT_URL,
-    username: config.QBITTORRENT_USERNAME,
-    password: config.QBITTORRENT_PASSWORD,
-  }),
+  torrent,
   savePath: config.QBITTORRENT_DOWNLOAD_PATH,
   downloadDir: path.join(libraryDir, 'torrents'),
   broadcast: hub.broadcast,
@@ -91,6 +95,19 @@ const imports = createImports({
   onWarning: (message) => console.warn('import warning:', message),
   onError: (error) => console.error('import error:', error),
   owner: { uid: config.PUID, gid: config.PGID },
+});
+// Torrent retention (T15a): purge the torrent once the media is imported, so
+// qBittorrent stops sharing (and the user's IP leaves the swarm). Purging
+// removes only the torrent and its `torrents/` name; `media/` keeps the data.
+const retention = createRetention({
+  library,
+  torrent,
+  mode: config.TORRENT_AFTER_IMPORT,
+  seedRatio: config.TORRENT_SEED_RATIO,
+  maxHours: config.TORRENT_SEED_MAX_HOURS,
+  dryRun: config.TORRENT_RETENTION_DRY_RUN,
+  onPurge: (event) => logPurge(event),
+  onWarning: (message) => console.warn('retention warning:', message),
 });
 const app = buildApp({
   auth,
@@ -114,10 +131,44 @@ const app = buildApp({
 // The pollers are started here, never inside `buildApp`, so tests stay quiet.
 let stopPolling: (() => void) | null = null;
 let stopImportPolling: (() => void) | null = null;
+let stopRetentionPolling: (() => void) | null = null;
 app.addHook('onClose', async () => {
   stopPolling?.();
   stopImportPolling?.();
+  stopRetentionPolling?.();
 });
+
+/**
+ * The retention sweep runs every minute; a purge is logged as one line with
+ * title, ratio, seeding hours and mode. A dry run logs the same line prefixed
+ * with `would purge`, and deletes nothing.
+ */
+const RETENTION_SWEEP_MS = 60_000;
+
+function logPurge(event: PurgeEvent): void {
+  const prefix = event.dryRun ? 'would purge' : 'purged torrent:';
+  console.log(
+    `${prefix} "${event.title}" ratio=${event.ratio.toFixed(2)} ` +
+      `seeding=${event.seedingHours.toFixed(1)}h mode=${event.mode}`,
+  );
+}
+
+/** One startup line describing the retention policy (L29). */
+function retentionLabel(): string {
+  const mode = config.TORRENT_AFTER_IMPORT;
+  const policy =
+    mode === 'keep'
+      ? 'keep (seed forever)'
+      : mode === 'remove'
+        ? 'remove (purge when ready)'
+        : `ratio (seed until ratio ${config.TORRENT_SEED_RATIO} or ` +
+          `${
+            config.TORRENT_SEED_MAX_HOURS > 0
+              ? `${config.TORRENT_SEED_MAX_HOURS} h`
+              : 'no time cap'
+          })`;
+  return config.TORRENT_RETENTION_DRY_RUN ? `${policy}, dry-run` : policy;
+}
 
 if (!hasBuiltSpa(config.WEB_DIST_DIR)) {
   console.log(
@@ -142,6 +193,18 @@ app
       config.DOWNLOAD_POLL_MS,
       (error) => {
         console.error('import poll failed:', error);
+      },
+    );
+    // A sweep error (qBittorrent down, an unreadable directory) is logged and
+    // never fatal: the next tick retries a minute later.
+    console.log(`Torrent retention: ${retentionLabel()}`);
+    stopRetentionPolling = startPoller(
+      async () => {
+        await retention.sweep();
+      },
+      RETENTION_SWEEP_MS,
+      (error) => {
+        console.error('retention sweep failed:', error);
       },
     );
   })

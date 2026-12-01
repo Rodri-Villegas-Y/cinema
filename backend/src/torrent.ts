@@ -19,6 +19,10 @@ export interface QbtTorrentInfo {
   save_path: string;
   content_path: string;
   category: string;
+  /** uploaded/downloaded (T15a retention). */
+  ratio: number;
+  /** Seconds this torrent has been seeding (T15a retention). */
+  seeding_time: number;
 }
 
 export interface QbtTorrentFile {
@@ -249,6 +253,8 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
         save_path: asText(raw.save_path),
         content_path: asText(raw.content_path),
         category: asText(raw.category),
+        ratio: asNumber(raw.ratio),
+        seeding_time: asNumber(raw.seeding_time),
       }));
     },
 

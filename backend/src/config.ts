@@ -61,6 +61,23 @@ const EnvSchema = z.object({
   DOWNLOAD_POLL_MS: z.coerce.number().int().min(250).default(5000),
   /** No progress / no metadata within this window → try the next candidate. */
   TORRENT_STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(600000),
+  /**
+   * What happens to a torrent once its item is `ready` (T15a, L29):
+   * `keep` seeds forever, `ratio` seeds until the ratio or the time cap is
+   * reached, `remove` purges as soon as the media is imported. Purging
+   * deletes only the torrent and its `torrents/` name — the hardlinked (or
+   * copied) `media/` file keeps the data and frees no disk space.
+   */
+  TORRENT_AFTER_IMPORT: z.enum(['keep', 'ratio', 'remove']).default('ratio'),
+  /** Seed until uploaded/downloaded reaches this ratio (0 = no ratio cap). */
+  TORRENT_SEED_RATIO: z.coerce.number().min(0).default(1),
+  /**
+   * Seed at most this long. 0 = no time cap. The cap matters because a swarm
+   * with no leechers never reaches the ratio.
+   */
+  TORRENT_SEED_MAX_HOURS: z.coerce.number().min(0).default(48),
+  /** `true` = run every check and log what would be purged, delete nothing. */
+  TORRENT_RETENTION_DRY_RUN: booleanFromEnv,
   PROWLARR_URL: z.string().url().default('http://prowlarr:9696'),
   PROWLARR_API_KEY: z.string().optional(),
   /**

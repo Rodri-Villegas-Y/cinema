@@ -51,6 +51,8 @@ function defaultInfo(hash: string): QbtTorrentInfo {
     save_path: SAVE_PATH,
     content_path: `${SAVE_PATH}/The.Matrix.1999.1080p`,
     category: 'movies',
+    ratio: 0,
+    seeding_time: 0,
   };
 }
 

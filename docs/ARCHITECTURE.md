@@ -195,8 +195,17 @@ needed later) and reports stage progress back. See *Subtitle pipeline*.
   stops (kill-switch). Running without a VPN is possible but must be an
   explicit opt-in in `.env`, with a warning in the docs (your IP is visible
   to every peer in the swarm).
-- Saves to `/data/torrents`. Seeding ratio configurable (default: seed to
-  1.0, then stop).
+- Saves to `/data/torrents`. Seeding is bounded by `TORRENT_AFTER_IMPORT`:
+  `keep` seeds forever, `ratio` (the default) seeds until `TORRENT_SEED_RATIO`
+  (1.0) **or** `TORRENT_SEED_MAX_HOURS` (48 h, `0` = no time cap) and then
+  purges, `remove` purges as soon as the movie is ready. The backend sweeps
+  every 60 s and purges with `delete(hash, deleteFiles=true)`, which removes
+  only the torrent and its `torrents/` name — the hardlinked (or copied)
+  `media/` file stays, so a purge frees no disk space, it only stops sharing.
+  `TORRENT_RETENTION_DRY_RUN=true` logs what would be purged and deletes
+  nothing. Before a purge the sweep verifies that the medium is imported, is
+  a non-empty regular file outside the torrent's own directory, and that the
+  torrent is 100 % finished; anything else is skipped, never deleted.
 
 ### 6. Prowlarr (stock image)
 

@@ -37,3 +37,64 @@ describe('config: storage split', () => {
     ).toThrow(/Invalid configuration/);
   });
 });
+
+describe('config: torrent retention (T15a)', () => {
+  it('defaults to seed to ratio 1.0 or 48 hours, then purge', () => {
+    const config = loadConfig({ ...BASE });
+
+    expect(config.TORRENT_AFTER_IMPORT).toBe('ratio');
+    expect(config.TORRENT_SEED_RATIO).toBe(1);
+    expect(config.TORRENT_SEED_MAX_HOURS).toBe(48);
+    expect(config.TORRENT_RETENTION_DRY_RUN).toBe(false);
+  });
+
+  it('parses the three modes and the numeric limits', () => {
+    expect(
+      loadConfig({ ...BASE, TORRENT_AFTER_IMPORT: 'keep' })
+        .TORRENT_AFTER_IMPORT,
+    ).toBe('keep');
+    expect(
+      loadConfig({ ...BASE, TORRENT_AFTER_IMPORT: 'remove' })
+        .TORRENT_AFTER_IMPORT,
+    ).toBe('remove');
+
+    const tuned = loadConfig({
+      ...BASE,
+      TORRENT_SEED_RATIO: '2.5',
+      TORRENT_SEED_MAX_HOURS: '0',
+    });
+    expect(tuned.TORRENT_SEED_RATIO).toBe(2.5);
+    // 0 = no time cap.
+    expect(tuned.TORRENT_SEED_MAX_HOURS).toBe(0);
+  });
+
+  it('accepts the env boolean spellings for the dry run', () => {
+    expect(
+      loadConfig({ ...BASE, TORRENT_RETENTION_DRY_RUN: 'true' })
+        .TORRENT_RETENTION_DRY_RUN,
+    ).toBe(true);
+    expect(
+      loadConfig({ ...BASE, TORRENT_RETENTION_DRY_RUN: '1' })
+        .TORRENT_RETENTION_DRY_RUN,
+    ).toBe(true);
+    expect(
+      loadConfig({ ...BASE, TORRENT_RETENTION_DRY_RUN: 'false' })
+        .TORRENT_RETENTION_DRY_RUN,
+    ).toBe(false);
+  });
+
+  it('rejects an unknown mode and negative limits', () => {
+    expect(() =>
+      loadConfig({ ...BASE, TORRENT_AFTER_IMPORT: 'forever' }),
+    ).toThrow(/Invalid configuration/);
+    expect(() => loadConfig({ ...BASE, TORRENT_SEED_RATIO: '-1' })).toThrow(
+      /Invalid configuration/,
+    );
+    expect(() => loadConfig({ ...BASE, TORRENT_SEED_MAX_HOURS: '-2' })).toThrow(
+      /Invalid configuration/,
+    );
+    expect(() => loadConfig({ ...BASE, TORRENT_SEED_RATIO: 'lots' })).toThrow(
+      /Invalid configuration/,
+    );
+  });
+});

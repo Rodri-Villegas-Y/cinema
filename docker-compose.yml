@@ -104,6 +104,17 @@ services:
       - QBITTORRENT_URL=${QBITTORRENT_URL:-http://qbittorrent:8080}
       - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
       - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-}
+      # Torrent retention (T15a): what happens to a torrent once its media is
+      # imported. keep = seed forever; ratio (default) = seed until the ratio
+      # or the time cap, then purge; remove = purge as soon as the item is
+      # ready. Purging deletes only the torrent and its torrents/ name: the
+      # media/ hardlink keeps the data (so no disk space is freed).
+      - TORRENT_AFTER_IMPORT=${TORRENT_AFTER_IMPORT:-ratio}
+      - TORRENT_SEED_RATIO=${TORRENT_SEED_RATIO:-1}
+      # 0 = no time cap (a swarm with no leechers never reaches a ratio).
+      - TORRENT_SEED_MAX_HOURS=${TORRENT_SEED_MAX_HOURS:-48}
+      # true = run every check and log what would be purged, delete nothing.
+      - TORRENT_RETENTION_DRY_RUN=${TORRENT_RETENTION_DRY_RUN:-false}
       - PROWLARR_URL=${PROWLARR_URL:-http://prowlarr:9696}
       - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
     volumes:

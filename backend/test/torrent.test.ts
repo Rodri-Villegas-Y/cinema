@@ -90,6 +90,7 @@ const RAW_INFO = [
     content_path: '/data/torrents/Movie.2024.1080p',
     category: 'movies',
     ratio: 0.1,
+    seeding_time: 3600,
     eta: 120,
   },
 ];
@@ -316,10 +317,36 @@ describe('qBittorrent client torrents', () => {
         save_path: '/data/torrents',
         content_path: '/data/torrents/Movie.2024.1080p',
         category: 'movies',
+        ratio: 0.1,
+        seeding_time: 3600,
       },
     ]);
     const info = calls.find((c) => c.url.pathname === '/api/v2/torrents/info');
     expect(info?.url.searchParams.get('hashes')).toBe('aaa111|bbb222');
+  });
+
+  it('defaults a missing or malformed ratio/seeding_time to 0', async () => {
+    // The retention sweep (T15a) divides seeding_time by 3600 and compares
+    // the ratio, so a non-numeric answer must never become NaN.
+    const { fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return json([
+        {
+          ...RAW_INFO[0],
+          hash: 'aaa111',
+          ratio: 'oops',
+          seeding_time: null,
+        },
+        { ...RAW_INFO[0], hash: 'bbb222', ratio: null, seeding_time: -3 },
+      ]);
+    });
+    const torrent = client(fetchImpl);
+
+    const infos = await torrent.info();
+
+    expect(infos.map((info) => info.ratio)).toEqual([0, 0]);
+    // A present (even negative) number is passed through untouched.
+    expect(infos.map((info) => info.seeding_time)).toEqual([0, -3]);
   });
 
   it('maps torrents/files and sends the hash', async () => {
