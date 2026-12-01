@@ -60,7 +60,8 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10d | Subtitle display fixes (user report L26): (a) stop Jellyfin burning a second subtitle into the video — DeviceProfile declares external subtitle delivery (`f52e913`); (b) render the subtitles in our own overlay placed OVER the picture (not in the black bar under it), OFF hides everything, offset applies to what is shown, size/legibility on the TV | S4, S5, S7 | (a) inline, (b) worker | item 3 (DeviceProfile is shared by all playback) | done | `f52e913`, `955b53a` |
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
-| T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | in progress | — |
+| T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | partial — superseded by T9d for MP4 | `73cc500` |
+| T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | in progress | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -495,3 +496,17 @@ commit for native review. Push / PR / merge are the user's decisions.
   currentTime → file time with the shift of the fragment covering it, and
   pick cues from our own parsed VTT (no native `<track>` timing). Native HLS
   (no hls.js) keeps shift 0.
+- **L33** — T10f verified in real Chrome (`73cc500`): cues match the SRT at
+  file time from the start (10/10, 9 with dialogue) and after a seek to 1735
+  (10/10, 5 with dialogue), but after several seeks hls.js re-bases with
+  large and changing offsets (+38.0, +125.7, −4.3 s), the recorded shift
+  went inconsistent (159.9 while the last timestampOffset was 125.7) and a
+  seek to 150 landed at 225 — compensating hls.js after the fact is
+  fragile. **Decision (parent):** the user's library is MP4 H.264/AAC (YTS),
+  which Chrome and the Tizen browser play natively. Stream those as the
+  original file with Range (progressive): the timeline IS the file's,
+  subtitles align by definition, zero ffmpeg, instant seeks. Keep HLS only
+  for files the browser cannot play (MKV, DTS/TrueHD, HEVC where
+  unsupported); Jellyfin's MKV remux uses Matroska cues for accurate
+  playlists, so the 6 s drift is an MP4-stream-copy problem. Requires Range
+  forwarding in the backend proxy (known gap since T9).
