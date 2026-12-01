@@ -1378,17 +1378,56 @@ button {
 }
 
 /*
- * Cue text is rendered by the video element, so it needs its own styling:
- * large (1.7rem = 34 px at this root size), on a semi-opaque plate, with a
- * shadow for bright scenes. Readable from the couch, not a caption box.
+ * Cue text. It is painted by our own overlay, never by the video element: a
+ * native cue sits at the bottom of the *element*, which for a letterboxed film
+ * is the black bar under the picture (T10d, user report L26). `bottom`,
+ * `max-width` and `--cue-picture-height` are recomputed from the real picture
+ * rectangle in lib/picture-rect.ts; only the type scale lives here, so it keeps
+ * following the root font size (20 px on the TV). 4.6 % of the picture height
+ * is ~1.7rem for a 16:9 film at this viewport and stays smaller for a
+ * letterboxed 2.4:1 one, which is the point.
  */
-.player__video::cue {
-  font-size: 1.7rem;
-  line-height: 1.28;
+.player__cues {
+  position: absolute;
+  left: 50%;
+  /* No z-index: the overlay comes later in the DOM, so the control bar and
+     the CC menu always paint above the cues. */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+  width: max-content;
+  font-size: clamp(
+    1.2rem,
+    calc(var(--cue-picture-height, 400px) * 0.046),
+    2.2rem
+  );
+  line-height: 1.25;
+  text-align: center;
   color: #fff;
-  background-color: rgba(0, 0, 0, 0.75);
-  text-shadow: 0 0.1rem 0.35rem rgba(0, 0, 0, 0.95);
   white-space: pre-line;
+  transform: translateX(-50%);
+  /* Never in the way of a click, a drag or the seek bar. */
+  pointer-events: none;
+  /* Slides up when the controls appear, back down when they go. */
+  transition: bottom 150ms ease;
+}
+
+/* One block per active cue; WebVTT can also hand us <i>/<b> inside it. */
+.player__cue {
+  max-width: 100%;
+  padding: 0.04em 0.45em;
+  background: rgba(0, 0, 0, 0.38);
+  border-radius: 0.28em;
+  /* Outline plus soft glow: legible over a bright scene. */
+  text-shadow:
+    -0.03em -0.03em 0 rgba(0, 0, 0, 0.95),
+    0.03em -0.03em 0 rgba(0, 0, 0, 0.95),
+    -0.03em 0.03em 0 rgba(0, 0, 0, 0.95),
+    0.03em 0.03em 0 rgba(0, 0, 0, 0.95),
+    0 0.12em 0.3em rgba(0, 0, 0, 0.95);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .detail__request {

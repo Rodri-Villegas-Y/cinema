@@ -4,6 +4,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { ApiError, api, subtitleUrl, type SubtitleTrack } from '../lib/api';
@@ -22,11 +23,18 @@ import {
   CONTROLS_HIDE_AFTER_MS,
   controlsVisible,
 } from '../lib/controls-visibility';
+import { paintActiveCues } from '../lib/cues';
 import {
   choosePlayerMode,
   detectBrowserCapabilities,
   type PlaybackCapabilities,
 } from '../lib/playback';
+import {
+  pictureRect,
+  subtitleBottom,
+  subtitleMaxWidth,
+  type Size,
+} from '../lib/picture-rect';
 import {
   barFractions,
   skipTime,
@@ -36,10 +44,10 @@ import {
 import { formatDuration, formatTime } from '../lib/time-format';
 import {
   chooseTrack,
+  overlayTrackModes,
   readSubtitleLanguage,
   saveSubtitleLanguage,
   shiftOffset,
-  subtitleModes,
   subtitleStore,
 } from '../lib/subtitles';
 import { navigate } from '../lib/use-route';
@@ -147,6 +155,11 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const volumeRef = useRef<HTMLDivElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const cuesBoxRef = useRef<HTMLDivElement | null>(null);
+  const cueTrackRef = useRef<HTMLTrackElement | null>(null);
+  /** Latest paint callback, so a track `load` can refresh the overlay. */
+  const paintCuesRef = useRef<() => void>(() => undefined);
   const volumeDraggingRef = useRef(false);
   const lastActivityRef = useRef(0);
 
@@ -167,6 +180,12 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [pointerOverControls, setPointerOverControls] = useState(false);
   const [lastActivityMs, setLastActivityMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Geometry for the cue overlay: the stage box, the video's own pixel size
+  // and the height of the control bar (T10d).
+  const [stageSize, setStageSize] = useState<Size>({ width: 0, height: 0 });
+  const [videoSize, setVideoSize] = useState<Size>({ width: 0, height: 0 });
+  const [controlsHeight, setControlsHeight] = useState(0);
 
   // Subtitles (T10): the track list comes from the backend, the choice is
   // local and remembered, and the offset lives on the server.
@@ -309,6 +328,9 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           return;
         }
         hls = new Hls({ enableWorker: true });
+        // We paint cues ourselves: hls.js can create text tracks of its own and
+        // must never select one of them to be rendered natively.
+        hls.subtitleDisplay = false;
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (!alive) return;
           setStatus({ state: 'ready' });
@@ -389,23 +411,123 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     saveSubtitleLanguage(subtitleStore(), track ? track.language : null);
   }, [subtitles, subtitleTrackId, subtitlesLoaded]);
 
-  /** Exactly the selected `<track>` is `showing`; everything else is off. */
-  const applySubtitleModes = useCallback(() => {
+  /**
+   * Nothing is ever painted by the browser: our own `<track>` stays `hidden`
+   * (its cues still load and `activeCues` still updates, `cuechange` still
+   * fires) and every other text track — including the ones hls.js may add — is
+   * `disabled`. That is what makes “Off” really show nothing and keeps a
+   * second subtitle off the picture.
+   */
+  const applySubtitleModes = useCallback((): TextTrack | null => {
     const video = videoRef.current;
-    if (!video) return;
-    const ids = selectedTrack ? [selectedTrack.id] : [];
-    const modes = subtitleModes(ids, selectedTrack ? selectedTrack.id : null);
-    const list = video.textTracks;
-    for (let index = 0; index < list.length; index += 1) {
-      list[index].mode = modes[index] ?? 'disabled';
-    }
-  }, [selectedTrack]);
+    const trackElement = cueTrackRef.current;
+    const own = trackElement ? trackElement.track : null;
 
-  // Runs on selection, on offset change (a new `<track>` element) and when the
-  // stream starts, because hls.js attaching media resets the tracks.
+    if (video) {
+      const list = video.textTracks;
+      let ownIndex: number | null = null;
+      for (let index = 0; index < list.length; index += 1) {
+        if (own && list[index] === own) ownIndex = index;
+      }
+      const modes = overlayTrackModes(list.length, ownIndex);
+      for (let index = 0; index < list.length; index += 1) {
+        list[index].mode = modes[index];
+      }
+    }
+    // Defensive: covers a browser that has not listed the new element yet.
+    if (own) own.mode = 'hidden';
+    return own;
+  }, []);
+
+  // Runs on selection, on offset change (a new `<track>` element), when the
+  // stream starts (hls.js attaching media resets the tracks) and when the
+  // element finished loading — the cues are painted by our own overlay.
   useEffect(() => {
-    applySubtitleModes();
-  }, [applySubtitleModes, status.state]);
+    const own = applySubtitleModes();
+    const box = cuesBoxRef.current;
+    paintCuesRef.current = () => undefined;
+    if (!box) return undefined;
+    box.textContent = '';
+    if (!own) return undefined;
+
+    const paint = () => paintActiveCues(box, own);
+    // `load` covers a paused offset change: the reloaded cues must show at
+    // once, without waiting for playback to resume.
+    paintCuesRef.current = paint;
+    own.addEventListener('cuechange', paint);
+    paint();
+    return () => {
+      own.removeEventListener('cuechange', paint);
+      if (paintCuesRef.current === paint) {
+        paintCuesRef.current = () => undefined;
+      }
+    };
+  }, [
+    applySubtitleModes,
+    selectedTrack?.id,
+    selectedTrack?.offsetMs,
+    status.state,
+  ]);
+
+  // Stage box and control bar height, measured: percentages of the element
+  // cannot know where the picture is, and the control bar grows on a narrow
+  // window. Tizen's Chromium has ResizeObserver; the resize listener keeps
+  // older browsers working.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return undefined;
+    const controls = controlsRef.current;
+
+    const measure = () => {
+      const box = stage.getBoundingClientRect();
+      setStageSize((previous) =>
+        previous.width === box.width && previous.height === box.height
+          ? previous
+          : { width: box.width, height: box.height },
+      );
+      if (!controls) return;
+      const height = controls.getBoundingClientRect().height;
+      setControlsHeight((previous) =>
+        previous === height ? previous : height,
+      );
+    };
+    measure();
+
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    if (controls) observer.observe(controls);
+    return () => observer.disconnect();
+  }, []);
+
+  // The video's own pixel size: it arrives with `loadedmetadata`, changes with
+  // a resolution switch (`resize`) and can change again in fullscreen.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+
+    const sync = () =>
+      setVideoSize((previous) =>
+        previous.width === video.videoWidth &&
+        previous.height === video.videoHeight
+          ? previous
+          : { width: video.videoWidth, height: video.videoHeight },
+      );
+    sync();
+    video.addEventListener('loadedmetadata', sync);
+    video.addEventListener('resize', sync);
+    document.addEventListener('fullscreenchange', sync);
+    document.addEventListener('webkitfullscreenchange', sync);
+    return () => {
+      video.removeEventListener('loadedmetadata', sync);
+      video.removeEventListener('resize', sync);
+      document.removeEventListener('fullscreenchange', sync);
+      document.removeEventListener('webkitfullscreenchange', sync);
+    };
+  }, []);
 
   const selectSubtitle = useCallback(
     (trackId: number | null) => {
@@ -571,6 +693,19 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const shownVolume = audio.muted ? 0 : audio.volume;
   const canPlay = status.state === 'ready';
 
+  // Where the picture really is inside the stage, and so where the cue box
+  // goes: on the picture for a letterboxed film, never in the bar under it.
+  const picture = pictureRect(stageSize, videoSize);
+  const cueStyle = {
+    bottom: `${subtitleBottom(stageSize, picture, {
+      controlsVisible: visible,
+      controlsHeight,
+    })}px`,
+    maxWidth: `${subtitleMaxWidth(picture)}px`,
+    // Only the type scale stays in CSS, so it follows the root font size.
+    '--cue-picture-height': `${picture.height}px`,
+  } as CSSProperties;
+
   return (
     <div className="page player">
       <header className="pagehead">
@@ -630,11 +765,14 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         >
           {selectedTrack && (
             <track
+              ref={cueTrackRef}
               // A new key + src force the browser to reload the cues once the
               // backend applied the new offset.
               key={`${selectedTrack.id}:${selectedTrack.offsetMs}`}
               kind="subtitles"
-              default
+              // Deliberately *not* `default`: the browser must never paint the
+              // cues, the effect above keeps this track `hidden` and the
+              // overlay below draws them.
               srcLang={selectedTrack.language}
               label={selectedTrack.label}
               src={subtitleUrl(
@@ -642,7 +780,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
                 selectedTrack.id,
                 selectedTrack.offsetMs,
               )}
-              onLoad={applySubtitleModes}
+              onLoad={() => paintCuesRef.current()}
             />
           )}
         </video>
@@ -652,6 +790,11 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           <div className="player__spinner" role="status" aria-label="Buffering">
             <span className="player__spinner-ring" aria-hidden="true" />
           </div>
+        )}
+
+        {/* Cues are ours (T10d): filled from the track's `cuechange`. */}
+        {selectedTrack && (
+          <div ref={cuesBoxRef} className="player__cues" style={cueStyle} />
         )}
 
         <div
@@ -681,6 +824,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           )}
 
           <div
+            ref={controlsRef}
             className="player__controls"
             onPointerEnter={() => setPointerOverControls(true)}
             onPointerLeave={() => setPointerOverControls(false)}

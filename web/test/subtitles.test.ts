@@ -6,10 +6,10 @@ import {
   SUBTITLE_STORAGE_KEY,
   chooseTrack,
   formatOffset,
+  overlayTrackModes,
   readSubtitleLanguage,
   saveSubtitleLanguage,
   shiftOffset,
-  subtitleModes,
   subtitleStore,
   trackLabel,
   type KeyValueStore,
@@ -103,15 +103,23 @@ describe('shiftOffset', () => {
   });
 });
 
-describe('subtitleModes', () => {
-  it('shows the selected track and disables the rest', () => {
-    expect(subtitleModes([1, 2], 2)).toEqual(['disabled', 'showing']);
-    expect(subtitleModes([1], 1)).toEqual(['showing']);
+describe('overlayTrackModes', () => {
+  it('keeps the selected track hidden and disables the rest', () => {
+    // `hidden`: the cues load and `activeCues` updates, but the browser paints
+    // nothing — our overlay does the painting.
+    expect(overlayTrackModes(2, 1)).toEqual(['disabled', 'hidden']);
+    expect(overlayTrackModes(1, 0)).toEqual(['hidden']);
   });
 
   it('disables every track when subtitles are off', () => {
-    expect(subtitleModes([1, 2], null)).toEqual(['disabled', 'disabled']);
-    expect(subtitleModes([], null)).toEqual([]);
+    expect(overlayTrackModes(2, null)).toEqual(['disabled', 'disabled']);
+    expect(overlayTrackModes(0, null)).toEqual([]);
+  });
+
+  it('never hides a track that is not in the list', () => {
+    expect(overlayTrackModes(1, 3)).toEqual(['disabled']);
+    expect(overlayTrackModes(2, -1)).toEqual(['disabled', 'disabled']);
+    expect(overlayTrackModes(Number.NaN, 0)).toEqual([]);
   });
 });
 

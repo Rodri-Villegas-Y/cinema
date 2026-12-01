@@ -110,15 +110,25 @@ export function shiftOffset(offsetMs: number, deltaMs: number): number {
 }
 
 /**
- * `mode` for every `<track>` element in DOM order: exactly one is `showing`
- * (the selected one), the rest are `disabled` — including all of them when
- * subtitles are off.
+ * `mode` for every text track the video exposes, in `video.textTracks` order:
+ * exactly one is `hidden` — the one we paint in the overlay ourselves, whose
+ * cues still load but are never drawn by the browser — and all the rest are
+ * `disabled`, including all of them when subtitles are off.
+ *
+ * `disabled` matters beyond our own track: hls.js can add text tracks of its
+ * own, and any of them set to `showing` would paint a second subtitle over the
+ * picture (the user's report: “me visualiza 2 subtitulos”, L26).
  */
-export function subtitleModes(
-  trackIds: readonly number[],
-  selectedTrackId: number | null,
+export function overlayTrackModes(
+  trackCount: number,
+  selectedIndex: number | null,
 ): TextTrackMode[] {
-  return trackIds.map((id) =>
-    selectedTrackId !== null && id === selectedTrackId ? 'showing' : 'disabled',
-  );
+  const count = Number.isFinite(trackCount)
+    ? Math.max(0, Math.trunc(trackCount))
+    : 0;
+  const modes: TextTrackMode[] = [];
+  for (let index = 0; index < count; index += 1) {
+    modes.push(index === selectedIndex ? 'hidden' : 'disabled');
+  }
+  return modes;
 }
