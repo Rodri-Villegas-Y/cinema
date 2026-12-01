@@ -182,3 +182,167 @@ describe('ensureStreamingSettings', () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe('playbackInfo', () => {
+  const SOURCE = {
+    TranscodingUrl: '/videos/jf1/master.m3u8?DeviceId=tv1',
+    DirectStreamUrl: '/videos/jf1/stream?static=true',
+    Container: 'mov,mp4,m4a,3gp,3g2,mj2',
+    Id: 'ms1',
+    MediaStreams: [
+      { Type: 'Video', Codec: 'h264', BitDepth: 8, Profile: 'High' },
+      { Type: 'Audio', Codec: 'aac' },
+    ],
+  };
+
+  function infoFetch(body: unknown): { calls: Call[]; fetch: JellyfinFetch } {
+    const calls: Call[] = [];
+    const fetch: JellyfinFetch = async (url, init) => {
+      calls.push({ url, init });
+      const path = new URL(url).pathname;
+      if (path === '/Users') {
+        return new Response(
+          JSON.stringify([
+            { Id: 'admin-user', Policy: { IsAdministrator: true } },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    return { calls, fetch };
+  }
+
+  it('returns the media source streams the delivery decision needs', async () => {
+    const { fetch } = infoFetch({ MediaSources: [SOURCE] });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const source = await jellyfin.playbackInfo('jf1', {});
+
+    expect(source).toMatchObject({
+      transcodingUrl: '/videos/jf1/master.m3u8?DeviceId=tv1',
+      directStreamUrl: '/videos/jf1/stream?static=true',
+      container: 'mov,mp4,m4a,3gp,3g2,mj2',
+      mediaSourceId: 'ms1',
+      videoCodec: 'h264',
+      videoBitDepth: 8,
+      videoProfile: 'High',
+      audioCodec: 'aac',
+    });
+  });
+
+  it('picks the first video and the first audio stream', async () => {
+    const { fetch } = infoFetch({
+      MediaSources: [
+        {
+          ...SOURCE,
+          MediaStreams: [
+            { Type: 'Audio', Codec: 'ac3' },
+            { Type: 'Video', Codec: 'hevc', BitDepth: 10, Profile: 'Main 10' },
+            { Type: 'Audio', Codec: 'dts' },
+            { Type: 'Video', Codec: 'mjpeg', BitDepth: 8, Profile: 'High' },
+          ],
+        },
+      ],
+    });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const source = await jellyfin.playbackInfo('jf1', {});
+
+    expect(source.videoCodec).toBe('hevc');
+    expect(source.videoBitDepth).toBe(10);
+    expect(source.videoProfile).toBe('Main 10');
+    expect(source.audioCodec).toBe('ac3');
+  });
+
+  it('survives a payload without media streams', async () => {
+    const { fetch } = infoFetch({ MediaSources: [{ Container: 'mkv' }] });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const source = await jellyfin.playbackInfo('jf1', {});
+
+    expect(source).toMatchObject({
+      container: 'mkv',
+      mediaSourceId: '',
+      videoCodec: '',
+      videoBitDepth: 0,
+      videoProfile: '',
+      audioCodec: '',
+    });
+  });
+});
+
+describe('openStaticStream', () => {
+  const BYTES = new Uint8Array([1, 2, 3]);
+
+  function streamFetch(): { calls: Call[]; fetch: JellyfinFetch } {
+    const calls: Call[] = [];
+    const fetch: JellyfinFetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(BYTES, {
+        status: 206,
+        headers: { 'content-range': 'bytes 0-2/3' },
+      });
+    };
+    return { calls, fetch };
+  }
+
+  it('GETs the static stream with auth, mediaSourceId and Range', async () => {
+    const { calls, fetch } = streamFetch();
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+    const controller = new AbortController();
+
+    const res = await jellyfin.openStaticStream('jf1', 'ms1', {
+      range: 'bytes=0-2',
+      signal: controller.signal,
+    });
+
+    expect(res.status).toBe(206);
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0].url);
+    expect(url.origin + url.pathname).toBe(
+      'http://jellyfin.test:8096/Videos/jf1/stream',
+    );
+    expect(url.searchParams.get('static')).toBe('true');
+    expect(url.searchParams.get('mediaSourceId')).toBe('ms1');
+    // Jellyfin 12 rejects ?api_key=: the key travels only in the header.
+    expect(url.searchParams.get('api_key')).toBeNull();
+    expect(authHeaders(calls[0])).toEqual({
+      Authorization: `MediaBrowser Token="${KEY}"`,
+      Range: 'bytes=0-2',
+    });
+    expect(calls[0].init?.signal).toBe(controller.signal);
+  });
+
+  it('omits Range and the signal when they are not given', async () => {
+    const { calls, fetch } = streamFetch();
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await jellyfin.openStaticStream('jf1', 'ms1');
+
+    expect(authHeaders(calls[0])).toEqual({
+      Authorization: `MediaBrowser Token="${KEY}"`,
+    });
+    expect(calls[0].init?.signal).toBeUndefined();
+  });
+
+  it('returns the upstream status untouched for the caller to map', async () => {
+    const fetch: JellyfinFetch = async () =>
+      new Response(null, { status: 416 });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(
+      jellyfin.openStaticStream('jf1', 'ms1'),
+    ).resolves.toMatchObject({ status: 416 });
+  });
+
+  it('throws JellyfinUnavailableError without an API key', async () => {
+    const { calls, fetch } = streamFetch();
+    const jellyfin = createJellyfin({ baseUrl: BASE, fetch });
+
+    await expect(
+      jellyfin.openStaticStream('jf1', 'ms1'),
+    ).rejects.toBeInstanceOf(JellyfinUnavailableError);
+    expect(calls).toHaveLength(0);
+  });
+});

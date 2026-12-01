@@ -7,7 +7,7 @@
  * and never sees a token.
  */
 
-import type { PlaybackCapabilities } from './playback';
+import type { PlaybackCapabilities, PlaybackDelivery } from './playback';
 import { expireSession } from './session';
 
 export interface Genre {
@@ -132,7 +132,13 @@ export interface DownloadAccepted {
 }
 
 export interface PlaybackStream {
+  /** Same-origin URL: a `/api/playback/.../file` direct stream or HLS. */
   streamUrl: string;
+  /**
+   * `direct` = the original file over HTTP Range (`<video src>`); `hls` =
+   * Jellyfin's HLS through hls.js or the element's native HLS (T9d).
+   */
+  delivery: PlaybackDelivery;
 }
 
 /** One subtitle track of an item, as the backend lists it. */

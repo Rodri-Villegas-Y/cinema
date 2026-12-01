@@ -1,12 +1,18 @@
 /**
- * Playback service — Jellyfin negotiation and the same-origin HLS proxy.
+ * Playback service — Jellyfin negotiation, the same-origin HLS proxy and the
+ * direct (progressive) file stream.
  *
  * The browser reports what it can play (`capabilities`), the service turns
  * that into a Jellyfin DeviceProfile, asks `PlaybackInfo` what to stream and
  * hands the player a `/api/playback/...` URL. The proxy forwards to Jellyfin
- * with the API key appended server-side, so neither the key nor the Jellyfin
- * host ever reaches the client (see docs/ARCHITECTURE.md, "Playback
- * service").
+ * with the API key server-side, so neither the key nor the Jellyfin host ever
+ * reaches the client (see docs/ARCHITECTURE.md, "Playback service").
+ *
+ * A file the browser can play as it is (MP4/M4V H.264/AAC, `chooseDelivery`)
+ * is served as the ORIGINAL file with HTTP Range: `video.currentTime` is then
+ * the file's own time, so subtitles line up by definition and a seek costs one
+ * Range request instead of an HLS re-base (T9d, L32/L33). HLS stays for
+ * everything else — the path T9 built.
  */
 
 import type { DeviceProfile, Jellyfin } from './jellyfin.js';
@@ -29,9 +35,33 @@ export interface PlaybackCapabilities {
   ac3?: boolean;
 }
 
-/** A started playback: the URL the player loads with hls.js. */
+/** How the player is fed: the original file, or Jellyfin's HLS. */
+export type Delivery = 'direct' | 'hls';
+
+/** A started playback: the URL the player loads and how to play it. */
 export interface PlaybackStream {
   streamUrl: string;
+  /**
+   * `direct` = progressive original file (`<video src>`, HTTP Range); `hls` =
+   * hls.js/native HLS through the proxy. Same-origin either way.
+   */
+  delivery: Delivery;
+}
+
+/** The `MediaSources[0]` facts the delivery decision reads. */
+export interface DeliverySource {
+  /** Jellyfin `Container`, e.g. `"mov,mp4,m4a,3gp,3g2,mj2"` or `"mkv"`. */
+  container: string;
+  /** `MediaSources[0].Id`; a static stream cannot be opened without it. */
+  mediaSourceId: string;
+  /** Codec of the default video stream (`h264`, `hevc`, …). */
+  videoCodec: string;
+  /** Bit depth of the default video stream (0 = unknown). */
+  videoBitDepth: number;
+  /** Profile of the default video stream (`High`, `High 10`, …). */
+  videoProfile: string;
+  /** Codec of the default audio stream (`aac`, `ac3`, `dts`, …). */
+  audioCodec: string;
 }
 
 /** One proxied upstream answer, ready to be sent to the browser. */
@@ -70,6 +100,68 @@ export interface Playback {
   ): Promise<PlaybackStream>;
   /** Forward one proxied request (playlist or segment) to Jellyfin. */
   proxy(itemId: number, rest: string, query: string): Promise<ProxiedStream>;
+  /**
+   * The original file of a direct-delivery item, with the browser's `Range`
+   * forwarded. `signal` aborts the upstream request when the client goes away.
+   */
+  openFile(
+    itemId: number,
+    range?: string,
+    signal?: AbortSignal,
+  ): Promise<ProxiedStream>;
+}
+
+/** Containers the browser plays as they are (ffmpeg's MP4 format aliases). */
+const DIRECT_CONTAINERS = new Set(['mp4', 'm4v', 'mov']);
+/** Audio codecs every browser target plays from an MP4. */
+const DIRECT_AUDIO = new Set(['aac', 'mp3']);
+/** Audio codecs that are only direct when the browser claims them. */
+const CLAIMED_AUDIO = new Set(['ac3', 'eac3']);
+
+/**
+ * Direct play or HLS for one Jellyfin media source (T9d).
+ *
+ * The user's library is MP4 H.264/AAC (YTS), which the TV browser plays
+ * natively. Streaming that as the original file makes `currentTime` the file's
+ * own time — subtitles align by definition and a seek is one Range request —
+ * whereas Jellyfin's MP4 stream copy drifted from its 6 s playlist and made
+ * hls.js re-base the timeline by large, changing offsets after seeks (L32).
+ *
+ * Everything this function cannot vouch for goes to HLS, where Jellyfin remuxes
+ * or transcodes (and where MKV gets accurate playlists from Matroska cues):
+ * a container the browser cannot demux, a codec it may not decode, and the
+ * H.264 High 10 profile (Hi10P) that cameras and TVs commonly refuse.
+ */
+export function chooseDelivery(
+  source: DeliverySource,
+  capabilities: PlaybackCapabilities = {},
+): Delivery {
+  const containers = source.container
+    .toLowerCase()
+    .split(',')
+    .map((token) => token.trim());
+  if (!containers.some((token) => DIRECT_CONTAINERS.has(token))) return 'hls';
+  // Without a media source id the static stream URL cannot be built.
+  if (!source.mediaSourceId.trim()) return 'hls';
+
+  const video = source.videoCodec.trim().toLowerCase();
+  const videoProfile = source.videoProfile.trim().toLowerCase();
+  if (video === 'h264') {
+    // Hi10P: many decoders claim H.264 and then fail on 10-bit.
+    if (source.videoBitDepth > 8) return 'hls';
+    if (videoProfile.includes('10')) return 'hls';
+  } else if (video === 'hevc') {
+    // HEVC Main10 is fine when the browser reports HEVC at all (Tizen does).
+    if (capabilities.hevc === false) return 'hls';
+  } else {
+    // No video stream, or one no browser plays from an MP4 (VP9, AV1…).
+    return 'hls';
+  }
+
+  const audio = source.audioCodec.trim().toLowerCase();
+  if (DIRECT_AUDIO.has(audio)) return 'direct';
+  if (CLAIMED_AUDIO.has(audio) && capabilities.ac3 !== false) return 'direct';
+  return 'hls';
 }
 
 /** Audio codecs the profile allows. DTS/TrueHD are never listed. */
@@ -280,6 +372,8 @@ export function createPlayback(options: PlaybackOptions): Playback {
   const { library, jellyfin } = options;
   /** `items.id → Jellyfin item id`, so segments never re-search Jellyfin. */
   const jellyfinIds = new Map<number, string>();
+  /** `items.id → Jellyfin media source`, remembered from the negotiation. */
+  const mediaSources = new Map<number, { itemId: string; sourceId: string }>();
 
   async function jellyfinItemId(itemId: number): Promise<string> {
     const item = library.get(itemId);
@@ -295,6 +389,26 @@ export function createPlayback(options: PlaybackOptions): Playback {
     }
     jellyfinIds.set(itemId, found.id);
     return found.id;
+  }
+
+  /**
+   * Jellyfin item id + media source id of a direct-stream item. Normally the
+   * negotiation cached them; a `/file` request that arrives without a warm
+   * cache (a reload on that URL) asks Jellyfin once more.
+   */
+  async function staticSource(
+    itemId: number,
+  ): Promise<{ itemId: string; sourceId: string }> {
+    const cached = mediaSources.get(itemId);
+    if (cached) return cached;
+    const id = await jellyfinItemId(itemId);
+    const source = await jellyfin.playbackInfo(id, buildDeviceProfile({}));
+    if (!source.mediaSourceId) {
+      throw new PlaybackError(`jellyfin has no media source for ${id}`, 404);
+    }
+    const wanted = { itemId: id, sourceId: source.mediaSourceId };
+    mediaSources.set(itemId, wanted);
+    return wanted;
   }
 
   // Best effort, once per process: a failure must never block playback.
@@ -313,21 +427,97 @@ export function createPlayback(options: PlaybackOptions): Playback {
     }
   }
 
+  /** Headers the browser needs from a static stream, and nothing else. */
+  function staticHeaders(response: Response): Record<string, string> {
+    const headers: Record<string, string> = {};
+    const contentType = response.headers.get('content-type');
+    if (contentType) headers['content-type'] = contentType;
+    for (const name of [
+      'content-length',
+      'content-range',
+      'accept-ranges',
+      'last-modified',
+      'etag',
+    ]) {
+      const value = response.headers.get(name);
+      if (value) headers[name] = value;
+    }
+    return headers;
+  }
+
   return {
     async getStream(itemId, capabilities = {}) {
-      await ensureSettings();
       const id = await jellyfinItemId(itemId);
       const source = await jellyfin.playbackInfo(
         id,
         buildDeviceProfile(capabilities),
       );
+
+      if (chooseDelivery(source, capabilities) === 'direct') {
+        // The original file, same origin, no Jellyfin host and no key: the
+        // player only needs a `<video src>` (T9d).
+        mediaSources.set(itemId, {
+          itemId: id,
+          sourceId: source.mediaSourceId,
+        });
+        return {
+          streamUrl: `${PROXY_PREFIX}/${itemId}/file`,
+          delivery: 'direct',
+        };
+      }
+
+      // HLS is the only path that runs ffmpeg, so the fast transcode dir is
+      // only worth negotiating for it.
+      await ensureSettings();
       // A transcode URL wins: it already carries the negotiated session.
       const raw = source.transcodingUrl.trim() || source.directStreamUrl.trim();
       if (!raw) throw new PlaybackError(`jellyfin has no stream for ${id}`);
 
       const { child, query } = parseSourceUrl(raw, jellyfin.baseUrl);
       const url = `${PROXY_PREFIX}/${itemId}/stream/${child}`;
-      return { streamUrl: query ? `${url}?${query}` : url };
+      return {
+        streamUrl: query ? `${url}?${query}` : url,
+        delivery: 'hls',
+      };
+    },
+
+    async openFile(itemId, range, signal) {
+      const media = await staticSource(itemId);
+      let response: Response;
+      try {
+        response = await jellyfin.openStaticStream(
+          media.itemId,
+          media.sourceId,
+          {
+            range,
+            signal,
+          },
+        );
+      } catch (error) {
+        // The browser went away (a seek, a closed tab): nothing to answer.
+        if (error instanceof Error && error.name === 'AbortError') {
+          throw new PlaybackError('client disconnected', 499);
+        }
+        throw error;
+      }
+
+      const status = response.status;
+      // 401 also means "wrong key", which the browser must not learn.
+      if (status === 401 || status === 404) {
+        throw new PlaybackError(`jellyfin answered ${status}`, 404);
+      }
+      // A Range Jellyfin cannot satisfy keeps its own answer and Content-Range
+      // (`bytes */total`), which is how a browser learns the real size.
+      if (status === 416) {
+        return { status, headers: staticHeaders(response), body: null };
+      }
+      if (!response.ok) {
+        throw new PlaybackError(`jellyfin answered ${status}`);
+      }
+
+      const headers = staticHeaders(response);
+      headers['content-type'] = headers['content-type'] ?? 'video/mp4';
+      return { status, headers, body: response.body };
     },
 
     async proxy(itemId, rest, query) {

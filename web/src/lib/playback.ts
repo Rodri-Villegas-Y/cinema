@@ -49,18 +49,36 @@ export function detectBrowserCapabilities(): PlaybackCapabilities {
   return detectCapabilities((type) => source.isTypeSupported(type));
 }
 
-export type PlayerMode = 'hls.js' | 'native' | 'unsupported';
+export type PlayerMode = 'direct' | 'hls.js' | 'native' | 'unsupported';
+
+/** How the backend feeds this player: original file, or Jellyfin's HLS. */
+export type PlaybackDelivery = 'direct' | 'hls';
 
 /**
  * How to feed the stream to the video element.
  *
- * hls.js needs MSE; browsers without it (older iOS/Safari) play HLS natively.
- * Neither → the screen can only say so, never pretend to play.
+ * `direct` (T9d) is the original file over HTTP Range: the element alone plays
+ * it, so hls.js must not be involved at all. For HLS, hls.js needs MSE and
+ * browsers without it (older iOS/Safari) play HLS natively. Neither → the
+ * screen can only say so, never pretend to play.
  */
 export function choosePlayerMode(options: {
+  delivery: PlaybackDelivery;
   hlsSupported: boolean;
   nativeHls: boolean;
 }): PlayerMode {
+  if (options.delivery === 'direct') return 'direct';
   if (options.hlsSupported) return 'hls.js';
   return options.nativeHls ? 'native' : 'unsupported';
+}
+
+/**
+ * The cue shift a delivery mode forces (`null` = let the timeline map decide).
+ *
+ * A direct stream IS the original file, so `currentTime` is the file's own time
+ * and no shift can ever apply (T9d, L33). HLS keeps the T10f mapping: hls.js
+ * re-bases the media timeline after a seek.
+ */
+export function deliveryShift(delivery: PlaybackDelivery): number | null {
+  return delivery === 'direct' ? 0 : null;
 }

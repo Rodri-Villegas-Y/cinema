@@ -1,11 +1,10 @@
 /**
  * Jellyfin API client — library refresh, item lookup, playback negotiation
- * and the raw media GET the HLS proxy streams through.
+ * and the raw media GETs the proxy streams through.
  *
- * Jellyfin authenticates with an API key sent both as the classic
- * `MediaBrowser` authorization header and as `X-Emby-Token` (either is
- * accepted; sending both is harmless). Media URLs additionally carry
- * `api_key`, which `openVideo` appends so no caller has to handle the key.
+ * Jellyfin 12 authenticates with the API key in the `MediaBrowser`
+ * authorization header only (`?api_key=` is rejected with 401), so every
+ * request here carries that header and no URL ever contains the key.
  *
  * `fetch` is injectable so tests never need a live Jellyfin.
  */
@@ -44,6 +43,21 @@ export interface PlaybackSource {
   transcodingUrl: string;
   /** Relative direct stream URL, e.g. `/videos/{id}/stream?...`. */
   directStreamUrl: string;
+  /**
+   * `MediaSources[0].Container`, e.g. `"mov,mp4,m4a,3gp,3g2,mj2"` for an MP4
+   * or `"mkv"`.
+   */
+  container: string;
+  /** `MediaSources[0].Id`: the media source a static stream must name. */
+  mediaSourceId: string;
+  /** Codec of the first video stream (`h264`, `hevc`, …); `''` if none. */
+  videoCodec: string;
+  /** Bit depth of the first video stream; `0` when Jellyfin does not say. */
+  videoBitDepth: number;
+  /** Profile of the first video stream (`High`, `Main 10`, …); `''` if none. */
+  videoProfile: string;
+  /** Codec of the first audio stream (`aac`, `ac3`, `dts`, …); `''` if none. */
+  audioCodec: string;
 }
 
 /** Non-2xx answer from Jellyfin; `status` is its HTTP status. */
@@ -112,6 +126,20 @@ export interface Jellyfin {
    * body is streamed by the caller.
    */
   openVideo(itemId: string, child: string, query: string): Promise<Response>;
+  /**
+   * The original file as it sits on disk: `GET /Videos/{id}/stream` with
+   * `static=true`, the media source id and the browser's own `Range` header,
+   * so Jellyfin answers 206 with just those bytes. Used for direct playback
+   * (T9d): no ffmpeg, so the media timeline is the file's own.
+   *
+   * The upstream status comes back untouched (200/206/416/…) for the caller
+   * to map, and `signal` aborts the request when the browser disconnects.
+   */
+  openStaticStream(
+    itemId: string,
+    mediaSourceId: string,
+    options?: { range?: string; signal?: AbortSignal },
+  ): Promise<Response>;
 }
 
 type Json = Record<string, unknown>;
@@ -122,6 +150,26 @@ function asRecord(value: unknown): Json {
 
 function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
+}
+
+function asNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/** `MediaStream.Type` as a lower-case name, tolerating the numeric enum. */
+function streamType(stream: Json): string {
+  const raw = stream.Type ?? stream.type;
+  if (raw === 0) return 'video';
+  if (raw === 1) return 'audio';
+  return asString(raw).toLowerCase();
+}
+
+/** The first stream of `kind` (`video`, `audio`, …); `{}` when there is none. */
+function firstStream(source: Json, kind: string): Json {
+  const streams = Array.isArray(source.MediaStreams)
+    ? source.MediaStreams.map(asRecord)
+    : [];
+  return streams.find((stream) => streamType(stream) === kind) ?? {};
 }
 
 /** `ProviderIds.Tmdb`, tolerating an absent or lower-cased payload key. */
@@ -256,6 +304,10 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       const body = asRecord(await res.json());
       const sources = Array.isArray(body.MediaSources) ? body.MediaSources : [];
       const source = asRecord(sources[0]);
+      // The delivery decision (direct file vs HLS) needs the container and the
+      // default streams, so they come back with the URLs (T9d).
+      const video = firstStream(source, 'video');
+      const audio = firstStream(source, 'audio');
       return {
         transcodingUrl: asString(
           source.TranscodingUrl ?? source.transcodingUrl,
@@ -263,6 +315,12 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
         directStreamUrl: asString(
           source.DirectStreamUrl ?? source.directStreamUrl,
         ),
+        container: asString(source.Container ?? source.container),
+        mediaSourceId: asString(source.Id ?? source.id),
+        videoCodec: asString(video.Codec ?? video.codec),
+        videoBitDepth: asNumber(video.BitDepth ?? video.bitDepth),
+        videoProfile: asString(video.Profile ?? video.profile),
+        audioCodec: asString(audio.Codec ?? audio.codec),
       };
     },
 
@@ -275,6 +333,23 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       const search = query ? `?${query}` : '';
       const path = `/videos/${encodeURIComponent(itemId)}/${child}${search}`;
       return doFetch(`${baseUrl}${path}`, { headers: headers() });
+    },
+
+    async openStaticStream(itemId, mediaSourceId, options = {}) {
+      if (!apiKey) throw new JellyfinUnavailableError();
+      const query = new URLSearchParams({ static: 'true' });
+      if (mediaSourceId) query.set('mediaSourceId', mediaSourceId);
+      const initWith: RequestInit = {
+        headers: {
+          ...headers(),
+          ...(options.range ? { Range: options.range } : {}),
+        },
+      };
+      if (options.signal) initWith.signal = options.signal;
+      // The original file, byte for byte: no transcode session, no api_key
+      // in the query (Jellyfin 12 rejects it).
+      const path = `/Videos/${encodeURIComponent(itemId)}/stream`;
+      return doFetch(`${baseUrl}${path}?${query.toString()}`, initWith);
     },
   };
 }

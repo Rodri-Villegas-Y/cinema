@@ -26,8 +26,11 @@ import {
 import { paintCues } from '../lib/cues';
 import {
   choosePlayerMode,
+  deliveryShift,
   detectBrowserCapabilities,
   type PlaybackCapabilities,
+  type PlaybackDelivery,
+  type PlayerMode,
 } from '../lib/playback';
 import {
   pictureRect,
@@ -165,10 +168,13 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
    * hls.js re-bases the media timeline after a seek (it sets
    * `timestampOffset = -initPTS / timescale`), so `currentTime` is the file's
    * time minus that shift. This map answers the shift per buffered range (L32).
+   * It stays empty for a direct stream, whose timeline IS the file's (T9d).
    */
   const timelineRef = useRef(createTimelineMap());
   /** The shift hls.js is applying to the fragments it appends right now. */
   const currentShiftRef = useRef(0);
+  /** `direct` or `hls`, as the backend negotiated it (T9d). */
+  const deliveryRef = useRef<PlaybackDelivery | null>(null);
   /** The parsed cues of the selected track, in the subtitle file's time. */
   const parsedCuesRef = useRef<readonly Cue[]>(NO_CUES);
   /** What the overlay shows now, so an unchanged frame costs nothing. */
@@ -335,16 +341,20 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   /**
    * Paint the cues that belong to the current frame.
    *
-   * `currentTime` lives on hls.js' media timeline; the cues are written in the
-   * file's time. Adding the shift of the fragment under the playhead is what
-   * keeps them together after a seek (0 while playing from the start).
+   * A direct stream is the original file, so the media time already is the
+   * file's time (shift 0 by definition, T9d). For HLS, `currentTime` lives on
+   * hls.js' media timeline and the cues are written in the file's time: adding
+   * the shift of the fragment under the playhead keeps them together after a
+   * seek (0 while playing from the start).
    */
   const paintSubtitleCues = useCallback(() => {
     const video = videoRef.current;
     const box = cuesBoxRef.current;
     if (!video || !box) return;
     const mediaTime = video.currentTime;
-    const fileTime = mediaTime + timelineRef.current.shiftAt(mediaTime);
+    const forcedShift = deliveryShift(deliveryRef.current ?? 'hls');
+    const shift = forcedShift ?? timelineRef.current.shiftAt(mediaTime);
+    const fileTime = mediaTime + shift;
     const active = activeCuesAt(parsedCuesRef.current, fileTime);
     const signature = cueSignature(active);
     if (signature === paintedSignatureRef.current) return;
@@ -374,23 +384,15 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
 
     let alive = true;
     let hls: Hls | null = null;
+    /** How the element ended up being fed, so cleanup knows what to undo. */
+    let mode: PlayerMode = 'unsupported';
+    let onMediaError: (() => void) | null = null;
     // A new stream starts with no shift of its own: hls.js reports the first
-    // one with INIT_PTS_FOUND (native HLS keeps 0).
+    // one with INIT_PTS_FOUND (native HLS and direct play keep 0).
     timelineRef.current.clear();
     currentShiftRef.current = 0;
+    deliveryRef.current = null;
     setStatus({ state: 'starting' });
-
-    const mode = choosePlayerMode({
-      hlsSupported: Hls.isSupported(),
-      nativeHls: supportsNativeHls(),
-    });
-    if (mode === 'unsupported') {
-      setStatus({
-        state: 'error',
-        message: 'Playback failed — this browser cannot play HLS.',
-      });
-      return;
-    }
 
     // In-app navigation keeps the click's sticky activation, so this usually
     // starts right away; when the browser refuses, the big Play button is the
@@ -398,14 +400,44 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     const autoplay = () => void video.play().catch(() => undefined);
 
     api.startPlayback(itemId, capabilities).then(
-      ({ streamUrl }) => {
+      (stream) => {
         if (!alive) return;
-        if (mode === 'native') {
-          video.src = streamUrl;
+        mode = choosePlayerMode({
+          delivery: stream.delivery,
+          hlsSupported: Hls.isSupported(),
+          nativeHls: supportsNativeHls(),
+        });
+        deliveryRef.current = stream.delivery;
+
+        // Direct play (T9d): the original file, so `currentTime` is the file's
+        // own time and subtitles need no shift at all. hls.js is not involved.
+        if (mode === 'direct') {
+          onMediaError = () => {
+            if (!alive) return;
+            setStatus({ state: 'error', message: PLAYBACK_FAILED });
+          };
+          video.addEventListener('error', onMediaError);
+          video.src = stream.streamUrl;
           setStatus({ state: 'ready' });
           autoplay();
           return;
         }
+
+        if (mode === 'unsupported') {
+          setStatus({
+            state: 'error',
+            message: 'Playback failed — this browser cannot play HLS.',
+          });
+          return;
+        }
+
+        if (mode === 'native') {
+          video.src = stream.streamUrl;
+          setStatus({ state: 'ready' });
+          autoplay();
+          return;
+        }
+
         hls = new Hls({ enableWorker: true });
         // We paint cues ourselves: hls.js can create text tracks of its own and
         // must never select one of them to be rendered natively.
@@ -444,7 +476,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           if (!alive || !data.fatal) return;
           setStatus({ state: 'error', message: PLAYBACK_FAILED });
         });
-        hls.loadSource(streamUrl);
+        hls.loadSource(stream.streamUrl);
         hls.attachMedia(video);
       },
       (error: unknown) => {
@@ -455,7 +487,9 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     return () => {
       alive = false;
       hls?.destroy();
-      if (mode === 'native') video.removeAttribute('src');
+      if (onMediaError) video.removeEventListener('error', onMediaError);
+      // Direct and native HLS both live on the element's own `src`.
+      if (mode !== 'hls.js') video.removeAttribute('src');
     };
   }, [itemId, capabilities, disableTextTracks, paintSubtitleCues]);
 
@@ -589,17 +623,21 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   }, [paintSubtitleCues, parsedCues, selectedTrackId]);
 
   /**
-   * Debug aid (L32): what the player thinks the timing is right now, so a real
-   * browser can be checked without a remote debugger. Harmless and tiny.
+   * Debug aid (L32, T9d): what the player thinks the timing is right now, so a
+   * real browser can be checked without a remote debugger. Harmless and tiny.
    */
   useEffect(() => {
     const debug = () => {
       const video = videoRef.current;
       if (!video) return null;
       const currentTime = video.currentTime;
-      const shift = timelineRef.current.shiftAt(currentTime);
+      const delivery = deliveryRef.current ?? 'hls';
+      // A direct stream is the file itself, so the shift is always 0 there.
+      const shift =
+        deliveryShift(delivery) ?? timelineRef.current.shiftAt(currentTime);
       const fileTime = currentTime + shift;
       return {
+        delivery,
         currentTime,
         shift,
         fileTime,

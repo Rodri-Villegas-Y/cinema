@@ -1,11 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import http from 'node:http';
 import Database from 'better-sqlite3';
 import { migrate } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createJellyfin, type JellyfinFetch } from '../src/jellyfin.js';
 import { createLibrary, type LibraryStore } from '../src/library.js';
-import { buildDeviceProfile, createPlayback } from '../src/playback.js';
+import {
+  buildDeviceProfile,
+  chooseDelivery,
+  createPlayback,
+  type DeliverySource,
+  type PlaybackCapabilities,
+} from '../src/playback.js';
 import type { Jellyfin } from '../src/jellyfin.js';
 
 const JELLYFIN_BASE = 'http://jellyfin.test:8096';
@@ -19,6 +26,18 @@ const HLS_URL =
 const DIRECT_URL =
   `/videos/${JF_ITEM_ID}/stream?static=true&MediaSourceId=ms1` +
   `&api_key=${JELLYFIN_KEY}`;
+
+/** `MediaSources[0]` of a YTS-like release: MP4/H.264 8-bit/AAC. */
+const MP4_SOURCE = {
+  TranscodingUrl: HLS_URL,
+  DirectStreamUrl: DIRECT_URL,
+  Container: 'mov,mp4,m4a,3gp,3g2,mj2',
+  Id: 'ms1',
+  MediaStreams: [
+    { Type: 'Video', Codec: 'h264', BitDepth: 8, Profile: 'High' },
+    { Type: 'Audio', Codec: 'aac' },
+  ],
+};
 
 const PLAYLIST = [
   '#EXTM3U',
@@ -36,8 +55,8 @@ interface Call {
 interface Upstream {
   /** `MediaSources[0]` of the PlaybackInfo answer. */
   playback?: Record<string, unknown>;
-  /** Answer for a `/videos/...` request. */
-  media?: (url: URL) => Response;
+  /** Answer for a `/videos/...` or `/Videos/...` request. */
+  media?: (url: URL, init?: RequestInit) => Response;
 }
 
 let db: Database.Database;
@@ -79,9 +98,9 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
   if (parsed.pathname === `/Items/${JF_ITEM_ID}/PlaybackInfo`) {
     return json({ MediaSources: [upstream.playback ?? {}] });
   }
-  if (parsed.pathname.startsWith('/videos/')) {
+  if (/^\/videos\//i.test(parsed.pathname)) {
     return upstream.media
-      ? upstream.media(parsed)
+      ? upstream.media(parsed, init)
       : new Response(null, { status: 404 });
   }
   return new Response(null, { status: 404 });
@@ -112,7 +131,7 @@ function profileText(profile: Record<string, unknown>): string {
 
 function mediaCalls(): Call[] {
   return calls.filter((entry) =>
-    new URL(entry.url).pathname.startsWith('/videos/'),
+    /^\/videos\//i.test(new URL(entry.url).pathname),
   );
 }
 
@@ -492,11 +511,17 @@ describe('playback auth', () => {
       method: 'GET',
       url: `/api/playback/${itemId}/stream/master.m3u8`,
     });
+    const file = await app.inject({
+      method: 'GET',
+      url: `/api/playback/${itemId}/file`,
+    });
 
     expect(start.statusCode).toBe(401);
     expect(start.json()).toEqual({ error: 'unauthorized' });
     expect(stream.statusCode).toBe(401);
     expect(stream.json()).toEqual({ error: 'unauthorized' });
+    expect(file.statusCode).toBe(401);
+    expect(file.json()).toEqual({ error: 'unauthorized' });
     expect(calls).toHaveLength(0);
   });
 });
@@ -557,6 +582,12 @@ describe('createPlayback streaming settings', () => {
       playbackInfo: async () => ({
         transcodingUrl: '/videos/jf1/master.m3u8?PlaySessionId=p',
         directStreamUrl: '',
+        container: 'mkv',
+        mediaSourceId: 'ms1',
+        videoCodec: 'h264',
+        videoBitDepth: 8,
+        videoProfile: 'High',
+        audioCodec: 'aac',
       }),
       openVideo: async () => new Response(null, { status: 200 }),
     } as unknown as Jellyfin;
@@ -616,5 +647,378 @@ describe('createPlayback streaming settings', () => {
     await playback.getStream(id);
 
     expect(ensureCalls()).toBe(0);
+  });
+});
+
+describe('chooseDelivery (T9d)', () => {
+  /** A YTS-like release: MP4 container, H.264 8-bit, AAC. */
+  const AS_YTS: DeliverySource = {
+    container: 'mov,mp4,m4a,3gp,3g2,mj2',
+    mediaSourceId: 'ms1',
+    videoCodec: 'h264',
+    videoBitDepth: 8,
+    videoProfile: 'High',
+    audioCodec: 'aac',
+  };
+
+  interface Case {
+    name: string;
+    patch: Partial<DeliverySource>;
+    capabilities?: PlaybackCapabilities;
+    expected: 'direct' | 'hls';
+  }
+
+  const cases: Case[] = [
+    { name: 'YTS-like MP4 H.264 8-bit AAC', patch: {}, expected: 'direct' },
+    { name: 'container mp4', patch: { container: 'mp4' }, expected: 'direct' },
+    { name: 'container m4v', patch: { container: 'm4v' }, expected: 'direct' },
+    { name: 'container mov', patch: { container: 'mov' }, expected: 'direct' },
+    { name: 'container mkv', patch: { container: 'mkv' }, expected: 'hls' },
+    { name: 'container empty', patch: { container: '' }, expected: 'hls' },
+    {
+      name: 'no media source id',
+      patch: { mediaSourceId: '' },
+      expected: 'hls',
+    },
+    {
+      name: 'no video stream',
+      patch: { videoCodec: '' },
+      expected: 'hls',
+    },
+    {
+      name: 'VP9 video',
+      patch: { videoCodec: 'vp9' },
+      expected: 'hls',
+    },
+    {
+      name: 'HEVC while the browser may play it',
+      patch: { videoCodec: 'hevc' },
+      expected: 'direct',
+    },
+    {
+      name: 'HEVC when the browser claims it',
+      patch: { videoCodec: 'hevc' },
+      capabilities: { hevc: true },
+      expected: 'direct',
+    },
+    {
+      name: 'HEVC when the browser cannot play it',
+      patch: { videoCodec: 'hevc' },
+      capabilities: { hevc: false },
+      expected: 'hls',
+    },
+    {
+      name: 'H.264 10-bit (Hi10P) bit depth',
+      patch: { videoBitDepth: 10 },
+      expected: 'hls',
+    },
+    {
+      name: 'H.264 High 10 profile',
+      patch: { videoProfile: 'High 10' },
+      expected: 'hls',
+    },
+    {
+      name: 'H.264 with an unknown bit depth',
+      patch: { videoBitDepth: 0 },
+      expected: 'direct',
+    },
+    { name: 'audio dts', patch: { audioCodec: 'dts' }, expected: 'hls' },
+    {
+      name: 'audio truehd',
+      patch: { audioCodec: 'truehd' },
+      expected: 'hls',
+    },
+    { name: 'audio mp3', patch: { audioCodec: 'mp3' }, expected: 'direct' },
+    {
+      name: 'audio ac3 while the browser may play it',
+      patch: { audioCodec: 'ac3' },
+      expected: 'direct',
+    },
+    {
+      name: 'audio ac3 when the browser claims it',
+      patch: { audioCodec: 'ac3' },
+      capabilities: { ac3: true },
+      expected: 'direct',
+    },
+    {
+      name: 'audio ac3 when the browser cannot play it',
+      patch: { audioCodec: 'ac3' },
+      capabilities: { ac3: false },
+      expected: 'hls',
+    },
+    {
+      name: 'audio eac3 when the browser cannot play it',
+      patch: { audioCodec: 'eac3' },
+      capabilities: { ac3: false },
+      expected: 'hls',
+    },
+  ];
+
+  for (const testCase of cases) {
+    it(`answers ${testCase.expected} for ${testCase.name}`, () => {
+      const source: DeliverySource = { ...AS_YTS, ...testCase.patch };
+      expect(chooseDelivery(source, testCase.capabilities)).toBe(
+        testCase.expected,
+      );
+    });
+  }
+
+  it('defaults every capability to supported', () => {
+    expect(chooseDelivery(AS_YTS)).toBe('direct');
+  });
+});
+
+describe('POST /api/playback/:itemId/start delivery (T9d)', () => {
+  it('sends a browser-compatible MP4 to the original file with Range', async () => {
+    upstream.playback = MP4_SOURCE;
+
+    const { status, streamUrl, raw } = await startStream();
+
+    expect(status).toBe(200);
+    expect(streamUrl).toBe(`/api/playback/${itemId}/file`);
+    expect(JSON.parse(raw)).toEqual({
+      streamUrl: `/api/playback/${itemId}/file`,
+      delivery: 'direct',
+    });
+    for (const leaked of ['jellyfin.test', 'api_key', JELLYFIN_KEY]) {
+      expect(raw).not.toContain(leaked);
+    }
+  });
+
+  it('keeps HLS for a container the browser cannot play', async () => {
+    upstream.playback = {
+      ...MP4_SOURCE,
+      Container: 'mkv',
+      MediaStreams: [
+        { Type: 'Video', Codec: 'h264', BitDepth: 8, Profile: 'High' },
+        { Type: 'Audio', Codec: 'dts' },
+      ],
+    };
+
+    const { status, streamUrl, raw } = await startStream();
+
+    expect(status).toBe(200);
+    expect(streamUrl).toContain(`/api/playback/${itemId}/stream`);
+    expect(JSON.parse(raw).delivery).toBe('hls');
+  });
+
+  it('keeps HLS for HEVC when the browser reports no HEVC', async () => {
+    upstream.playback = {
+      ...MP4_SOURCE,
+      MediaStreams: [
+        { Type: 'Video', Codec: 'hevc', BitDepth: 10, Profile: 'Main 10' },
+        { Type: 'Audio', Codec: 'eac3' },
+      ],
+    };
+
+    const { raw } = await startStream({
+      capabilities: { hevc: false, ac3: false },
+    });
+
+    expect(JSON.parse(raw).delivery).toBe('hls');
+  });
+});
+
+describe('GET /api/playback/:itemId/file (T9d)', () => {
+  /** Bytes the fake Jellyfin serves for a static stream request. */
+  const BYTES = new Uint8Array([
+    0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70,
+  ]);
+
+  /** Static-stream answer for a partial request (206) by default. */
+  function staticAnswer(
+    status = 206,
+    headers: Record<string, string> = {
+      'content-type': 'video/mp4',
+      'content-length': String(BYTES.length),
+      'content-range': 'bytes 0-7/1000',
+      'accept-ranges': 'bytes',
+      'last-modified': 'Wed, 21 Oct 2015 07:28:00 GMT',
+      etag: '"deadbeef"',
+    },
+  ): void {
+    upstream.playback = MP4_SOURCE;
+    upstream.media = () => new Response(BYTES, { status, headers });
+  }
+
+  async function getFile(
+    method: 'GET' | 'HEAD' = 'GET',
+    range?: string,
+  ): Promise<{
+    status: number;
+    headers: Record<string, unknown>;
+    body: string;
+    bytes: number[];
+    headersText: string;
+  }> {
+    const res = await app.inject({
+      method,
+      url: `/api/playback/${itemId}/file`,
+      headers: {
+        cookie: `cinema_session=${cookie}`,
+        ...(range ? { range } : {}),
+      },
+    });
+    return {
+      status: res.statusCode,
+      headers: res.headers,
+      body: res.body,
+      bytes: Array.from(res.rawPayload),
+      headersText: JSON.stringify(res.headers),
+    };
+  }
+
+  it('forwards Range to Jellyfin and passes 206 + Content-Range back', async () => {
+    staticAnswer();
+
+    const result = await getFile('GET', 'bytes=0-7');
+
+    expect(result.status).toBe(206);
+    expect(result.headers['content-type']).toBe('video/mp4');
+    expect(result.headers['content-length']).toBe(String(BYTES.length));
+    expect(result.headers['content-range']).toBe('bytes 0-7/1000');
+    expect(result.headers['accept-ranges']).toBe('bytes');
+    expect(result.headers['last-modified']).toBe(
+      'Wed, 21 Oct 2015 07:28:00 GMT',
+    );
+    expect(result.headers.etag).toBe('"deadbeef"');
+    expect(result.bytes).toEqual(Array.from(BYTES));
+
+    const upstreamCall = mediaCalls()[0];
+    const upstreamUrl = new URL(upstreamCall.url);
+    expect(upstreamUrl.pathname).toBe(`/Videos/${JF_ITEM_ID}/stream`);
+    expect(upstreamUrl.searchParams.get('static')).toBe('true');
+    expect(upstreamUrl.searchParams.get('mediaSourceId')).toBe('ms1');
+    expect(upstreamUrl.searchParams.get('api_key')).toBeNull();
+    expect(authHeaders(upstreamCall)).toMatchObject({
+      Authorization: `MediaBrowser Token="${JELLYFIN_KEY}"`,
+      Range: 'bytes=0-7',
+    });
+  });
+
+  it('streams the whole file without a Range header', async () => {
+    staticAnswer(200, {
+      'content-type': 'video/mp4',
+      'content-length': String(BYTES.length),
+      'accept-ranges': 'bytes',
+    });
+
+    const result = await getFile();
+
+    expect(result.status).toBe(200);
+    expect(result.bytes).toEqual(Array.from(BYTES));
+    expect(authHeaders(mediaCalls()[0])).not.toHaveProperty('Range');
+  });
+
+  it('answers HEAD with the upstream headers and no body', async () => {
+    staticAnswer();
+
+    const result = await getFile('HEAD', 'bytes=0-7');
+
+    expect(result.status).toBe(206);
+    expect(result.headers['content-range']).toBe('bytes 0-7/1000');
+    expect(result.body).toBe('');
+    expect(authHeaders(mediaCalls()[0])).toMatchObject({
+      Range: 'bytes=0-7',
+    });
+  });
+
+  it('never leaks the Jellyfin host or the api key', async () => {
+    staticAnswer();
+
+    const result = await getFile('GET', 'bytes=0-7');
+
+    for (const leaked of ['jellyfin.test', 'api_key', JELLYFIN_KEY]) {
+      expect(result.headersText).not.toContain(leaked);
+      expect(result.body).not.toContain(leaked);
+    }
+    for (const name of Object.keys(result.headers)) {
+      expect(name.toLowerCase()).not.toContain('jellyfin');
+    }
+    expect(result.body).toBe(Buffer.from(Array.from(BYTES)).toString('latin1'));
+  });
+
+  it('maps upstream 401 and 404 to 404 not_found', async () => {
+    for (const status of [401, 404]) {
+      calls = [];
+      staticAnswer(status, {});
+      const result = await getFile('GET', 'bytes=0-7');
+
+      expect(result.status, `upstream ${status}`).toBe(404);
+      expect(JSON.parse(result.body)).toEqual({ error: 'not_found' });
+      expect(result.headersText).not.toContain(JELLYFIN_KEY);
+    }
+  });
+
+  it('maps any other upstream error to 502 upstream', async () => {
+    staticAnswer(500, {});
+
+    const result = await getFile('GET', 'bytes=0-7');
+
+    expect(result.status).toBe(502);
+    expect(JSON.parse(result.body)).toEqual({ error: 'upstream' });
+    expect(result.headersText).not.toContain(JELLYFIN_KEY);
+  });
+
+  it('passes an unsatisfiable Range (416) through with its Content-Range', async () => {
+    staticAnswer(416, {
+      'content-type': 'text/plain',
+      'content-range': 'bytes */1000',
+    });
+
+    const result = await getFile('GET', 'bytes=2000-');
+
+    expect(result.status).toBe(416);
+    expect(result.headers['content-range']).toBe('bytes */1000');
+  });
+
+  it('aborts the upstream request when the client disconnects', async () => {
+    upstream.playback = MP4_SOURCE;
+    let upstreamSignal: AbortSignal | undefined;
+    const endless = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(BYTES);
+      },
+    });
+    upstream.media = (_url, init) => {
+      upstreamSignal = init?.signal ?? undefined;
+      return new Response(endless, {
+        status: 206,
+        headers: {
+          'content-type': 'video/mp4',
+          'content-range': 'bytes 0-7/1000',
+        },
+      });
+    };
+    // Negotiate first so the media source id is cached (a real player does).
+    await startStream();
+
+    const address = await app.listen({ port: 0, host: '127.0.0.1' });
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const request = http.get(
+        `${address}/api/playback/${itemId}/file`,
+        { headers: { cookie: `cinema_session=${cookie}`, range: 'bytes=0-' } },
+        (response) => {
+          response.once('data', () => {
+            settled = true;
+            request.destroy();
+            resolve();
+          });
+          response.resume();
+        },
+      );
+      request.on('error', (error) => {
+        // A deliberate destroy can surface as ECONNRESET.
+        if (!settled) reject(error);
+      });
+    });
+
+    const abortBy = Date.now() + 2000;
+    while (!upstreamSignal?.aborted && Date.now() < abortBy) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    expect(upstreamSignal?.aborted).toBe(true);
   });
 });

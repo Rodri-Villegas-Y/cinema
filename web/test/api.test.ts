@@ -150,6 +150,15 @@ describe('api client', () => {
     });
   });
 
+  it('reports how the backend will deliver the stream (T9d)', async () => {
+    stubFetch({ streamUrl: '/api/playback/7/file', delivery: 'direct' });
+    const stream = await api.startPlayback(7);
+    expect(stream).toEqual({
+      streamUrl: '/api/playback/7/file',
+      delivery: 'direct',
+    });
+  });
+
   it('keeps the backend error code on a failed call', async () => {
     stubFetch({ error: 'not_found' }, 404);
     const failure = await api.startPlayback(7).catch((error) => error);

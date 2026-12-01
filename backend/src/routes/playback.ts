@@ -106,4 +106,49 @@ export const playbackRoutes: FastifyPluginAsync<PlaybackRouteOptions> = async (
 
   app.get('/:itemId/stream', sendStream);
   app.get('/:itemId/stream/*', sendStream);
+
+  /**
+   * The original file of a `direct` delivery (T9d): HTTP Range in, HTTP Range
+   * out, body streamed untouched. This is what makes `video.currentTime` the
+   * file's own time, so the subtitle timeline needs no correction at all.
+   *
+   * A TV seeks constantly, and every seek abandons the previous request, so a
+   * disconnected client aborts the Jellyfin fetch instead of leaving it
+   * downloading a film nobody is watching.
+   */
+  async function sendFile(req: FastifyRequest, reply: FastifyReply) {
+    const { itemId } = parse(ItemParams, req.params);
+    const controller = new AbortController();
+    // `close` on the response fires for a finished answer too; only an answer
+    // that never finished means the client went away.
+    reply.raw.once('close', () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    });
+
+    const range = req.headers.range;
+    const result = await playback.openFile(
+      itemId,
+      typeof range === 'string' ? range : undefined,
+      controller.signal,
+    );
+
+    for (const [name, value] of Object.entries(result.headers)) {
+      reply.header(name, value);
+    }
+    // HEAD answers with the same status and headers, and no body.
+    const head = req.method === 'HEAD';
+    if (typeof result.body === 'string') {
+      return reply.status(result.status).send(head ? undefined : result.body);
+    }
+    if (head || result.body === null) {
+      if (result.body !== null) {
+        await result.body.cancel().catch(() => undefined);
+      }
+      return reply.status(result.status).send();
+    }
+    return reply.status(result.status).send(Readable.fromWeb(result.body));
+  }
+
+  app.get('/:itemId/file', { exposeHeadRoute: false }, sendFile);
+  app.head('/:itemId/file', sendFile);
 };
