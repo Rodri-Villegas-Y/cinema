@@ -57,6 +57,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
 | T9c | Player controls (user report L19): overlay controls that auto-hide after inactivity and reappear on pointer movement; progress/seek bar (click/drag to seek) with current time / duration; skip back/forward buttons (±10 s / ±30 s); volume/mute; fullscreen; buffered range; all pointer-first (large hit targets, no key dependency). Verify seeking against the live Jellyfin HLS (seek to the middle of Blade Runner and confirm playback resumes) | S4, S7 | worker (context backstop) | none | done | `da358c5` |
 | T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
+| T10d | Subtitle display fixes (user report L26): (a) stop Jellyfin burning a second subtitle into the video — DeviceProfile declares external subtitle delivery (`f52e913`); (b) render the subtitles in our own overlay placed OVER the picture (not in the black bar under it), OFF hides everything, offset applies to what is shown, size/legibility on the TV | S4, S5, S7 | (a) inline, (b) worker | item 3 (DeviceProfile is shared by all playback) | in progress | — |
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
@@ -357,3 +358,26 @@ commit for native review. Push / PR / merge are the user's decisions.
   by fake-server tests). Test debris cleaned: the fake `.es.srt` was
   replaced by the real subtitle; track 1 offset reset to 0 (it was 2000 from
   my tests).
+- **L26** — User (verbatim): "antes de pasar a T12, los sub funcionan pero me
+  visualiza 2 subtitulos uno en la pelicula y otro abajo de la imagen, el OFF
+  no oculta los subtitulos, las opciones de agregar o quitar segundo solo
+  funcan con los subtitulos de abajo. por gusto me gustan + los subtitulos
+  sobre la imagen". **Diagnosis (live):** Jellyfin was BURNING the sidecar
+  `.srt` into the video: the negotiated stream URL had
+  `SubtitleStreamIndex=0&SubtitleMethod=Encode`, and its log showed
+  `FFmpeg.Transcode … libx264` for Blade Runner (every other title was
+  `Remux … -codec:v:0 copy`). Cause: the admin user's Jellyfin
+  `SubtitleMode=Default` auto-selects the sidecar and, with no subtitle
+  profile the device accepts, Jellyfin chooses to encode it. That burned
+  subtitle cannot be hidden or shifted (symptoms 1–3) and also forced a full
+  video re-encode. **`SubtitleStreamIndex=-1` does NOT help** (tried in the
+  body and in the query; first fix `6414fe0` was ineffective and was
+  replaced). **Fix:** `SubtitleProfiles` vtt/srt/ass with `Method:
+  External` in the DeviceProfile (`f52e913`). Verified live: no subtitle
+  params in any negotiated URL, Blade Runner back to `FFmpeg.Remux … -map
+  -0:s -codec:v:0 copy`, segments 13–677 ms. Street Fighter would have hit
+  the same as soon as Jellyfin rescanned its `.srt`. **Part (b)** (position
+  over the picture) is a web change: the native `<track>` rendering sits at
+  the bottom of the `<video>` element, which for a 2.4:1 film is the black
+  bar under the picture. Plan: own DOM overlay computed from the real
+  picture rectangle (object-fit: contain), native cues hidden.
