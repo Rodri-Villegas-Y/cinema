@@ -66,7 +66,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T13 | Translation: pluggable engine; local free default = CTranslate2 + OPUS-MT (Apache-2.0) converted at image build; optional chat engine (Ollama / OpenAI-compatible); cue-aware translation preserving timings; `translate` stage + CLI. Design L40 | S5 | worker (+ parent evaluates quality live) | none | done | `0c8f712`, `d273893` |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | done | `d7a6aba`, `a76acea`, `7fa2e4a`, `c2d350c` |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
-| T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e` |
+| T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e`, `9faa576`, `ea57a02`, `f418abe` |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
@@ -784,3 +784,17 @@ commit for native review. Push / PR / merge are the user's decisions.
   quality profile, subtitle languages, capability tier display/override), a
   per-item Delete button on the Library screen (with confirm), and a
   Settings button in the TopBar.
+- **L46** — T15 review: native review (lineage `review-14c056233228656f`)
+  returned 3 CRITICAL findings (saved quality profile ignored, torrent
+  orphaned on delete failure) → fixed. The targeted validator then rejected
+  the correction once for a real regression (torrent deleted before path
+  validation) and the recovered lineage (`review-15f6914ebc35c318` →
+  `review-e6c391542cd432ef`) re-flagged the non-atomic delete order twice,
+  each time from the opposite side (torrent-first vs media-first) plus a
+  `downloadPath` edge. The final order — delete the torrent first (a failure
+  aborts with media and row untouched, so the row still references the
+  torrent for a retry), then media, then row — is committed (`f418abe`) and
+  all suites pass, but the review lineage is left **escalated** by user
+  decision (2026-12-01): the operation is inherently non-atomic across three
+  systems and the validator does not converge. Delivery remains the user's
+  decision under ordinary policy.
