@@ -77,7 +77,8 @@ describe('POST /api/internal/playback/transcode-active', () => {
       jellyfinWith([
         {
           Id: 'a',
-          PlayState: { TranscodeInfo: { TranscodeReasons: ['VideoCodecNotSupported'] } },
+          PlayState: { PlayMethod: 'Transcode' },
+          TranscodingInfo: { TranscodeReasons: ['VideoCodecNotSupported'] },
         },
       ]),
     );
@@ -90,7 +91,7 @@ describe('POST /api/internal/playback/transcode-active', () => {
   });
 
   it('reports false for direct play', async () => {
-    build(jellyfinWith([{ Id: 'a', PlayState: { TranscodeInfo: null } }]));
+    build(jellyfinWith([{ Id: 'a', PlayState: { PlayMethod: 'DirectPlay' } }]));
     await app.ready();
 
     const res = await probe({ authorization: `Bearer ${TOKEN}` });
@@ -116,5 +117,56 @@ describe('POST /api/internal/playback/transcode-active', () => {
     const res = await probe({});
 
     expect(res.statusCode).toBe(401);
+  });
+
+  // T14 regression: Jellyfin signals a transcode at the SESSION level
+  // (`TranscodingInfo`) and via `PlayState.PlayMethod`; it does NOT nest the
+  // info under `PlayState.TranscodeInfo`.
+  it('reports true for a real session with top-level TranscodingInfo', async () => {
+    build(
+      jellyfinWith([
+        {
+          Id: 'a',
+          PlayState: { PlayMethod: 'Transcode', MediaSourceId: 'ms1' },
+          TranscodingInfo: {
+            VideoCodec: 'h264',
+            IsVideoDirect: false,
+            TranscodeReasons: ['VideoCodecNotSupported'],
+          },
+        },
+      ]),
+    );
+    await app.ready();
+
+    const res = await probe({ authorization: `Bearer ${TOKEN}` });
+
+    expect(res.json()).toEqual({ transcodeActive: true });
+  });
+
+  it('reports true for PlayState.PlayMethod = Transcode alone', async () => {
+    build(jellyfinWith([{ Id: 'a', PlayState: { PlayMethod: 'Transcode' } }]));
+    await app.ready();
+
+    const res = await probe({ authorization: `Bearer ${TOKEN}` });
+
+    expect(res.json()).toEqual({ transcodeActive: true });
+  });
+
+  it('reports false for direct play / direct stream', async () => {
+    build(
+      jellyfinWith([
+        { Id: 'a', PlayState: { PlayMethod: 'DirectPlay' }, TranscodingInfo: null },
+        {
+          Id: 'b',
+          PlayState: { PlayMethod: 'DirectStream' },
+          TranscodingInfo: { TranscodeReasons: [] },
+        },
+      ]),
+    );
+    await app.ready();
+
+    const res = await probe({ authorization: `Bearer ${TOKEN}` });
+
+    expect(res.json()).toEqual({ transcodeActive: false });
   });
 });

@@ -264,9 +264,19 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       const body: unknown = await res.json();
       const sessions = Array.isArray(body) ? body.map(asRecord) : [];
       return sessions.some((session) => {
+        // Jellyfin puts the transcode info at the SESSION level
+        // (`TranscodingInfo`, a sibling of `PlayState`), not under `PlayState`.
+        // `PlayState.PlayMethod` also names the delivery: DirectPlay,
+        // DirectStream (remux) or Transcode.
         const playState = asRecord(session.PlayState ?? session.playState);
+        if (
+          asString(playState.PlayMethod ?? playState.playMethod).toLowerCase() ===
+          'transcode'
+        ) {
+          return true;
+        }
         const transcode = asRecord(
-          playState.TranscodeInfo ?? playState.transcodeInfo,
+          session.TranscodingInfo ?? session.transcodingInfo,
         );
         const reasons = (
           transcode.TranscodeReasons ?? transcode.transcodeReasons

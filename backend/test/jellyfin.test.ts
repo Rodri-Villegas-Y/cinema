@@ -352,9 +352,10 @@ describe('transcodeActive', () => {
     const { calls, fetch } = fakeFetch(200, [
       {
         Id: 'a',
-        PlayState: { TranscodeInfo: { TranscodeReasons: ['VideoCodecNotSupported'] } },
+        PlayState: { PlayMethod: 'Transcode' },
+        TranscodingInfo: { TranscodeReasons: ['VideoCodecNotSupported'] },
       },
-      { Id: 'b', PlayState: { TranscodeInfo: null } },
+      { Id: 'b', PlayState: { PlayMethod: 'DirectPlay' } },
     ]);
     const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
 
@@ -365,10 +366,36 @@ describe('transcodeActive', () => {
     });
   });
 
+  it('reports true for a session-level TranscodingInfo alone', async () => {
+    const { fetch } = fakeFetch(200, [
+      {
+        Id: 'a',
+        PlayState: { PlayMethod: 'DirectStream' },
+        TranscodingInfo: { TranscodeReasons: ['AudioCodecNotSupported'] },
+      },
+    ]);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(true);
+  });
+
+  it('reports true for PlayState.PlayMethod = Transcode alone', async () => {
+    const { fetch } = fakeFetch(200, [
+      { Id: 'a', PlayState: { PlayMethod: 'Transcode' } },
+    ]);
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.transcodeActive()).resolves.toBe(true);
+  });
+
   it('reports false for direct play and empty transcode reasons', async () => {
     const { fetch } = fakeFetch(200, [
-      { Id: 'a', PlayState: { TranscodeInfo: null } },
-      { Id: 'b', PlayState: { TranscodeInfo: { TranscodeReasons: [] } } },
+      { Id: 'a', PlayState: { PlayMethod: 'DirectPlay' } },
+      {
+        Id: 'b',
+        PlayState: { PlayMethod: 'DirectStream' },
+        TranscodingInfo: { TranscodeReasons: [] },
+      },
     ]);
     const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
 
@@ -384,7 +411,13 @@ describe('transcodeActive', () => {
 
   it('tolerates lower-cased payload keys', async () => {
     const { fetch } = fakeFetch(200, [
-      { playState: { transcodeInfo: { transcodeReasons: ['AudioCodecNotSupported'] } } },
+      {
+        playState: { playMethod: 'Transcode' },
+      },
+      {
+        playState: { playMethod: 'DirectStream' },
+        transcodingInfo: { transcodeReasons: ['AudioCodecNotSupported'] },
+      },
     ]);
     const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
 
