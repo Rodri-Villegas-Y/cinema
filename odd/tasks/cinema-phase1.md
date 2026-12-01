@@ -57,7 +57,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
 | T9c | Player controls (user report L19): overlay controls that auto-hide after inactivity and reappear on pointer movement; progress/seek bar (click/drag to seek) with current time / duration; skip back/forward buttons (±10 s / ±30 s); volume/mute; fullscreen; buffered range; all pointer-first (large hit targets, no key dependency). Verify seeking against the live Jellyfin HLS (seek to the middle of Blade Runner and confirm playback resumes) | S4, S7 | worker (context backstop) | none | done | `da358c5` |
 | T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
-| T11 | Subtitle search: OpenSubtitles hash-first, then id/release name; second source (subdl); target language from config; quota-aware one-at-a-time downloads; cache | S5 | worker candidate (parallel with T12) | none | pending | — |
+| T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | in progress | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -289,3 +289,51 @@ commit for native review. Push / PR / merge are the user's decisions.
   shifts cues by +1.5 s → `.vtt` without session 401 → internal claim with
   only a session cookie 401. The test `.es.srt` stays next to Blade Runner
   for the user's on-screen check (offset currently +1.5 s).
+- **L24** — T11 design (parent). Verified live with the user's account:
+  login 200, `allowed_downloads=20`/day ("Sub leecher", not VIP), search
+  `imdb_id=83658&languages=es` → 64 results; rate limit 5 req/s; User-Agent
+  must be descriptive (`Cinema v0.1.0`). Facts from the API docs: base
+  `https://api.opensubtitles.com/api/v1`, headers `Api-Key` + `Authorization:
+  Bearer <token>` (token from `POST /login`; use the `base_url` it returns;
+  login 401 → stop retrying those credentials), `POST /download {file_id,
+  sub_format:"srt"}` → `{link, remaining, reset_time_utc, ...}` then GET the
+  link; quota exhausted → HTTP 406 with `remaining: 0` + reset time; search
+  does not consume quota. **Rules:**
+  1. New worker stage `opensubtitles` after `sidecar` (stdlib only). Search
+     order: `moviehash` (OpenSubtitles 64-bit hash of size + first/last 64 KiB;
+     None for files < 128 KiB) → `imdb_id` (numeric, no `tt`/zeros) → `tmdb_id`.
+     Job gains `imdbId`.
+  2. Pure, tested ranking: hash match first; then drop ai/machine-translated
+     unless nothing else; prefer `from_trusted`, not `hearing_impaired`,
+     release-name similarity to the video file name (resolution/source/codec/
+     group tokens), then `download_count`.
+  3. **One download at a time**, stop at the first that passes validation. The
+     validation hook defaults to "looks like SRT" (T12 plugs sync/VAD scoring
+     in and loops to the next candidate). Normalise to UTF-8 (utf-8-sig →
+     cp1252 → latin-1), require `-->`, reject HTML/empty/>2 MB. Write
+     atomically to `<video basename>.<lang>.srt` (temp + rename).
+  4. Cache every downloaded raw file by `file_id` in `STATE_DIR/cache/
+     opensubtitles/` (compose volume `worker-state:/state`): never pay quota
+     twice for the same file.
+  5. Quota state in `STATE_DIR/opensubtitles.json` (remaining, reset_at, login
+     token + expiry). Before a download: if `remaining==0` and now<reset_at →
+     do not call the API. Honour 406/429 (`Retry-After`), keep ≤ 4 req/s.
+  6. English fallback: when no wanted-language track was found, also try `en`
+     (if not already wanted) and keep it as a track (`<basename>.en.srt`,
+     source `opensubtitles`) — T13 translates it later. Tracks from earlier
+     stages are kept in the final result.
+  7. **Backend contract additions:** result body accepts optional
+     `retryAfterSeconds` (int 60–172800). When present and no wanted language
+     was delivered, the item goes back to `subtitle_state='pending'` with
+     `subtitle_retry_at=now+retry` (migration v6, `items.subtitle_retry_at`);
+     claim only takes pending items whose retry_at is NULL or <= now and clears
+     it. Worker uses it for quota exhausted (retry at reset_time + 5 min) and
+     transient network/5xx errors (15 min). "Nothing found" stays final
+     `none` (T14 Whisper is the safety net). Result may also carry
+     `detail` (string, for logs/UI).
+  8. New public route `POST /api/subtitles/:itemId/retry` (session auth) →
+     `subtitle_state='pending'`, retry_at NULL, tracks untouched → 204; web
+     Detail screen shows a "Search subtitles again" button when state is
+     `none` or `failed`.
+  9. Compose passes `OPENSUBTITLES_*`, `SUBDL_API_KEY`, `STATE_DIR` to the
+     worker (done by the parent); secrets are never logged.

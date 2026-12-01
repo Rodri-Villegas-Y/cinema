@@ -150,10 +150,19 @@ services:
       - SUBTITLE_LANGUAGES=${SUBTITLE_LANGUAGES:-es}
       - WORKER_POLL_SECONDS=${WORKER_POLL_SECONDS:-10}
       - LIBRARY_DIR=/library
+      - STATE_DIR=/state
+      # Subtitle sources (T11). Empty = that source is skipped.
+      - OPENSUBTITLES_API_KEY=${OPENSUBTITLES_API_KEY:-}
+      - OPENSUBTITLES_USERNAME=${OPENSUBTITLES_USERNAME:-}
+      - OPENSUBTITLES_PASSWORD=${OPENSUBTITLES_PASSWORD:-}
+      - SUBDL_API_KEY=${SUBDL_API_KEY:-}
       - TZ=${TZ:-UTC}
     volumes:
       # Read-only: the token file is the backend's, the worker only reads it.
       - ${DATA_ROOT:-./data}:/data:ro
+      # Worker-owned state: download cache, daily quota counters, API login
+      # tokens. A Docker volume (Linux fs), never the Windows bind mount.
+      - worker-state:/state
       # Same tree the backend sees as /library, so track paths match exactly.
       - ${MEDIA_ROOT:-./data/library}:/library
     depends_on:
@@ -174,3 +183,4 @@ services:
 
 volumes:
   jellyfin-transcode:
+  worker-state:
