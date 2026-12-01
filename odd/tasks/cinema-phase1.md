@@ -70,6 +70,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
 | T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | worker | item 3 (extends the internal worker contract) | pending | — |
 | T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | pending | — |
+| T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
@@ -841,3 +842,20 @@ commit for native review. Push / PR / merge are the user's decisions.
   (Haemoo: no peers at all). The backend printed nothing about any of it —
   hence the user's second request (T17): there is no per-item trail, so the
   user cannot tell stuck from working.
+- **L49** — T16 acceptance, generation test (user: no Korean film without
+  subtitles to test with → used a 3-minute English clip of Blade Runner cut
+  with ffmpeg inside the worker container, deleted afterwards). Three real
+  bugs the fakes could not see: (1) the HF cache under `/app` is not writable
+  by the worker user → first model download `Permission denied` (fixed:
+  `HF_HOME=/state/huggingface`); (2) pip resolved `av` 19, which dropped the
+  `metadata_errors` argument faster-whisper 1.2.1 passes to `av.open()` →
+  every transcription failed (fixed: `av==16.1.0`; the image build now decodes
+  a generated WAV); both fixed in the Dockerfile/requirements and the worker
+  image was rebuilt and restarted (`HF_HOME` and `av 16.1.0` verified inside
+  the running container). (3) **Not fixed, T19:** with `language=auto`
+  Whisper classified the English clip as German and produced 36 cues of
+  confident German gibberish, delivered as an "(auto)" `de` fallback track
+  (no `de→es` model exists). Auto-detect only looks at the first 30 s, which
+  is often silence or music in a real film. The backend already knows the
+  truth: TMDB `original_language` (`ko` for a Korean film). Speed: 45 s for 3 minutes of audio (CPU, `small`, includes the model
+  load) = ~0.25× real time, so roughly 30 minutes for a 2 h film.
