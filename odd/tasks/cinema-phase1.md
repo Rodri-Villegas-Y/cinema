@@ -166,3 +166,14 @@ commit for native review. Push / PR / merge are the user's decisions.
   detect, pointer controls), Library screen, Detail
   availability/Download/Play, 401→login; 54 tests green, build OK (hls.js
   bundle ~825kB). On-TV HEVC10 + autoplay check still owed — T16.
+- **L17** — Live M2 test (no VPN, user-authorized). Fixes found only against
+  real services: qBittorrent 5.x login 204 + `QBT_SID_<port>` (`d5b2b65`);
+  paused magnets expose no files (`5499899`); qBittorrent save path
+  `/downloads` + path translation (`5a4c0f9`); bare-hash magnets had 0
+  trackers, YTS needs imdbid search + year/id filter, stall must delete,
+  409 = already added, peer port 6881 published, storage split
+  `DATA_ROOT` (config) / `MEDIA_ROOT` (torrents+media, single `/library`
+  mount) (`f79f664`). Verified live: Blade Runner (1982) via imdb
+  tt0083658, 20 trackers, ~19 MB/s, `downloading` → `ready`, hardlinked to
+  `X:\Cinema\media\movies\Blade Runner (1982) [tmdbid-78]\Blade Runner
+  (1982).mp4` (no copy fallback). Playback pending Jellyfin setup.
