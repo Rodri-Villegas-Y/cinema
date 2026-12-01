@@ -17,12 +17,15 @@ import {
 } from '../subtitle-jobs.js';
 import type { RequireAuth } from '../auth-plugin.js';
 import type { Jellyfin } from '../jellyfin.js';
+import type { SettingsStore } from '../settings.js';
 
 export interface InternalRouteOptions {
   jobs: SubtitleJobs;
   requireWorkerToken: RequireAuth;
   /** Present when the playback stack is wired (T14 GPU yield). */
   jellyfin?: Jellyfin;
+  /** Present when the settings store is wired (T15 whisper device report). */
+  settings?: SettingsStore;
 }
 
 const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
@@ -59,7 +62,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 
 export const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (
   app,
-  { jobs, requireWorkerToken, jellyfin },
+  { jobs, requireWorkerToken, jellyfin, settings },
 ) => {
   app.addHook('preHandler', requireWorkerToken);
 
@@ -108,6 +111,19 @@ export const internalRoutes: FastifyPluginAsync<InternalRouteOptions> = async (
         transcodeActive = false;
       }
       return reply.send({ transcodeActive });
+    });
+  }
+
+  /**
+   * The worker reports its resolved transcription device once at startup
+   * (T15, L45); the capability service reads it back for the settings UI.
+   */
+  if (settings) {
+    const DeviceBody = z.object({ device: z.enum(['cuda', 'cpu']) });
+    app.post('/worker/device', async (req, reply) => {
+      const body = parse(DeviceBody, req.body ?? {});
+      settings.set('whisper_device', body.device);
+      return reply.status(204).send();
     });
   }
 };

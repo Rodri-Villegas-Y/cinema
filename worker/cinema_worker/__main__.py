@@ -183,6 +183,14 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
 
     if config.generation_enabled:
         transcriber = build_transcriber(config, logger=log)
+        # T15 (L45): report the resolved transcription device once so the
+        # capability service can show it in settings. Fail-open.
+        report_device = getattr(client, "report_device", None)
+        if callable(report_device):
+            try:
+                report_device(transcriber.device)
+            except Exception as exc:  # a report failure must not stop the worker
+                log.warning("cannot report the transcription device: %s", exc)
         yield_enabled = config.transcription_yield == "wait"
         stages.append(
             GenerateStage(

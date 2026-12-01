@@ -91,6 +91,11 @@ const EnvSchema = z.object({
    * because they would need a software transcode.
    */
   HARDWARE_TRANSCODE: booleanFromEnv,
+  /**
+   * Minimum free space (GiB) on the library volume; a new download is refused
+   * below it (T15). Overridable in the settings UI.
+   */
+  MIN_FREE_GB: z.coerce.number().min(0).default(20),
 });
 
 type ParsedConfig = z.infer<typeof EnvSchema>;

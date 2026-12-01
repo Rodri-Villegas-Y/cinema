@@ -277,5 +277,25 @@ class TranscodeActiveTest(ClientTestCase):
         self.assertFalse(WorkerClient(load_config(env)).transcode_active())
 
 
+class ReportDeviceTest(ClientTestCase):
+    """T15: the worker reports its resolved transcription device once."""
+
+    def test_reports_the_device(self):
+        backend = self.make_backend()
+        backend.queue(204, None)
+
+        self.make_client(backend).report_device("cuda")
+
+        request = backend.requests[0]
+        self.assertEqual(request.path, "/api/internal/worker/device")
+        self.assertEqual(request.authorization, "Bearer test-token")
+        self.assertEqual(request.json(), {"device": "cuda"})
+
+    def test_a_failed_report_is_fail_open(self):
+        backend = self.make_backend(responder=lambda _r: (500, {"error": "internal"}))
+        # Must not raise: a failed report is logged, never fatal.
+        self.make_client(backend).report_device("cpu")
+
+
 if __name__ == "__main__":
     unittest.main()

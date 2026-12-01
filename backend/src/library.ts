@@ -171,6 +171,8 @@ export interface LibraryStore {
     trackId: number,
     offsetMs: number,
   ): SubtitleTrack | null;
+  /** Delete the item row; its subtitle tracks cascade (`foreign_keys ON`). */
+  delete(id: number): void;
 }
 
 interface ItemRow {
@@ -478,6 +480,10 @@ export function createLibrary(db: Db): LibraryStore {
         .run(offsetMs, itemId, trackId);
       if (result.changes === 0) return null;
       return trackById(itemId, trackId);
+    },
+
+    delete(id: number) {
+      db.prepare('DELETE FROM items WHERE id = ?').run(id);
     },
   };
 }

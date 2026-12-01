@@ -115,6 +115,9 @@ services:
       - TORRENT_SEED_MAX_HOURS=${TORRENT_SEED_MAX_HOURS:-48}
       # true = run every check and log what would be purged, delete nothing.
       - TORRENT_RETENTION_DRY_RUN=${TORRENT_RETENTION_DRY_RUN:-false}
+      # Storage guard (T15): refuse new downloads below this much free space
+      # (GiB) on the library volume. Overridable in the settings screen.
+      - MIN_FREE_GB=${MIN_FREE_GB:-20}
       - PROWLARR_URL=${PROWLARR_URL:-http://prowlarr:9696}
       - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
     volumes:

@@ -14,6 +14,11 @@ import { createSubtitleJobs } from './subtitle-jobs.js';
 import { createRequireWorkerToken } from './worker-auth.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
+import { settingsRoutes } from './routes/settings.js';
+import type { Capabilities } from './capabilities.js';
+import type { Removal } from './removal.js';
+import type { SettingsStore } from './settings.js';
+import type { Storage } from './storage.js';
 import type { Db } from './db.js';
 import type { Downloads } from './downloads.js';
 import type { Indexer } from './indexer.js';
@@ -59,6 +64,14 @@ export interface AppOptions {
   libraryDir?: string;
   /** Target subtitle languages for a claimed job (SUBTITLE_LANGUAGES). */
   subtitleLanguages?: string[];
+  /** Settings store (T15); present → /api/settings, /api/storage exist. */
+  settings?: SettingsStore;
+  /** Storage service (T15); present → the free-space guard + /api/storage. */
+  storage?: Storage;
+  /** Capability service (T15); present → /api/capabilities + dynamic tier. */
+  capabilities?: Capabilities;
+  /** Item removal (T15); present → DELETE /api/library/:itemId. */
+  removal?: Removal;
 }
 
 export function buildApp({
@@ -76,6 +89,10 @@ export function buildApp({
   workerToken,
   libraryDir,
   subtitleLanguages,
+  settings,
+  storage,
+  capabilities,
+  removal,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
@@ -131,7 +148,7 @@ export function buildApp({
     });
   }
 
-  // --- library (private: availability + requests) --------------------------
+  // --- library (private: availability + requests + delete) ---------------
   if (library && indexer && tmdb) {
     app.register(libraryRoutes, {
       prefix: '/api/library',
@@ -142,6 +159,22 @@ export function buildApp({
       defaultProfile,
       preferH264,
       downloads,
+      storage,
+      capabilities,
+      removal,
+    });
+  }
+
+  // --- settings / storage / capabilities (private, T15) -------------------
+  if (settings && storage && capabilities) {
+    app.register(settingsRoutes, {
+      prefix: '/api',
+      settings,
+      storage,
+      capabilities,
+      requireAuth: createRequireAuth(auth),
+      defaultQualityProfile: defaultProfile ?? 'auto',
+      defaultSubtitleLanguages: subtitleLanguages ?? [],
     });
   }
 
@@ -171,6 +204,7 @@ export function buildApp({
       }),
       requireWorkerToken: createRequireWorkerToken(workerToken),
       jellyfin,
+      settings,
     });
   }
 

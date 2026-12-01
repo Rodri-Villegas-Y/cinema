@@ -93,6 +93,20 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN subtitle_retry_at INTEGER;
     `,
   },
+  {
+    version: 7,
+    name: 'settings',
+    sql: `
+      -- T15 (L45): a small key/value store for user-editable settings
+      -- (quality profile, subtitle languages, capability tier, min free GB,
+      -- and the worker-reported whisper device).
+      CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export type Db = Database.Database;

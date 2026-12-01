@@ -190,6 +190,20 @@ class WorkerClient:
             return False
         return payload.get("transcodeActive") is True
 
+    def report_device(self, device: str) -> None:
+        """Report the resolved transcription device once at startup (T15, L45).
+
+        Fail-open: a failed report is logged, never fatal — the capability UI
+        simply shows the whisper device as `unknown`.
+        """
+        try:
+            status, body = self._post("/worker/device", {"device": device})
+            self._expect_no_content(status, body, "/worker/device")
+        except WorkerClientError as exc:
+            self._log.warning(
+                "cannot report the transcription device (%s)", exc
+            )
+
     # -- transport ---------------------------------------------------------
     def _url(self, path: str) -> str:
         return f"{self.backend_url}{INTERNAL_PREFIX}{path}"

@@ -11,6 +11,10 @@ import { createImports } from './imports.js';
 import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
 import { createRetention, type PurgeEvent } from './retention.js';
+import { createSettings } from './settings.js';
+import { createStorage } from './storage.js';
+import { createCapabilities } from './capabilities.js';
+import { createRemoval } from './removal.js';
 import { createWsHub } from './ws.js';
 import { parseLanguages } from './subtitle-jobs.js';
 import { resolveWorkerToken } from './worker-token.js';
@@ -49,6 +53,19 @@ const indexer = createIndexer({
 });
 const hub = createWsHub();
 const library = createLibrary(db);
+// T15 (L45): the settings store, the capability service (tier from config +
+// a worker-reported whisper device) and the storage service (disk usage +
+// minimum-free-space guard).
+const settings = createSettings(db);
+const capabilities = createCapabilities({
+  settings,
+  hardwareTranscode: config.HARDWARE_TRANSCODE,
+});
+const storage = createStorage({
+  libraryDir: config.LIBRARY_DIR,
+  settings,
+  minFreeGbDefault: config.MIN_FREE_GB,
+});
 // The subtitle worker authenticates with a bearer token and never opens the
 // database (contract L22). A generated token is stored in DATA_DIR so a
 // restart reuses it; it is never logged and never leaves the process.
@@ -72,6 +89,13 @@ const torrent = createTorrentClient({
   baseUrl: config.QBITTORRENT_URL,
   username: config.QBITTORRENT_USERNAME,
   password: config.QBITTORRENT_PASSWORD,
+});
+// T15 (L45): manual delete removes media + subtitles + the torrent + the row.
+const removal = createRemoval({
+  library,
+  torrent,
+  libraryDir,
+  onWarning: (message) => console.warn('removal warning:', message),
 });
 const downloads = createDownloads({
   library,
@@ -124,6 +148,10 @@ const app = buildApp({
   workerToken: workerToken,
   libraryDir,
   subtitleLanguages,
+  settings,
+  storage,
+  capabilities,
+  removal,
   webDistDir: config.WEB_DIST_DIR,
   jellyfinTranscodePath: config.JELLYFIN_TRANSCODE_PATH || undefined,
 });

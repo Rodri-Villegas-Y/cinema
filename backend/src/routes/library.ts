@@ -29,6 +29,9 @@ import {
 } from '../library.js';
 import type { RequireAuth } from '../auth-plugin.js';
 import type { Downloads } from '../downloads.js';
+import type { Capabilities } from '../capabilities.js';
+import { RemovalError, type Removal } from '../removal.js';
+import type { Storage } from '../storage.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
 const MAX_CANDIDATES = 20;
@@ -39,15 +42,23 @@ export interface LibraryOptions {
   library: LibraryStore;
   requireAuth: RequireAuth;
   defaultProfile?: QualityProfile;
-  /** From config: no hardware transcoder → prefer H.264. */
+  /** From config: no hardware transcoder → prefer H.264 (startup fallback). */
   preferH264?: boolean;
   /** qBittorrent orchestrator; absent in API-only tests. */
   downloads?: Downloads;
+  /** Storage service for the free-space guard (T15). */
+  storage?: Storage;
+  /** Capability service for the dynamic codec preference (T15). */
+  capabilities?: Capabilities;
+  /** Item removal (T15); absent in API-only tests. */
+  removal?: Removal;
 }
 
 const AvailabilityQuery = z.object({
   tmdbId: z.coerce.number().int().positive(),
 });
+
+const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
 
 const RequestBody = z.object({
   tmdbId: z.coerce.number().int().positive(),
@@ -130,6 +141,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const { requireAuth, tmdb, indexer, library } = options;
   const defaultProfile = options.defaultProfile ?? 'auto';
   const preferH264 = options.preferH264 ?? false;
+  const capabilities = options.capabilities;
+  const storage = options.storage;
+  const removal = options.removal;
 
   app.addHook('preHandler', requireAuth);
 
@@ -145,6 +159,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         return reply.status(503).send({ error: 'upstream_rate_limited' });
       }
       return reply.status(502).send({ error: 'upstream' });
+    }
+    if (err instanceof RemovalError) {
+      return reply.status(err.status).send({ error: err.code });
     }
     if (err instanceof InvalidRequest) {
       return reply.status(400).send({ error: 'invalid_request' });
@@ -166,9 +183,15 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
   app.get('/items', async () => ({ items: library.list().map(itemDto) }));
 
-  app.post('/request', async (req) => {
+  app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
     const profile = body.qualityProfile ?? defaultProfile;
+
+    // T15: refuse a new download when the library volume is below the
+    // minimum free space (checked before the indexer search).
+    if (storage && !(await storage.hasFreeSpace())) {
+      return reply.status(507).send({ error: 'insufficient_storage' });
+    }
 
     const movie = await tmdb.movieDetails(body.tmdbId);
 
@@ -200,7 +223,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       });
       throw err;
     }
-    const selected = pickRelease(candidates, profile, { preferH264 });
+    const selected = pickRelease(candidates, profile, {
+      preferH264: capabilities ? capabilities.preferH264() : preferH264,
+    });
 
     if (!selected) {
       const notFound =
@@ -234,5 +259,13 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     }
 
     return { item: itemDto(updated), selected: candidateDto(selected) };
+  });
+
+  /** T15: manual delete — media + subtitles + torrent + the item row. */
+  app.delete('/:itemId', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    if (!removal) return reply.status(503).send({ error: 'unavailable' });
+    await removal.remove(itemId);
+    return reply.status(204).send();
   });
 };
