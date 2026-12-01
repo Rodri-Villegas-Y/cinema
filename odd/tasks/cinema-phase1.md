@@ -55,6 +55,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T7 | Torrent service: qBittorrent API; add paused → wait metadata → file-list safety check (no main video / executables / password archives → reject, next candidate); stall timeout → next candidate (bounded); media state machine; progress over WebSocket | S3 | worker (context backstop) | item 2 | done | `132f451` |
 | T8 | Import service: pick main video, hardlink into `media/movies/<Title> (<Year>) [tmdbid-<id>]/`, trigger Jellyfin scan, poll until item exists, media → `ready`, enqueue subtitle job | S3, S4 | worker (context backstop) | none | done | `50f7b53` |
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
+| T9c | Player controls (user report L19): overlay controls that auto-hide after inactivity and reappear on pointer movement; progress/seek bar (click/drag to seek) with current time / duration; skip back/forward buttons (±10 s / ±30 s); volume/mute; fullscreen; buffered range; all pointer-first (large hit targets, no key dependency). Verify seeking against the live Jellyfin HLS (seek to the middle of Blade Runner and confirm playback resumes) | S4, S7 | worker (context backstop) | none | done | `da358c5` |
 | T10 | Subtitle worker skeleton (Python container, SQLite-backed job queue, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | inline | none | pending | — |
 | T11 | Subtitle search: OpenSubtitles hash-first, then id/release name; second source (subdl); target language from config; quota-aware one-at-a-time downloads; cache | S5 | worker candidate (parallel with T12) | none | pending | — |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
@@ -187,3 +188,23 @@ commit for native review. Push / PR / merge are the user's decisions.
   200 (avc1.640029 + mp4a, 1920×800, ~4.4 Mbps = source bitrate → stream
   copy), variant 200 (no key leak), fMP4 segment 200 (512 KB). On-TV play
   still to confirm by the user.
+- **L19** — User (verbatim): "ahora si super!! baja y se repoduce la peli,
+  ahora podemos seguir con el M3? hay cosas de UI pero talvez ya estan
+  planiadas en otros puntos del ODD? ejemplo el btn pausa siempre esta
+  visible sobre el video no desaparece. no existe un control de video no se
+  puede adelantar o retroceder, no existe barra de progreso de la peli. pero
+  si se reproduce la peli y tiene audio". Not planned in T9/T10 (T10 only
+  adds the subtitle track + ±0.5 s offset) → new task T9c, done before M3.
+- **L20** — T9c execution (`da358c5`): delegated to gentle-ai-worker. Pure
+  helpers (controls-visibility, time-format, seek, volume) + PlayerScreen
+  overlay (auto-hide 3 s, seek bar with buffered range + drag, −10/+30 s,
+  volume/mute, fullscreen, buffering spinner, empty slot for T10 subtitles).
+  92 web tests, tsc, Vite build OK. Live seek check through the proxy
+  (Blade Runner): VOD playlist, 1177 segments / 117.6 min; segments at 0 %,
+  50 %, 90 % all 200. **Finding:** a cold seek waits ~9–24 s for the first
+  segments (e.g. 30 %: 11.3 s, 9.3 s), then steady state is fast (46–79 ms
+  per segment). Cause not yet isolated; untested hypotheses: ffmpeg/probe
+  startup inside Jellyfin and slow reads over the Docker Desktop `X:` bind
+  mount. Not verified in a real browser: drag/scrub, fullscreen and cursor
+  hiding on the Samsung — owed by the user (T16). The page-level Back button
+  moved into the auto-hiding overlay.
