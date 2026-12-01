@@ -59,7 +59,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
 | T10d | Subtitle display fixes (user report L26): (a) stop Jellyfin burning a second subtitle into the video — DeviceProfile declares external subtitle delivery (`f52e913`); (b) render the subtitles in our own overlay placed OVER the picture (not in the black bar under it), OFF hides everything, offset applies to what is shown, size/legibility on the TV | S4, S5, S7 | (a) inline, (b) worker | item 3 (DeviceProfile is shared by all playback) | done | `f52e913`, `955b53a` |
 | T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
-| T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e` |
+| T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -448,3 +448,25 @@ commit for native review. Push / PR / merge are the user's decisions.
   WSL shell do NOT reach `cmd.exe`/docker — use `cmd.exe /c "set X=1&& docker
   compose …"`. The default mode is now `ratio` (1.0 / 48 h) and is ACTIVE
   on the running stack (before: seed forever).
+- **L31** — User (verbatim): "ya agregue el remove en .env para que
+  reinicies, … agregaste el reset y lo probe sigue el desfase, lo probe ahora
+  con streeet fighter estaba bn porque no agregue segundo, probe y agregue
+  segundos le die reset y sali de la peli y volvi a entrar y quedan con los
+  segundos q agregue el reset no funciona queda guardados en algun lado plz
+  revisa antes de pasar al T12". **Real purge verified live** with
+  `TORRENT_AFTER_IMPORT=remove`: 4 torrents purged, `torrents/` empty, the 4
+  media files unchanged byte for byte. **Reset:** the server side is correct
+  — after the user's Reset, Street Fighter's stored offset was 0 and the VTT
+  served the original timing; an API repro (+0.5, +0.5, PUT 0, re-list) ends
+  at 0 with original cues. So the shifted cues came from the browser: the
+  `<track src>` pointed at the server URL `…vtt?v=<offset>`, and after Reset
+  `?v=0` is a URL the browser had already loaded — a cache can answer it
+  regardless of the backend's `no-store`, and the track list response had no
+  cache header at all. Root cause not proven on the user's browser (no
+  request logs from it). Fix (removes the whole cache class): the player
+  fetches the VTT itself with `cache: 'no-store'` and gives `<track>` a Blob
+  URL per (track, offset); the track list is fetched `no-store` and the
+  backend sends `cache-control: no-store` on it. Verified: 300 backend + 137
+  web tests, served bundle uses `createObjectURL`, list and VTT answer
+  `no-store`. On-screen confirmation owed by the user. Note: Breeder's track
+  has +0.5 s stored by the user's testing.
