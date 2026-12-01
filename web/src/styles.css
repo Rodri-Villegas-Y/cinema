@@ -1462,3 +1462,51 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* --- Settings (T15) ------------------------------------------------------ */
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  max-width: 46rem;
+}
+
+.settings__section,
+.settings__form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  background: #0f0f18;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1.1rem;
+}
+
+.storagebar {
+  height: 1rem;
+  border-radius: 999px;
+  background: #0a0a11;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.storagebar__fill {
+  height: 100%;
+  background: var(--accent, #7c5cff);
+  transition: width 0.3s ease;
+}
+
+.libcard__delete {
+  align-self: flex-start;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 10px;
+  padding: 0.45rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.libcard__delete--confirm {
+  color: #ff5c5c;
+  border-color: #ff5c5c;
+}

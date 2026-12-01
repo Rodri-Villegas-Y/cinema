@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import type { LibraryItem, MediaState } from '../lib/api';
 import {
   isPlayable,
@@ -22,12 +23,39 @@ function stateTone(state: MediaState): string {
   return 'badge--error';
 }
 
+interface LibraryCardProps {
+  item: LibraryItem;
+  onDelete: () => void;
+}
+
 /**
  * One library row: the title opens the detail page, and a ready item gets a
  * big Play button. Every action is a `<button>` (pointer-first for the TV).
+ * Delete is two-step: the first tap arms it, the second confirms (it resets
+ * after a few seconds).
  */
-export function LibraryCard({ item }: { item: LibraryItem }) {
+export function LibraryCard({ item, onDelete }: LibraryCardProps) {
   const playable = isPlayable(item);
+  const [confirming, setConfirming] = useState(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  function handleDelete(): void {
+    if (!confirming) {
+      setConfirming(true);
+      timer.current = window.setTimeout(() => setConfirming(false), 5000);
+      return;
+    }
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    setConfirming(false);
+    onDelete();
+  }
 
   return (
     <article className="libcard">
@@ -67,6 +95,15 @@ export function LibraryCard({ item }: { item: LibraryItem }) {
           </span>
         )}
       </div>
+
+      <button
+        type="button"
+        className={`libcard__delete${confirming ? ' libcard__delete--confirm' : ''}`}
+        onClick={handleDelete}
+        aria-label={`Delete ${item.title}`}
+      >
+        {confirming ? 'Confirm delete' : 'Delete'}
+      </button>
     </article>
   );
 }

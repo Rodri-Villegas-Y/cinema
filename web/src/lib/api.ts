@@ -168,6 +168,9 @@ export const libraryItemsPath = '/api/library/items';
 export const libraryRequestPath = '/api/library/request';
 export const libraryAvailabilityPath = '/api/library/availability';
 export const subtitlesBasePath = '/api/subtitles';
+export const settingsPath = '/api/settings';
+export const storagePath = '/api/storage';
+export const capabilitiesPath = '/api/capabilities';
 
 const moviesPath = '/api/catalog/movies';
 const searchBasePath = '/api/catalog/search';
@@ -242,6 +245,43 @@ export function subtitleOffsetPath(itemId: number, trackId: number): string {
 /** "Search subtitles again": puts the item back in the worker's queue. */
 export function subtitleRetryPath(itemId: number): string {
   return `${subtitlesBasePath}/${itemId}/retry`;
+}
+
+/** Delete a library item (media + subtitles + torrent + row), T15. */
+export function libraryDeletePath(itemId: number): string {
+  return `/api/library/${itemId}`;
+}
+
+/** User-editable settings (T15). */
+export interface Settings {
+  qualityProfile: QualityProfile;
+  subtitleLanguages: string[];
+  capabilityTier: 'auto' | 'gpu' | 'cpu';
+  minFreeGb: number;
+}
+
+export interface StorageInfo {
+  totalBytes: number;
+  freeBytes: number;
+  usedBytes: number;
+  mediaBytes: number;
+  torrentsBytes: number;
+  minFreeGb: number;
+  belowGuard: boolean;
+}
+
+export interface CapabilitiesInfo {
+  tier: 'gpu' | 'cpu';
+  hardwareTranscode: boolean;
+  whisperDevice: 'cuda' | 'cpu' | 'unknown';
+  tierSource: 'override' | 'auto';
+}
+
+export interface UpdateSettings {
+  qualityProfile?: QualityProfile;
+  subtitleLanguages?: string[];
+  capabilityTier?: 'auto' | 'gpu' | 'cpu';
+  minFreeGb?: number;
 }
 
 /** A failed API call: `status` is the HTTP status (0 = network failure). */
@@ -365,4 +405,11 @@ export const api = {
     }),
   retrySubtitles: (itemId: number) =>
     request<void>(subtitleRetryPath(itemId), { method: 'POST' }),
+  getSettings: () => request<Settings>(settingsPath),
+  updateSettings: (body: UpdateSettings) =>
+    request<void>(settingsPath, { method: 'PUT', body: JSON.stringify(body) }),
+  storage: () => request<StorageInfo>(storagePath),
+  capabilities: () => request<CapabilitiesInfo>(capabilitiesPath),
+  deleteItem: (itemId: number) =>
+    request<void>(libraryDeletePath(itemId), { method: 'DELETE' }),
 };

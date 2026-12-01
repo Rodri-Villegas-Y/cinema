@@ -19,6 +19,7 @@ export type Route =
   | { name: 'browse'; filters: BrowseFilters }
   | { name: 'detail'; tmdbId: number }
   | { name: 'library' }
+  | { name: 'settings' }
   | { name: 'player'; itemId: number };
 
 export const EMPTY_FILTERS: BrowseFilters = {
@@ -59,6 +60,7 @@ export function parseRoute(location: string, search = ''): Route {
   if (path === '/') return { name: 'dashboard' };
   if (path === '/login') return { name: 'login' };
   if (path === '/library') return { name: 'library' };
+  if (path === '/settings') return { name: 'settings' };
   if (path === '/browse') {
     return { name: 'browse', filters: readFilters(query) };
   }

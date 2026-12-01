@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { api, type LibraryItem } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { LibraryCard } from '../components/LibraryCard';
@@ -5,13 +6,27 @@ import { ErrorNotice, LoadingNotice } from '../components/Status';
 
 /**
  * Everything that was ever requested, with its independent media and
- * subtitle states. Media `ready` → the card offers Play.
+ * subtitle states. Media `ready` → the card offers Play. Each card also
+ * offers a two-step Delete (T15).
  */
 export function LibraryScreen() {
+  // Bumping the key reloads the list after a delete (useAsync reloads on the
+  // key, never on the fresh closure).
+  const [version, setVersion] = useState(0);
   const state = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
-    'library:items',
+    `library:items:${version}`,
   );
+
+  function handleDelete(itemId: number): void {
+    api
+      .deleteItem(itemId)
+      .then(() => setVersion((current) => current + 1))
+      .catch(() => {
+        // A failed delete (e.g. the media is gone already) is surfaced by
+        // the next reload; nothing to do here.
+      });
+  }
 
   return (
     <div className="page">
@@ -32,7 +47,11 @@ export function LibraryScreen() {
         ) : (
           <div className="libgrid">
             {state.data.map((item) => (
-              <LibraryCard key={item.id} item={item} />
+              <LibraryCard
+                key={item.id}
+                item={item}
+                onDelete={() => handleDelete(item.id)}
+              />
             ))}
           </div>
         ))}

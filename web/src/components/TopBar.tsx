@@ -51,6 +51,11 @@ export function TopBar({ route, userLabel, onSignOut }: TopBarProps) {
           to="/library"
           active={route.name === 'library'}
         />
+        <NavButton
+          label="Settings"
+          to="/settings"
+          active={route.name === 'settings'}
+        />
       </nav>
       <div className="topbar__user">
         <span className="topbar__state">{userLabel}</span>

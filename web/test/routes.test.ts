@@ -24,6 +24,10 @@ describe('parseRoute', () => {
     expect(parseRoute('/library')).toEqual({ name: 'library' });
   });
 
+  it('maps /settings', () => {
+    expect(parseRoute('/settings')).toEqual({ name: 'settings' });
+  });
+
   it('maps /browse without filters', () => {
     expect(parseRoute('/browse')).toEqual({
       name: 'browse',

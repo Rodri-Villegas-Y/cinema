@@ -752,3 +752,35 @@ commit for native review. Push / PR / merge are the user's decisions.
   `PlayState.PlayMethod`. The probe was always `false`, so the GPU yield was
   dead code and playback would not win. Fixed in `c2d350c` with regression
   tests for the real payload shape.
+- **L45** — T15 design (parent). **Storage service + settings UI** (S6, S8).
+  **Settings persistence:** migration v7 `settings(key TEXT PRIMARY KEY, value
+  TEXT NOT NULL, updated_at INTEGER)`, a small typed `SettingsStore`.
+  User-facing keys (unset → env default): `quality_profile`
+  (auto|max|minimal|manual), `subtitle_languages` (comma list),
+  `capability_tier` (auto|gpu|cpu), `min_free_gb` (number). Exposed and
+  edited via `GET/PUT /api/settings`.
+  **Storage service** (`storage.ts`): `GET /api/storage` → `{totalBytes,
+  freeBytes, usedBytes, minFreeGb, mediaBytes, torrentsBytes, belowGuard}`;
+  `fs.statfs(LIBRARY_DIR)` for the volume plus a TTL-cached recursive size
+  walk of `media/` and `torrents/` (the bind mount is slow, so the walk is
+  cached, not per-request). **Minimum free space guard:** `MIN_FREE_GB` env
+  (default 20) overridable in settings; `POST /api/library/request` refuses
+  a new download with `507 {error: 'insufficient_storage'}` when
+  `freeBytes < minFreeGb` (checked before the indexer search).
+  **Delete item** (`DELETE /api/library/:itemId`, risk item 1): load item
+  (404), delete the media file + its movie folder (guarded: the folder must
+  be strictly inside `LIBRARY_DIR`, never `LIBRARY_DIR` itself or
+  `torrents/`), best-effort `torrent.delete(selectedInfoHash, true)`, then
+  delete the row (subtitle tracks cascade). A failed media deletion aborts
+  without removing the row; a torrent deletion failure is logged and the row
+  is still removed (retention cleans the torrent later).
+  **Capability service:** `GET /api/capabilities` → `{tier: 'gpu'|'cpu',
+  hardwareTranscode, whisperDevice: 'cuda'|'cpu'|'unknown', tierSource:
+  'override'|'auto'}`. tier = `capability_tier` override, else
+  `HARDWARE_TRANSCODE ? 'gpu' : 'cpu'`. whisperDevice is worker-reported:
+  the worker POSTs `{device}` once at startup to a new internal
+  `POST /api/internal/worker/device`, stored in settings.
+  **Web UI:** `/settings` route + SettingsScreen (disk usage bar, min-free,
+  quality profile, subtitle languages, capability tier display/override), a
+  per-item Delete button on the Library screen (with confirm), and a
+  Settings button in the TopBar.

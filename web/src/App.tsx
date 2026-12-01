@@ -10,6 +10,7 @@ import { BrowseScreen } from './screens/BrowseScreen';
 import { DetailScreen } from './screens/DetailScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
 import { PlayerScreen } from './screens/PlayerScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 
 type AuthState = 'checking' | 'signed-in' | 'signed-out';
 
@@ -23,6 +24,8 @@ function Screen({ route }: { route: Route }) {
       return <DetailScreen tmdbId={route.tmdbId} />;
     case 'library':
       return <LibraryScreen />;
+    case 'settings':
+      return <SettingsScreen />;
     case 'player':
       return <PlayerScreen itemId={route.itemId} />;
     case 'login':
