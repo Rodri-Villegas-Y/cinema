@@ -152,6 +152,10 @@ services:
       args:
         - PUID=${PUID:-1000}
         - PGID=${PGID:-1000}
+        # Translation models converted at BUILD time (T13, L40): a space
+        # separated list of OPUS-MT pairs, e.g. TRANSLATION_PAIRS="en-es ko-en".
+        # Adding a pair means rebuilding the image.
+        - TRANSLATION_PAIRS=${TRANSLATION_PAIRS:-en-es}
     container_name: cinema-worker
     environment:
       - BACKEND_URL=http://backend:8080
@@ -179,6 +183,23 @@ services:
       - OPENSUBTITLES_USERNAME=${OPENSUBTITLES_USERNAME:-}
       - OPENSUBTITLES_PASSWORD=${OPENSUBTITLES_PASSWORD:-}
       - SUBDL_API_KEY=${SUBDL_API_KEY:-}
+      # Translation (T13, L40). `local` uses the OPUS-MT models baked into the
+      # image (free, CPU, no network); `ollama` / `openai-compatible` use one
+      # OpenAI-compatible chat endpoint (`/v1`), which translates with context.
+      - TRANSLATION_ENGINE=${TRANSLATION_ENGINE:-local}
+      - TRANSLATION_MODEL=${TRANSLATION_MODEL:-}
+      # 0 = the engine default (16 cues local, 40 cues chat).
+      - TRANSLATION_BATCH_SIZE=${TRANSLATION_BATCH_SIZE:-0}
+      # 0 = CTranslate2 picks the thread count.
+      - TRANSLATION_THREADS=${TRANSLATION_THREADS:-0}
+      # One job stops translating after this long.
+      - TRANSLATION_MAX_SECONDS=${TRANSLATION_MAX_SECONDS:-900}
+      # Where the image keeps the converted models.
+      - TRANSLATION_MODELS_DIR=${TRANSLATION_MODELS_DIR:-/opt/models}
+      # The local engine is the default; these only matter for the chat ones.
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - TZ=${TZ:-UTC}
     volumes:
       # Read-only: the token file is the backend's, the worker only reads it.

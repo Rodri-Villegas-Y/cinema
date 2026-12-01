@@ -342,7 +342,10 @@ class RetryOutcomeTest(LoopTestCase):
         joined = "\n".join(logs.output)
         self.assertNotIn("api-key-abc123", joined)
         self.assertNotIn("super-secret-password", joined)
-        self.assertEqual([stage.name for stage in pipeline.stages], ["sidecar", "opensubtitles"])
+        self.assertEqual(
+            [stage.name for stage in pipeline.stages],
+            ["sidecar", "opensubtitles", "translate"],
+        )
 
 
 class BuildPipelineTest(unittest.TestCase):
@@ -357,15 +360,39 @@ class BuildPipelineTest(unittest.TestCase):
 
     def test_opensubtitles_is_registered_only_when_fully_configured(self):
         names = [stage.name for stage in worker_main.build_pipeline(self.env(), _NullReporter()).stages]
-        self.assertEqual(names, ["sidecar"])
+        self.assertEqual(names, ["sidecar", "translate"])
 
         partial = self.env(
             OPENSUBTITLES_API_KEY="key", OPENSUBTITLES_USERNAME="user"
         )
         self.assertEqual(
             [stage.name for stage in worker_main.build_pipeline(partial, _NullReporter()).stages],
-            ["sidecar"],
+            ["sidecar", "translate"],
         )
+
+    def test_translation_is_registered_after_opensubtitles_by_default(self):
+        stages = worker_main.build_pipeline(self.env(), _NullReporter()).stages
+        self.assertEqual([stage.name for stage in stages], ["sidecar", "translate"])
+
+    def test_translation_off_leaves_the_old_stage_list(self):
+        with self.assertLogs("cinema_worker", level="INFO") as logs:
+            stages = worker_main.build_pipeline(
+                self.env(TRANSLATION_ENGINE="off"), _NullReporter()
+            ).stages
+
+        self.assertEqual([stage.name for stage in stages], ["sidecar"])
+        self.assertIn("translate stage is off", "\n".join(logs.output))
+
+    def test_a_misconfigured_chat_engine_disables_the_stage_with_one_warning(self):
+        with self.assertLogs("cinema_worker", level="INFO") as logs:
+            stages = worker_main.build_pipeline(
+                self.env(TRANSLATION_ENGINE="openai-compatible"), _NullReporter()
+            ).stages
+
+        self.assertEqual([stage.name for stage in stages], ["sidecar"])
+        joined = "\n".join(logs.output)
+        self.assertIn("translate stage disabled", joined)
+        self.assertNotIn("Traceback", joined)
 
     def test_a_disabled_source_is_announced_once(self):
         with self.assertLogs("cinema_worker", level="INFO") as logs:
@@ -381,7 +408,10 @@ class BuildPipelineTest(unittest.TestCase):
             OPENSUBTITLES_PASSWORD="password",
         )
         pipeline = worker_main.build_pipeline(configured, _NullReporter())
-        self.assertEqual([stage.name for stage in pipeline.stages], ["sidecar", "opensubtitles"])
+        self.assertEqual(
+            [stage.name for stage in pipeline.stages],
+            ["sidecar", "opensubtitles", "translate"],
+        )
 
 
 class _NullReporter:

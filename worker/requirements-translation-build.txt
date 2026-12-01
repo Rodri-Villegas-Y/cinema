@@ -1,0 +1,19 @@
+# Translation model conversion (T13, design L40). BUILD STAGE ONLY.
+#
+# The Dockerfile installs torch FIRST, from the CPU wheel index, because the
+# default PyPI wheel for Linux carries the CUDA runtime (~2.5 GB) and this image
+# translates on the CPU:
+#
+#   pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.9.1"
+#
+# Afterwards these packages are enough for `ct2-transformers-converter` to load
+# a Helsinki-NLP (Marian) checkpoint and write an int8 CTranslate2 model. None
+# of them is installed in the final image.
+#
+# transformers is pinned to a 4.x release on purpose: CTranslate2 4.x converters
+# are written against the transformers 4.x APIs.
+transformers==4.57.6
+sentencepiece==0.2.3
+ctranslate2==4.9.1
+# transformers 4.x requires huggingface-hub<1.0; pinned for reproducibility.
+huggingface_hub==0.36.2

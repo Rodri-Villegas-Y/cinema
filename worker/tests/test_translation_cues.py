@@ -1,0 +1,490 @@
+"""Cue-aware translation: SRT round-trip and the text handling rules (L40).
+
+Everything here is pure: a fake translator records what it was asked and the
+tests assert the text going in, the text coming out, the guards around it and
+the stats the stage and the CLI report.
+"""
+
+import logging
+import unittest
+
+from cinema_worker.translation.base import (
+    TranslationFailed,
+    TranslationTimeout,
+    UnsupportedPair,
+)
+from cinema_worker.translation.cues import (
+    is_degenerate,
+    parse_srt,
+    render_srt,
+    repeated_ngram,
+    translate_srt,
+    wrap_text,
+)
+from tests.translation_fakes import FakeTranslator
+
+SRT = (
+    "1\n00:00:01,000 --> 00:00:02,500\nHello there\n\n"
+    "2\n00:00:03,000 --> 00:00:04,000\n- Hi\n- Hello\n\n"
+    "3\n00:00:05,000 --> 00:00:06,000\n<i>Italic line</i>\n"
+)
+
+
+def one(*lines, start="00:00:01,000", end="00:00:02,000", number="1"):
+    """One-cue SRT document."""
+    return f"{number}\n{start} --> {end}\n" + "\n".join(lines) + "\n"
+
+
+def body(text, *, cue=0):
+    """The text lines of cue `cue` of a rendered SRT."""
+    return list(parse_srt(text)[cue].lines)
+
+
+class ParseRenderTest(unittest.TestCase):
+    def test_a_document_round_trips_with_ids_times_and_blank_lines(self):
+        self.assertEqual(render_srt(parse_srt(SRT)), SRT)
+
+    def test_cue_fields_are_kept_as_written(self):
+        cues = parse_srt(SRT)
+        self.assertEqual(len(cues), 3)
+        self.assertEqual(cues[1].number, "2")
+        self.assertEqual(cues[1].timing, "00:00:03,000 --> 00:00:04,000")
+        self.assertEqual(cues[1].lines, ("- Hi", "- Hello"))
+
+    def test_a_cue_without_a_number_round_trips(self):
+        text = "00:00:01,000 --> 00:00:02,000\nHello\n"
+        cues = parse_srt(text)
+        self.assertIsNone(cues[0].number)
+        self.assertEqual(render_srt(cues), text)
+
+    def test_position_hints_stay_on_the_timing_line(self):
+        text = "1\n00:00:01,000 --> 00:00:02,000 X1:040 X2:600\nHello\n"
+        self.assertEqual(render_srt(parse_srt(text)), text)
+
+    def test_a_webvtt_header_is_preserved(self):
+        text = "WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nHello\n"
+        cues = parse_srt(text)
+        self.assertIsNone(cues[0].timing)
+        self.assertEqual(render_srt(cues), text)
+
+    def test_crlf_is_normalised_and_the_result_ends_with_one_newline(self):
+        cues = parse_srt("1\r\n00:00:01,000 --> 00:00:02,000\r\nHello\r\n")
+        self.assertEqual(render_srt(cues), "1\n00:00:01,000 --> 00:00:02,000\nHello\n")
+
+    def test_empty_text_has_no_cues(self):
+        self.assertEqual(parse_srt(""), [])
+        self.assertEqual(render_srt([]), "")
+
+
+class WrapTest(unittest.TestCase):
+    def test_a_short_line_stays_one_line(self):
+        self.assertEqual(wrap_text("Hola"), ["Hola"])
+
+    def test_two_lines_are_balanced(self):
+        self.assertEqual(
+            wrap_text("one two three four five six", width=20),
+            ["one two three", "four five six"],
+        )
+
+    def test_never_more_than_two_lines_when_a_balanced_split_fits(self):
+        lines = wrap_text("Esta línea fue cortada por el autor y sigue aquí mismo")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(len(line) <= 42 for line in lines), lines)
+
+    def test_a_word_longer_than_the_width_is_not_broken(self):
+        self.assertEqual(wrap_text("x" * 60), ["x" * 60])
+
+    def test_whitespace_is_collapsed(self):
+        self.assertEqual(wrap_text("  hola   mundo  "), ["hola mundo"])
+
+
+class GuardTest(unittest.TestCase):
+    def test_empty_output_is_degenerate(self):
+        self.assertTrue(is_degenerate("Hello", ""))
+        self.assertTrue(is_degenerate("Hello", "   "))
+
+    def test_more_than_four_times_the_source_length_is_degenerate(self):
+        self.assertTrue(is_degenerate("Hello", "x" * 21))
+
+    def test_exactly_four_times_the_source_length_is_accepted(self):
+        self.assertFalse(is_degenerate("Hello", "x" * 20))
+
+    def test_a_repeated_ngram_loop_is_degenerate(self):
+        self.assertTrue(is_degenerate("Hello", "muy muy muy muy"))
+        self.assertTrue(is_degenerate("Hello", "que si que si que si que si"))
+
+    def test_a_normal_translation_is_not_degenerate(self):
+        self.assertFalse(is_degenerate("Hello there", "Hola a todos"))
+
+    def test_repeated_ngram_reports_what_repeats(self):
+        self.assertEqual(repeated_ngram("no no no no"), "no")
+        self.assertEqual(repeated_ngram("a b a b a b a b"), "a b")
+        self.assertIsNone(repeated_ngram("la la la"))
+        self.assertIsNone(repeated_ngram("Hola a todos"))
+
+
+class TranslateSrtTest(unittest.TestCase):
+    def setUp(self):
+        # The fallback paths log warnings on purpose; keep the suite readable.
+        logging.getLogger("cinema_worker.translation").setLevel(logging.ERROR)
+        self.addCleanup(
+            logging.getLogger("cinema_worker.translation").setLevel, logging.NOTSET
+        )
+
+    def translate(self, text, translator=None, **kwargs):
+        translator = translator or FakeTranslator()
+        return translate_srt(text, "en", "es", translator, **kwargs), translator
+
+    def test_every_cue_is_translated_in_one_batch_and_the_srt_keeps_its_shape(self):
+        (result, stats), translator = self.translate(SRT)
+
+        self.assertEqual(translator.batches, [["Hello there", "Hi", "Hello", "Italic line"]])
+        self.assertIn("HELLO THERE", result)
+        self.assertIn("- HI", result)
+        self.assertEqual(
+            [cue.number for cue in parse_srt(result)], ["1", "2", "3"]
+        )
+        self.assertEqual(parse_srt(result)[0].timing, "00:00:01,000 --> 00:00:02,500")
+        self.assertEqual(stats.cues, 3)
+        self.assertEqual(stats.translated, 3)
+        self.assertEqual(stats.kept_source, 0)
+        self.assertEqual(stats.engine, "fake")
+        self.assertEqual(stats.model, "fake-model")
+        self.assertGreaterEqual(stats.seconds, 0.0)
+
+    def test_formatting_tags_are_stripped_translated_and_reapplied(self):
+        (result, _stats), translator = self.translate(one("<i>Hello there</i>"))
+
+        self.assertEqual(translator.batches, [["Hello there"]])
+        self.assertEqual(body(result), ["<i>HELLO THERE</i>"])
+
+    def test_bold_underline_and_a_position_marker_survive(self):
+        (result, _stats), translator = self.translate(
+            one("{\\an8}<b><u>Watch out</u></b>")
+        )
+
+        self.assertEqual(translator.batches, [["Watch out"]])
+        self.assertEqual(body(result), ["{\\an8}<b><u>WATCH OUT</u></b>"])
+
+    def test_italic_across_two_lines_wraps_the_whole_cue(self):
+        (result, _stats), translator = self.translate(
+            one("<i>This is a long line", "wrapped in italics</i>")
+        )
+
+        self.assertEqual(
+            translator.batches, [["This is a long line wrapped in italics"]]
+        )
+        self.assertEqual(body(result), ["<i>THIS IS A LONG LINE WRAPPED IN ITALICS</i>"])
+
+    def test_dialogue_dash_lines_are_translated_per_line_and_keep_their_dash(self):
+        (result, _stats), translator = self.translate(one("- Hi", "- Hello"))
+
+        self.assertEqual(translator.batches, [["Hi", "Hello"]])
+        self.assertEqual(body(result), ["- HI", "- HELLO"])
+
+    def test_soft_wrapped_lines_are_joined_for_translation(self):
+        (result, _stats), translator = self.translate(
+            one("This line was wrapped by the author", "and it continues here")
+        )
+
+        self.assertEqual(
+            translator.batches,
+            [["This line was wrapped by the author and it continues here"]],
+        )
+        self.assertTrue(len(body(result)) <= 2, body(result))
+        self.assertEqual(
+            " ".join(body(result)),
+            "THIS LINE WAS WRAPPED BY THE AUTHOR AND IT CONTINUES HERE",
+        )
+
+    def test_the_translation_is_rewrapped_to_two_lines_of_about_42_chars(self):
+        spanish = "Esta línea fue cortada por el autor y sigue aquí mismo"
+        (result, _stats), _translator = self.translate(
+            one("This line was wrapped by the author", "and it continues here"),
+            FakeTranslator(lambda _text: spanish),
+        )
+
+        lines = body(result)
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(len(line) <= 42 for line in lines), lines)
+        self.assertEqual(" ".join(lines), spanish)
+
+    def test_a_music_line_is_kept_and_never_sent_to_the_engine(self):
+        (result, stats), translator = self.translate(one("♪"))
+
+        self.assertEqual(translator.calls, [])
+        self.assertEqual(body(result), ["♪"])
+        self.assertEqual(stats.cues, 1)
+        self.assertEqual(stats.translated, 1)
+        self.assertEqual(stats.kept_source, 0)
+
+    def test_music_notes_next_to_words_are_kept_verbatim(self):
+        (result, _stats), translator = self.translate(one("♪ La la ♪"))
+
+        # The notes never reach the engine: a live OPUS-MT run answered `*…*`.
+        self.assertEqual(translator.batches, [["La la"]])
+        self.assertEqual(body(result), ["♪ LA LA ♪"])
+
+    def test_music_notes_are_kept_even_when_the_engine_rewrites_them(self):
+        (result, _stats), _translator = self.translate(
+            one("♪ La la ♪"), FakeTranslator(lambda _text: "* La la *")
+        )
+
+        self.assertEqual(body(result), ["♪ * La la * ♪"])
+
+    def test_notes_around_a_bracketed_line_are_all_kept(self):
+        (result, _stats), translator = self.translate(one("♪ [door slams] ♪"))
+
+        self.assertEqual(translator.batches, [["door slams"]])
+        self.assertEqual(body(result), ["♪ [DOOR SLAMS] ♪"])
+
+    def test_bracketed_text_is_translated_with_the_brackets_kept(self):
+        (result, _stats), translator = self.translate(one("[door slams]"))
+
+        self.assertEqual(translator.batches, [["door slams"]])
+        self.assertEqual(body(result), ["[DOOR SLAMS]"])
+
+    def test_parenthesised_text_is_translated_with_the_parentheses_kept(self):
+        (result, _stats), translator = self.translate(one("(phone rings)"))
+
+        self.assertEqual(translator.batches, [["phone rings"]])
+        self.assertEqual(body(result), ["(PHONE RINGS)"])
+
+    def test_numbers_and_names_are_left_to_the_engine(self):
+        (result, _stats), translator = self.translate(one("Mr. Deckard has 3 kids"))
+
+        self.assertEqual(translator.batches, [["Mr. Deckard has 3 kids"]])
+        self.assertEqual(body(result), ["MR. DECKARD HAS 3 KIDS"])
+
+    def test_the_original_timings_and_numbers_are_untouched(self):
+        (result, _stats), _translator = self.translate(SRT)
+
+        self.assertEqual(
+            [cue.timing for cue in parse_srt(result)],
+            [cue.timing for cue in parse_srt(SRT)],
+        )
+        self.assertEqual(render_srt(parse_srt(result)).count("\n\n"), 2)
+
+
+class EmptyOutputGuardTest(unittest.TestCase):
+    def setUp(self):
+        logging.getLogger("cinema_worker.translation").setLevel(logging.ERROR)
+        self.addCleanup(
+            logging.getLogger("cinema_worker.translation").setLevel, logging.NOTSET
+        )
+
+    def test_an_empty_output_is_retried_once_with_a_ngram_limit(self):
+        translator = FakeTranslator(lambda text: "" if len(translator.calls) == 1 else "HOLA")
+        # Bind after construction so the mapper can look at the call count.
+        result, stats = translate_srt(one("Hello"), "en", "es", translator)
+
+        self.assertEqual(len(translator.calls), 2)
+        self.assertIsNone(translator.calls[0].no_repeat_ngram_size)
+        self.assertEqual(translator.calls[1].no_repeat_ngram_size, 3)
+        self.assertEqual(body(result), ["HOLA"])
+        self.assertEqual(stats.kept_source, 0)
+
+    def test_a_second_degenerate_answer_keeps_the_source_text(self):
+        translator = FakeTranslator(lambda _text: "")
+        result, stats = translate_srt(one("Hello"), "en", "es", translator)
+
+        self.assertEqual(len(translator.calls), 2)
+        self.assertEqual(body(result), ["Hello"])
+        self.assertEqual(stats.kept_source, 1)
+        self.assertEqual(stats.translated, 0)
+
+    def test_an_output_four_times_too_long_keeps_the_source_text(self):
+        translator = FakeTranslator(lambda _text: "x" * 200)
+        result, stats = translate_srt(one("Hello"), "en", "es", translator)
+
+        self.assertEqual(body(result), ["Hello"])
+        self.assertEqual(stats.kept_source, 1)
+
+    def test_a_repeated_ngram_loop_keeps_the_source_text(self):
+        translator = FakeTranslator(lambda _text: "muy muy muy muy")
+        result, stats = translate_srt(one("Hello"), "en", "es", translator)
+
+        self.assertEqual(body(result), ["Hello"])
+        self.assertEqual(stats.kept_source, 1)
+
+    def test_only_the_failing_cue_keeps_its_source_text(self):
+        def mapper(text):
+            return "" if text == "bad" else text.upper()
+
+        translator = FakeTranslator(mapper)
+        text = one("good one") + "\n" + one("bad", number="2")
+        result, stats = translate_srt(text, "en", "es", translator)
+
+        self.assertEqual(body(result, cue=0), ["GOOD ONE"])
+        self.assertEqual(body(result, cue=1), ["bad"])
+        self.assertEqual(stats.cues, 2)
+        self.assertEqual(stats.kept_source, 1)
+        self.assertEqual(stats.translated, 1)
+
+    def test_a_kept_cue_still_keeps_its_original_tags_and_lines(self):
+        translator = FakeTranslator(lambda _text: "")
+        result, _stats = translate_srt(
+            one("<i>Hello</i>", "and goodbye"), "en", "es", translator
+        )
+
+        self.assertEqual(body(result), ["<i>Hello</i>", "and goodbye"])
+
+
+class BatchingTest(unittest.TestCase):
+    def setUp(self):
+        logging.getLogger("cinema_worker.translation").setLevel(logging.ERROR)
+        self.addCleanup(
+            logging.getLogger("cinema_worker.translation").setLevel, logging.NOTSET
+        )
+
+    def document(self, count):
+        blocks = [
+            one(f"cue {index}", number=str(index), start=f"00:00:0{index},000",
+                end=f"00:00:0{index},500")
+            for index in range(1, count + 1)
+        ]
+        return "\n".join(blocks)
+
+    def test_cues_are_sent_in_batches_of_the_requested_size(self):
+        translator = FakeTranslator()
+        translate_srt(self.document(5), "en", "es", translator, batch_size=2)
+
+        self.assertEqual([len(batch) for batch in translator.batches], [2, 2, 1])
+
+    def test_each_batch_carries_the_three_preceding_cues_as_context(self):
+        translator = FakeTranslator()
+        translate_srt(self.document(4), "en", "es", translator, batch_size=1)
+
+        self.assertEqual(translator.calls[0].context, [])
+        self.assertEqual(translator.calls[1].context, ["cue 1"])
+        self.assertEqual(translator.calls[3].context, ["cue 1", "cue 2", "cue 3"])
+
+    def test_a_batch_failure_is_retried_cue_by_cue(self):
+        def error(texts):
+            return TranslationFailed("batch too large") if len(texts) > 1 else None
+
+        translator = FakeTranslator(error=error)
+        result, stats = translate_srt(self.document(3), "en", "es", translator)
+
+        self.assertEqual(len(translator.calls), 4)  # one batch + three single cues
+        self.assertEqual(stats.kept_source, 0)
+        self.assertEqual(body(result, cue=2), ["CUE 3"])
+
+    def test_a_cue_that_fails_alone_keeps_its_source_text(self):
+        def error(texts):
+            return TranslationFailed("nope") if "cue 2" in texts else None
+
+        translator = FakeTranslator(error=error)
+        result, stats = translate_srt(self.document(3), "en", "es", translator)
+
+        self.assertEqual(body(result, cue=1), ["cue 2"])
+        self.assertEqual(stats.kept_source, 1)
+        self.assertEqual(stats.translated, 2)
+
+
+class DeadlineTest(unittest.TestCase):
+    def test_a_passed_deadline_raises_before_another_batch(self):
+        now = 0.0
+
+        def clock():
+            return now
+
+        translator = FakeTranslator()
+        answer = translator.translate
+
+        def translate(texts, src, tgt, **kwargs):
+            nonlocal now
+            now += 10.0
+            return answer(texts, src, tgt, **kwargs)
+
+        translator.translate = translate  # type: ignore[method-assign]
+
+        with self.assertRaises(TranslationTimeout):
+            translate_srt(
+                one("one") + "\n" + one("two", number="2"),
+                "en",
+                "es",
+                translator,
+                batch_size=1,
+                deadline=5.0,
+                clock=clock,
+            )
+
+    def test_a_deadline_that_is_not_reached_finishes_normally(self):
+        translator = FakeTranslator()
+        result, _stats = translate_srt(
+            one("Hello"), "en", "es", translator, deadline=10.0, clock=lambda: 0.0
+        )
+        self.assertEqual(body(result), ["HELLO"])
+
+
+class FailureTest(unittest.TestCase):
+    def setUp(self):
+        logging.getLogger("cinema_worker.translation").setLevel(logging.ERROR)
+        self.addCleanup(
+            logging.getLogger("cinema_worker.translation").setLevel, logging.NOTSET
+        )
+
+    def test_the_same_language_is_not_a_translation(self):
+        with self.assertRaises(UnsupportedPair):
+            translate_srt(one("Hello"), "es", "es", FakeTranslator())
+
+    def test_a_translator_returning_the_wrong_number_of_texts_keeps_the_source(self):
+        translator = FakeTranslator()
+        translator.translate = (  # type: ignore[method-assign]
+            lambda texts, src, tgt, **kwargs: []
+        )
+
+        result, stats = translate_srt(one("Hello", "there"), "en", "es", translator)
+
+        self.assertEqual(body(result), ["Hello", "there"])
+        self.assertEqual(stats.kept_source, 1)
+
+    def test_a_translator_that_is_unavailable_propagates(self):
+        from cinema_worker.translation.base import TranslationUnavailable
+
+        translator = FakeTranslator(error=TranslationUnavailable("no model"))
+        with self.assertRaises(TranslationUnavailable):
+            translate_srt(one("Hello"), "en", "es", translator)
+
+    def test_a_translator_timeout_propagates(self):
+        translator = FakeTranslator(error=TranslationTimeout("too slow"))
+        with self.assertRaises(TranslationTimeout):
+            translate_srt(one("Hello"), "en", "es", translator)
+
+    def test_a_subtitle_without_cues_is_returned_unchanged(self):
+        translator = FakeTranslator()
+        result, stats = translate_srt("", "en", "es", translator)
+
+        self.assertEqual(result, "")
+        self.assertEqual(stats.cues, 0)
+        self.assertEqual(translator.calls, [])
+
+
+class StatsTest(unittest.TestCase):
+    def test_stats_report_the_engine_and_the_rate(self):
+        translator = FakeTranslator(engine="local", model="opus-mt-en-es")
+        _result, stats = translate_srt(SRT, "en", "es", translator)
+
+        self.assertEqual(stats.engine, "local")
+        self.assertEqual(stats.model, "opus-mt-en-es")
+        self.assertGreaterEqual(stats.cues_per_second, 0.0)
+        payload = stats.to_payload()
+        self.assertEqual(
+            sorted(payload),
+            sorted(
+                [
+                    "cues",
+                    "translated",
+                    "kept_source",
+                    "seconds",
+                    "engine",
+                    "model",
+                    "cues_per_second",
+                ]
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -27,6 +27,9 @@ from .pipeline import JobResult, Pipeline
 from .sidecar import SidecarStage
 from .state import StateStore
 from .sync_validator import SyncValidator
+from .translation.base import TranslationUnavailable
+from .translation.factory import build_translator
+from .translation.stage import TranslationStage
 
 #: First retry delay after a transient failure, doubling up to the cap.
 DEFAULT_BACKOFF_INITIAL = 1.0
@@ -56,6 +59,11 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
     candidate budget: that is exactly the T11 behaviour. With `auto` (the
     default) every non-hash candidate is scored against the film's speech and
     synced with alass/ffsubsync before it is delivered (L36).
+
+    The `translate` stage (T13, L40) is last: it turns a track an earlier stage
+    left behind into a wanted language that is still missing. It is registered
+    unless `TRANSLATION_ENGINE=off`, and a misconfigured chat engine disables it
+    with one warning instead of failing the worker.
     """
     log = logging.getLogger("cinema_worker")
     stages: list[Any] = [SidecarStage(config.library_dir, config.languages)]
@@ -110,6 +118,40 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
             "opensubtitles source is disabled: set OPENSUBTITLES_API_KEY, "
             "OPENSUBTITLES_USERNAME and OPENSUBTITLES_PASSWORD to enable it"
         )
+
+    if config.translation_enabled:
+        translator = None
+        try:
+            translator = build_translator(config, logger=log)
+        except TranslationUnavailable as exc:
+            log.warning(
+                "translate stage disabled: %s (engine=%s)",
+                exc,
+                config.translation_engine,
+            )
+        if translator is not None:
+            log.info(
+                "translate stage enabled (engine=%s, model=%s, batch_size=%s, "
+                "threads=%s, max_seconds=%s, models_dir=%s)",
+                config.translation_engine,
+                config.translation_model or "engine default",
+                config.translation_batch_size or "engine default",
+                config.translation_threads,
+                config.translation_max_seconds,
+                config.translation_models_dir,
+            )
+            stages.append(
+                TranslationStage(
+                    translator,
+                    library_dir=config.library_dir,
+                    languages=config.languages,
+                    max_seconds=config.translation_max_seconds,
+                    batch_size=config.translation_batch_size or None,
+                    reporter=client.progress,
+                )
+            )
+    else:
+        log.info("translate stage is off (TRANSLATION_ENGINE=off)")
 
     return Pipeline(
         stages,
@@ -240,7 +282,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     log.info(
         "subtitle worker starting version=%s backend_url=%s library_dir=%s "
         "state_dir=%s opensubtitles=%s languages=%s poll_seconds=%s "
-        "token_source=%s sync=%s",
+        "token_source=%s sync=%s translation=%s",
         __version__,
         config.backend_url,
         config.library_dir,
@@ -250,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config.poll_seconds,
         config.token_source,
         config.subtitle_sync,
+        config.translation_engine,
     )
 
     run_loop(config, stop, logger=log)

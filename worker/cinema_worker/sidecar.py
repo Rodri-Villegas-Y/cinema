@@ -44,6 +44,28 @@ def find_sidecar_tracks(
     Only paths inside `library_dir` are returned: the backend refuses to serve
     (and to store) a track outside the library, so nothing else is offered.
     """
+    wanted = parse_languages(languages)
+    tracks = [
+        track
+        for track in discover_subtitle_tracks(video_path, library_dir=library_dir)
+        if track.language == UNDETERMINED_LANGUAGE
+        or not wanted
+        or track.language in wanted
+    ]
+    return select_tracks(tracks, wanted)
+
+
+def discover_subtitle_tracks(
+    video_path: str | os.PathLike[str],
+    *,
+    library_dir: str | os.PathLike[str],
+) -> list[Track]:
+    """Every subtitle file next to `video_path`, in any language, sorted.
+
+    The unfiltered core of `find_sidecar_tracks`, also used by the `translate`
+    stage (T13): translating needs *all* the languages that are already there,
+    not just the ones the job asked for.
+    """
     video = Path(video_path)
     root = Path(library_dir)
     if not _is_inside(video, root):
@@ -51,7 +73,6 @@ def find_sidecar_tracks(
 
     basename = video.stem
     prefix = f"{basename}."
-    wanted = parse_languages(languages)
 
     try:
         siblings = sorted(video.parent.iterdir())
@@ -75,8 +96,6 @@ def find_sidecar_tracks(
         language = _language_from_name(remainder)
         if language is None:
             continue
-        if language != UNDETERMINED_LANGUAGE and wanted and language not in wanted:
-            continue
         if not _is_inside(candidate, root):
             continue
 
@@ -88,7 +107,7 @@ def find_sidecar_tracks(
                 language=language, path=str(candidate), source="sidecar"
             )
 
-    return select_tracks(best.values(), wanted)
+    return sorted(best.values(), key=lambda track: track.language)
 
 
 def _language_from_name(remainder: str) -> str | None:

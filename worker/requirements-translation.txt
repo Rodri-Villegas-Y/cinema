@@ -1,0 +1,11 @@
+# Translation RUNTIME (T13, design L40). Installed into the final image.
+#
+# The local engine needs only the CTranslate2 runtime and the sentencepiece
+# tokenizers: the OPUS-MT models themselves are converted at BUILD time (see
+# requirements-translation-build.txt) and copied into /opt/models, so torch and
+# transformers never reach the final image.
+#
+# Both pins matter: CTranslate2's model format and the sentencepiece decoder are
+# what the converted models were built for.
+ctranslate2==4.9.1
+sentencepiece==0.2.3

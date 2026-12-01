@@ -239,3 +239,107 @@ class SyncConfigTest(unittest.TestCase):
                     ).subtitle_max_moved_fraction,
                     0.005,
                 )
+
+
+class TranslationConfigTest(unittest.TestCase):
+    """T13 (L40): the engine, the model, the batch/threads/deadline knobs."""
+
+    def test_defaults_match_the_design(self):
+        config = load_config({})
+        self.assertEqual(config.translation_engine, "local")
+        self.assertTrue(config.translation_enabled)
+        self.assertIsNone(config.translation_model)
+        self.assertEqual(config.translation_batch_size, 0)
+        self.assertEqual(config.translation_threads, 0)
+        self.assertEqual(config.translation_max_seconds, 900.0)
+        self.assertEqual(config.translation_models_dir, Path("/opt/models"))
+        self.assertEqual(config.ollama_base_url, "http://ollama:11434")
+        self.assertIsNone(config.openai_base_url)
+        self.assertIsNone(config.openai_api_key)
+
+    def test_every_supported_engine_is_accepted(self):
+        for value in ("local", "ollama", "openai-compatible", "off"):
+            with self.subTest(value=value):
+                config = load_config({"TRANSLATION_ENGINE": value})
+                self.assertEqual(config.translation_engine, value)
+
+    def test_the_engine_is_case_insensitive_and_unknown_values_fall_back(self):
+        self.assertEqual(
+            load_config({"TRANSLATION_ENGINE": " OLLAMA "}).translation_engine, "ollama"
+        )
+        for value in ("", "google", "chat", "1"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSLATION_ENGINE": value}).translation_engine,
+                    "local",
+                )
+
+    def test_off_disables_translation(self):
+        self.assertFalse(
+            load_config({"TRANSLATION_ENGINE": "off"}).translation_enabled
+        )
+
+    def test_the_model_and_the_chat_endpoints_are_read(self):
+        config = load_config(
+            {
+                "TRANSLATION_MODEL": " llama3.1:8b ",
+                "OLLAMA_BASE_URL": "http://host:11434/",
+                "OPENAI_BASE_URL": "https://api.example.com/v1/",
+                "OPENAI_API_KEY": " sk-test ",
+            }
+        )
+        self.assertEqual(config.translation_model, "llama3.1:8b")
+        self.assertEqual(config.ollama_base_url, "http://host:11434")
+        self.assertEqual(config.openai_base_url, "https://api.example.com/v1")
+        self.assertEqual(config.openai_api_key, "sk-test")
+
+    def test_the_batch_size_is_zero_by_default_and_clamped(self):
+        self.assertEqual(
+            load_config({"TRANSLATION_BATCH_SIZE": "12"}).translation_batch_size, 12
+        )
+        self.assertEqual(
+            load_config({"TRANSLATION_BATCH_SIZE": "-4"}).translation_batch_size, 0
+        )
+        self.assertEqual(
+            load_config({"TRANSLATION_BATCH_SIZE": "9999"}).translation_batch_size, 200
+        )
+        for value in ("", "abc"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSLATION_BATCH_SIZE": value}).translation_batch_size,
+                    0,
+                )
+
+    def test_the_threads_default_to_auto_and_are_clamped(self):
+        self.assertEqual(
+            load_config({"TRANSLATION_THREADS": "4"}).translation_threads, 4
+        )
+        self.assertEqual(
+            load_config({"TRANSLATION_THREADS": "-1"}).translation_threads, 0
+        )
+        self.assertEqual(
+            load_config({"TRANSLATION_THREADS": "400"}).translation_threads, 64
+        )
+        for value in ("", "many"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSLATION_THREADS": value}).translation_threads, 0
+                )
+
+    def test_the_deadline_is_positive_and_defaults_to_fifteen_minutes(self):
+        self.assertEqual(
+            load_config({"TRANSLATION_MAX_SECONDS": "120"}).translation_max_seconds,
+            120.0,
+        )
+        for value in ("0", "-5", "abc", ""):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"TRANSLATION_MAX_SECONDS": value}).translation_max_seconds,
+                    900.0,
+                )
+
+    def test_the_models_dir_is_configurable(self):
+        self.assertEqual(
+            load_config({"TRANSLATION_MODELS_DIR": "/models"}).translation_models_dir,
+            Path("/models"),
+        )

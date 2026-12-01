@@ -18,6 +18,7 @@ from .syncers import (
     MAX_SPLIT_PENALTY,
     MIN_SPLIT_PENALTY,
 )
+from .translation.local import DEFAULT_MODELS_DIR as DEFAULT_TRANSLATION_MODELS_DIR
 
 DEFAULT_BACKEND_URL = "http://backend:8080"
 DEFAULT_TOKEN_FILE = "/data/worker.token"
@@ -43,6 +44,17 @@ DEFAULT_VAD_AGGRESSIVENESS = 2
 DEFAULT_SUBTITLE_ALASS_SPLIT_PENALTY = DEFAULT_ALASS_SPLIT_PENALTY
 #: Share of cues a sync tool may move independently before it is not trusted.
 DEFAULT_SUBTITLE_MAX_MOVED_FRACTION = DEFAULT_MAX_MOVED_FRACTION
+#: T13 (L40): pluggable translation. `local` needs no network and no key.
+DEFAULT_TRANSLATION_ENGINE = "local"
+TRANSLATION_ENGINES = ("local", "ollama", "openai-compatible", "off")
+#: 0 = the engine's own default (16 local cues, 40 chat cues).
+DEFAULT_TRANSLATION_BATCH_SIZE = 0
+#: 0 = CTranslate2 picks the thread count.
+DEFAULT_TRANSLATION_THREADS = 0
+#: One job stops translating after this many seconds (the stage reports it).
+DEFAULT_TRANSLATION_MAX_SECONDS = 900.0
+#: Ollama speaks the OpenAI API on this host by default (compose service).
+DEFAULT_OLLAMA_BASE_URL = "http://ollama:11434"
 
 
 def parse_languages(value: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -159,6 +171,28 @@ class Config:
     alass_split_penalty: float = DEFAULT_SUBTITLE_ALASS_SPLIT_PENALTY
     #: Share of cues a sync tool may move independently, 0–1 (L38 guard).
     subtitle_max_moved_fraction: float = DEFAULT_SUBTITLE_MAX_MOVED_FRACTION
+    #: `local` | `ollama` | `openai-compatible` | `off` (T13, L40).
+    translation_engine: str = DEFAULT_TRANSLATION_ENGINE
+    #: Model name of the chat engines (`TRANSLATION_MODEL`).
+    translation_model: str | None = None
+    #: Cues per engine call; 0 = the engine's own default.
+    translation_batch_size: int = DEFAULT_TRANSLATION_BATCH_SIZE
+    #: CTranslate2 threads; 0 = automatic.
+    translation_threads: int = DEFAULT_TRANSLATION_THREADS
+    #: One job may spend at most this long translating.
+    translation_max_seconds: float = DEFAULT_TRANSLATION_MAX_SECONDS
+    #: Directory the image puts the converted OPUS-MT models in.
+    translation_models_dir: Path = DEFAULT_TRANSLATION_MODELS_DIR
+    #: Ollama host (the `/v1` OpenAI-compatible endpoint is derived from it).
+    ollama_base_url: str = DEFAULT_OLLAMA_BASE_URL
+    #: OpenAI-compatible endpoint and key (the key may be empty locally).
+    openai_base_url: str | None = None
+    openai_api_key: str | None = None
+
+    @property
+    def translation_enabled(self) -> bool:
+        """True unless `TRANSLATION_ENGINE=off`."""
+        return self.translation_engine != "off"
 
     @property
     def sync_enabled(self) -> bool:
@@ -234,4 +268,30 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
             values.get("SUBTITLE_MAX_MOVED_FRACTION"),
             DEFAULT_SUBTITLE_MAX_MOVED_FRACTION,
         ),
+        translation_engine=_choice(
+            values.get("TRANSLATION_ENGINE"),
+            TRANSLATION_ENGINES,
+            DEFAULT_TRANSLATION_ENGINE,
+        ),
+        translation_model=text("TRANSLATION_MODEL") or None,
+        translation_batch_size=_bounded_int(
+            values.get("TRANSLATION_BATCH_SIZE"),
+            DEFAULT_TRANSLATION_BATCH_SIZE,
+            0,
+            200,
+        ),
+        translation_threads=_bounded_int(
+            values.get("TRANSLATION_THREADS"), DEFAULT_TRANSLATION_THREADS, 0, 64
+        ),
+        translation_max_seconds=_positive_seconds(
+            values.get("TRANSLATION_MAX_SECONDS"), DEFAULT_TRANSLATION_MAX_SECONDS
+        ),
+        translation_models_dir=Path(
+            text("TRANSLATION_MODELS_DIR") or DEFAULT_TRANSLATION_MODELS_DIR
+        ),
+        ollama_base_url=(
+            text("OLLAMA_BASE_URL") or DEFAULT_OLLAMA_BASE_URL
+        ).rstrip("/"),
+        openai_base_url=(text("OPENAI_BASE_URL") or "").rstrip("/") or None,
+        openai_api_key=text("OPENAI_API_KEY") or None,
     )

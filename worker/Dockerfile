@@ -1,9 +1,10 @@
 # Cinema subtitle worker (Python 3.12).
 #
-# Stages: `sidecar` (subtitles next to the video) and `opensubtitles`
-# (hash-first search, quota-aware downloads), plus the T12 sync/validation
-# toolchain: ffmpeg (audio → 16 kHz mono PCM), webrtcvad (speech frames),
-# alass and ffsubsync (align a downloaded subtitle to the film).
+# Stages: `sidecar` (subtitles next to the video), `opensubtitles` (hash-first
+# search, quota-aware downloads), `translate` (T13: OPUS-MT on CTranslate2, or a
+# chat model), plus the T12 sync/validation toolchain: ffmpeg (audio → 16 kHz
+# mono PCM), webrtcvad (speech frames), alass and ffsubsync (align a downloaded
+# subtitle to the film).
 #
 # The unit tests are part of the build: `docker compose build worker` fails when
 # they fail, and the tests stay in the image so they can be re-run:
@@ -11,8 +12,10 @@
 #   docker compose run --rm worker python -m unittest discover -s tests -v
 #
 # The build also smoke-checks every binary it adds (ffmpeg, alass, ffs,
-# webrtcvad, numpy), so a broken base image or a moved upstream release fails
-# here instead of during a live subtitle job.
+# webrtcvad, numpy, ctranslate2, sentencepiece) AND translates one sentence with
+# every converted translation model, so a broken base image, a moved upstream
+# release or a model that converts but does not load fails here instead of
+# during a live subtitle job.
 ARG PYTHON_IMAGE=python:3.12-slim
 
 # --- alass: pinned upstream release binary --------------------------------
@@ -41,6 +44,29 @@ COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements.txt \
     && PYTHONPATH=/install/lib/python3.12/site-packages /install/bin/ffs --version
 
+# --- translation models: converted at build time, torch never ships -------
+# torch (CPU) + transformers exist ONLY in this stage: they are needed to read a
+# Helsinki-NLP checkpoint and write the int8 CTranslate2 model. `TRANSLATION_PAIRS`
+# is a BUILD arg (users add pairs, e.g. "en-es ko-en"), and every pair is written
+# to /opt/models/opus-mt-<src>-<tgt> with source.spm/target.spm and meta.json.
+FROM ${PYTHON_IMAGE} AS translation-models
+ARG TRANSLATION_PAIRS="en-es"
+COPY requirements-translation-build.txt /tmp/requirements-translation-build.txt
+# torch first, from the CPU-only wheel index (the PyPI Linux wheel brings CUDA).
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
+        "torch==2.9.1" \
+    && pip install --no-cache-dir -r /tmp/requirements-translation-build.txt
+COPY tools/build_translation_models.py /tmp/build_translation_models.py
+RUN python /tmp/build_translation_models.py \
+        --pairs "${TRANSLATION_PAIRS}" --output /opt/models \
+    && ls -1 /opt/models
+
+# --- translation runtime: ctranslate2 + sentencepiece only ----------------
+# No torch, no transformers: the final image translates with the int8 models.
+FROM ${PYTHON_IMAGE} AS translation-deps
+COPY requirements-translation.txt /tmp/requirements-translation.txt
+RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements-translation.txt
+
 # --- system tools shared by the test and runtime stages -------------------
 FROM ${PYTHON_IMAGE} AS runtime-base
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -51,18 +77,25 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=alass /usr/local/bin/alass /usr/local/bin/alass
 COPY --from=python-deps /install /usr/local
+COPY --from=translation-deps /install /usr/local
+COPY --from=translation-models /opt/models /opt/models
 
 # --- tests: the unit suite runs as part of the build ----------------------
 FROM runtime-base AS tests
 WORKDIR /app
 COPY cinema_worker ./cinema_worker
 COPY tests ./tests
-# Smoke check: every binary and module the sync path needs, or fail the build.
+# Smoke checks: every binary and module the sync/translate paths need, then a
+# real translation with every converted model, or fail the build.
 RUN ffmpeg -version | head -n 1 \
     && alass --version \
     && ffs --version \
     && python -c "import webrtcvad, numpy; print('webrtcvad+numpy ok', numpy.__version__)" \
-    && python -m cinema_worker.synctool --help > /dev/null
+    && python -c "import ctranslate2, sentencepiece; print('ctranslate2', ctranslate2.__version__, 'sentencepiece ok')" \
+    && python -m cinema_worker.synctool --help > /dev/null \
+    && python -m cinema_worker.translate_tool --help > /dev/null \
+    && python -m cinema_worker.translate_tool pairs \
+    && python -m cinema_worker.translation.smoke
 RUN python -m unittest discover -s tests -v
 
 # --- runtime --------------------------------------------------------------
