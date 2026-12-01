@@ -202,6 +202,24 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     // One item per TMDB id: re-requesting re-runs the search on it.
     const existing = library.findByTmdb(body.tmdbId);
 
+    // A movie that is already downloading, importing or ready must not be
+    // restarted: re-requesting a READY movie used to reset it to `searching`
+    // and a failed retry then marked a playable movie `stalled` (L53). Only
+    // failed/stalled/rejected/not-found items re-run.
+    if (
+      existing &&
+      (existing.mediaState === 'ready' ||
+        existing.mediaState === 'downloading' ||
+        existing.mediaState === 'importing')
+    ) {
+      events?.add(
+        existing.id,
+        'request',
+        `Request ignored: already ${existing.mediaState}`,
+      );
+      return { item: itemDto(existing) };
+    }
+
     // T15: refuse a new download when the library volume is below the
     // minimum free space (checked before the indexer search and before any
     // upstream call). The event only exists for an item the user already has:

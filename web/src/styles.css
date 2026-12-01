@@ -1523,13 +1523,32 @@ button {
   border-radius: 14px;
 }
 
-.activity__title {
-  margin: 0;
+.activity__toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  min-height: 2.6rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
   color: var(--muted);
   font-size: 1.05rem;
   font-weight: 700;
   letter-spacing: 0.08em;
+  text-align: left;
   text-transform: uppercase;
+  cursor: pointer;
+}
+
+.activity__toggle:hover,
+.activity__toggle:focus-visible {
+  color: var(--text);
+}
+
+.activity__chevron {
+  display: inline-block;
+  width: 1rem;
 }
 
 .activity__list {

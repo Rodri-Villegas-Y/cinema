@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from '../src/db.js';
+import { createLibrary } from '../src/library.js';
 import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createTmdb, type FetchLike } from '../src/tmdb.js';
@@ -389,7 +390,51 @@ describe('GET /api/library/availability', () => {
   });
 });
 
+describe('createLibrary onChange (L53)', () => {
+  it('reports created, updated and deleted items', () => {
+    const seen: { itemId: number; kind: string }[] = [];
+    const store = createLibrary(db, { onChange: (e) => seen.push(e) });
+
+    const item = store.create({ tmdbId: 1, title: 'A', year: 2000 });
+    store.update(item.id, { mediaState: 'ready' });
+    store.delete(item.id);
+
+    expect(seen).toEqual([
+      { itemId: item.id, kind: 'created' },
+      { itemId: item.id, kind: 'updated' },
+      { itemId: item.id, kind: 'deleted' },
+    ]);
+  });
+
+  it('never lets a failing listener break a write', () => {
+    const store = createLibrary(db, {
+      onChange: () => {
+        throw new Error('listener down');
+      },
+    });
+    const item = store.create({ tmdbId: 2, title: 'B', year: 2001 });
+    expect(store.update(item.id, { mediaState: 'ready' })?.mediaState).toBe('ready');
+  });
+});
+
 describe('POST /api/library/request', () => {
+  it('does not restart an item that is already ready (L53)', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const id = first.json().item.id;
+    const library = createLibrary(db);
+    library.update(id, { mediaState: 'ready', filePath: '/library/media/movies/x/x.mp4' });
+    const searchesBefore = searchCalls().length;
+    downloadsStarted.length = 0;
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.mediaState).toBe('ready');
+    expect(library.get(id)?.mediaState).toBe('ready');
+    expect(searchCalls().length).toBe(searchesBefore);
+    expect(downloadsStarted).toEqual([]);
+  });
+
   it('persists the item and its selected release', async () => {
     const res = await authedPost('/api/library/request', { tmdbId: 603 });
     expect(res.statusCode).toBe(200);

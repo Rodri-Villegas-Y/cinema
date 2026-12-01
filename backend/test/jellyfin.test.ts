@@ -70,6 +70,23 @@ describe('refreshLibrary', () => {
 });
 
 describe('findMovieByTmdbId', () => {
+  it('finds a movie whose Jellyfin name differs from the app title (L53)', async () => {
+    const { fetch } = fakeFetch(200, {
+      Items: [
+        { Id: 'x1', Name: 'Dollhouse', ProviderIds: { Tmdb: '1404791' } },
+        { Id: 'x2', Name: 'Other', ProviderIds: { Tmdb: '5' } },
+      ],
+    });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const found = await jellyfin.findMovieByTmdbId(
+      1404791,
+      'Las malditas (Dollhouse)',
+    );
+
+    expect(found).toEqual({ id: 'x1', name: 'Dollhouse', tmdbId: '1404791' });
+  });
+
   it('searches movies by title and matches ProviderIds.Tmdb', async () => {
     const { calls, fetch } = fakeFetch(200, {
       Items: [
@@ -88,7 +105,9 @@ describe('findMovieByTmdbId', () => {
     expect(url.searchParams.get('recursive')).toBe('true');
     expect(url.searchParams.get('includeItemTypes')).toBe('Movie');
     expect(url.searchParams.get('fields')).toBe('ProviderIds');
-    expect(url.searchParams.get('searchTerm')).toBe('Hope 2026');
+    // The title is NOT used: Jellyfin names the movie in its own metadata
+    // language, so the app's (TMDB, Spanish) title can find nothing (L53).
+    expect(url.searchParams.get('searchTerm')).toBeNull();
     expect(authHeaders(calls[0])).toMatchObject({
       Authorization: `MediaBrowser Token="${KEY}"`,
     });

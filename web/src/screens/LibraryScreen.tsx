@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api, type LibraryItem } from '../lib/api';
 import { useAsync } from '../lib/use-async';
+import { useLiveVersion } from '../lib/live';
 import { LibraryCard } from '../components/LibraryCard';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 
@@ -13,9 +14,12 @@ export function LibraryScreen() {
   // Bumping the key reloads the list after a delete (useAsync reloads on the
   // key, never on the fresh closure).
   const [version, setVersion] = useState(0);
+  // Pushed changes refetch silently: no F5 needed (L53).
+  const live = useLiveVersion(['item.changed', 'item.subtitles']);
   const state = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
     `library:items:${version}`,
+    live,
   );
 
   function handleDelete(itemId: number): void {

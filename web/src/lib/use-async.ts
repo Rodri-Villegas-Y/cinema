@@ -14,6 +14,11 @@ export type AsyncState<T> =
 export function useAsync<T>(
   load: () => Promise<T>,
   key: string,
+  /**
+   * Bump it to refetch SILENTLY (the previous data stays on screen, no
+   * loading flash): live updates use it so the page changes in place (L53).
+   */
+  refresh = 0,
 ): AsyncState<T> {
   const [state, setState] = useState<AsyncState<T>>({ status: 'loading' });
 
@@ -34,6 +39,23 @@ export function useAsync<T>(
     // The key is the dependency on purpose: `load` is a new closure every
     // render and depending on it would reload forever.
   }, [key]);
+
+  useEffect(() => {
+    if (refresh === 0) return;
+    let alive = true;
+    load().then(
+      (data) => {
+        if (alive) setState({ status: 'ready', data });
+      },
+      () => {
+        // Keep what is on screen; the next push or reload retries.
+      },
+    );
+    return () => {
+      alive = false;
+    };
+    // Only a bump of `refresh` refetches here (see the key effect above).
+  }, [refresh]);
 
   return state;
 }

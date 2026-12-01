@@ -102,7 +102,14 @@ export function buildApp({
 
   // One store for the whole process: the item rows, their subtitle tracks and
   // the worker's claim lease all live behind it.
-  const library = db ? createLibrary(db) : undefined;
+  const library = db
+    ? createLibrary(db, {
+        // Push every item change to the open pages (L53): they refetch
+        // instead of waiting for an F5.
+        onChange: ({ itemId, kind }) =>
+          hub.broadcast({ type: 'item.changed', itemId, kind }),
+      })
+    : undefined;
 
   app.register(cookie);
   app.register(websocket);

@@ -9,7 +9,7 @@
 import type { EventLevel, ItemEvent, LibraryItem } from './api';
 
 /** The web app has no WebSocket client: the log is polled while it works. */
-export const ACTIVITY_POLL_MS = 5000;
+export const ACTIVITY_POLL_MS = 30000;
 
 /** Media states that will not move on their own any more. */
 const TERMINAL_MEDIA_STATES: LibraryItem['mediaState'][] = [

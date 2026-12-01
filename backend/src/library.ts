@@ -275,7 +275,29 @@ function mapTrack(row: TrackRow): SubtitleTrack {
   };
 }
 
-export function createLibrary(db: Db): LibraryStore {
+/** What changed, so a live UI can refetch (L53). */
+export interface LibraryChange {
+  itemId: number;
+  kind: 'created' | 'updated' | 'deleted';
+}
+
+export interface LibraryOptions {
+  /** Called after every item write; a throwing listener never breaks it. */
+  onChange?: (change: LibraryChange) => void;
+}
+
+export function createLibrary(
+  db: Db,
+  options: LibraryOptions = {},
+): LibraryStore {
+  function changed(itemId: number, kind: LibraryChange['kind']): void {
+    try {
+      options.onChange?.({ itemId, kind });
+    } catch {
+      /* a listener must never fail a write */
+    }
+  }
+
   function get(id: number): LibraryItem | null {
     const row = db.prepare('SELECT * FROM items WHERE id = ?').get(id) as
       ItemRow | undefined;
@@ -361,6 +383,7 @@ export function createLibrary(db: Db): LibraryStore {
         );
       const item = get(Number(result.lastInsertRowid));
       if (!item) throw new Error('failed to read the created item');
+      changed(item.id, 'created');
       return item;
     },
 
@@ -380,6 +403,7 @@ export function createLibrary(db: Db): LibraryStore {
       db.prepare(`UPDATE items SET ${assignments.join(', ')} WHERE id = ?`).run(
         ...values,
       );
+      changed(id, 'updated');
       return get(id);
     },
 
@@ -413,7 +437,9 @@ export function createLibrary(db: Db): LibraryStore {
         ).run('searching', now, row.id);
         return get(row.id);
       });
-      return claim();
+      const claimed = claim();
+      if (claimed) changed(claimed.id, 'updated');
+      return claimed;
     },
 
     listTracks(itemId: number) {
@@ -493,6 +519,7 @@ export function createLibrary(db: Db): LibraryStore {
 
     delete(id: number) {
       db.prepare('DELETE FROM items WHERE id = ?').run(id);
+      changed(id, 'deleted');
     },
   };
 }

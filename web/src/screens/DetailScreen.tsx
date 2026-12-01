@@ -17,6 +17,7 @@ import {
 import { watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
+import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
@@ -212,9 +213,11 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   // Bumping the version re-runs the library request, which is how the screen
   // picks up the subtitle state the retry just changed.
   const [libraryVersion, setLibraryVersion] = useState(0);
+  const live = useLiveVersion(['item.changed', 'item.subtitles']);
   const libraryState = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
     `library:items:${libraryVersion}`,
+    live,
   );
   const [request, setRequest] = useState<RequestState>({ state: 'idle' });
   const [retry, setRetry] = useState<RetryState>({ state: 'idle' });

@@ -112,7 +112,9 @@ export interface Jellyfin {
    * Find the library item whose `ProviderIds.Tmdb` matches `tmdbId`.
    *
    * Jellyfin items carry no TMDB filter that is reliable across versions, so
-   * the search is by title and the provider id is matched on the response.
+   * the library's movies are listed with their ProviderIds and matched
+   * locally. `title` is accepted for compatibility but unused: Jellyfin's own
+   * movie name can differ from the app's TMDB title (L53).
    */
   findMovieByTmdbId(
     tmdbId: number,
@@ -289,11 +291,17 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       tmdbId: number,
       title: string,
     ): Promise<JellyfinMovie | null> {
+      // No `searchTerm`: Jellyfin names a movie from its own metadata
+      // language ("Dollhouse"), while `title` is TMDB's es-ES title ("Las
+      // malditas (Dollhouse)"), so a title search found nothing and playback
+      // answered not_found for a perfectly imported movie (L53). The
+      // provider id is the reliable key; the library is a home library, so
+      // listing it with ProviderIds and matching locally is cheap.
+      void title;
       const query = new URLSearchParams({
         recursive: 'true',
         includeItemTypes: 'Movie',
         fields: 'ProviderIds',
-        searchTerm: title,
       });
       const res = await request(`/Items?${query.toString()}`);
       const body = asRecord(await res.json());

@@ -53,7 +53,12 @@ const indexer = createIndexer({
   preferH264,
 });
 const hub = createWsHub();
-const library = createLibrary(db);
+const library = createLibrary(db, {
+  // The download/import/retention code writes through this store; push the
+  // change to every open page (L53).
+  onChange: ({ itemId, kind }) =>
+    hub.broadcast({ type: 'item.changed', itemId, kind }),
+});
 // T17 (L51): the per-item activity log. Every stage writes one line here and
 // the movie page shows them; the same rows are pushed over the WebSocket.
 const events = createEvents({ db, broadcast: hub.broadcast });

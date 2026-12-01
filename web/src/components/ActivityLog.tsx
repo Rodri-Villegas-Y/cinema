@@ -3,13 +3,14 @@
  *
  * The backend records one line per transition (requested, release picked,
  * torrent added, metadata received, imported, ready, subtitle stages…). The
- * app has no WebSocket client, so the list is refreshed by polling — but only
- * while the item can still move: a finished item is fetched once.
- *
- * Pointer-first: nothing here needs a click or a key.
+ * It is an accordion, closed by default: nobody wants the log all the time.
+ * Nothing is fetched until it is opened; once open it refreshes when the
+ * backend pushes an `item.event` for this item (L53), with a slow poll as a
+ * safety net while the item can still move.
  */
 
 import { useEffect, useState } from 'react';
+import { useLiveVersion } from '../lib/live';
 import { api, type ItemEvent, type LibraryItem } from '../lib/api';
 import {
   ACTIVITY_POLL_MS,
@@ -22,10 +23,13 @@ import {
 export function ActivityLog({ item }: { item: LibraryItem }) {
   const itemId = item.id;
   const terminal = isTerminal(item);
+  const [open, setOpen] = useState(false);
   const [events, setEvents] = useState<ItemEvent[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const live = useLiveVersion(['item.event'], itemId);
 
   useEffect(() => {
+    if (!open) return;
     let alive = true;
     let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -51,29 +55,40 @@ export function ActivityLog({ item }: { item: LibraryItem }) {
       alive = false;
       if (timer !== undefined) clearInterval(timer);
     };
-  }, [itemId, terminal]);
+  }, [itemId, terminal, open, live]);
 
   const listed = events === null ? [] : newestFirst(events);
 
   return (
     <section className="activity" aria-label="Activity log">
-      <h2 className="activity__title">Activity</h2>
-      {failed && (
+      <button
+        type="button"
+        className="activity__toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="activity__chevron" aria-hidden="true">
+          {open ? '▾' : '▸'}
+        </span>
+        Activity
+        {open && events !== null ? ` (${events.length})` : ''}
+      </button>
+      {open && failed && (
         <p className="hint hint--warn" role="status">
           Could not load the activity log
         </p>
       )}
-      {events === null && !failed && (
+      {open && events === null && !failed && (
         <p className="hint hint--muted" role="status">
           Loading…
         </p>
       )}
-      {events !== null && listed.length === 0 && (
+      {open && events !== null && listed.length === 0 && (
         <p className="hint hint--muted" role="status">
           Nothing recorded yet.
         </p>
       )}
-      {listed.length > 0 && (
+      {open && listed.length > 0 && (
         <ol className="activity__list">
           {listed.map((event) => (
             <li

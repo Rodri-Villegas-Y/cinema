@@ -360,7 +360,8 @@ describe('POST /api/internal/subtitle-jobs/:itemId/progress', () => {
     const stored = library.get(item.id)!;
     expect(stored.subtitleState).toBe('syncing');
     expect(stored.subtitleClaimedAt).toEqual(expect.any(Number));
-    expect(events).toEqual([
+    // `item.changed` (live UI push, L53) is asserted separately.
+    expect(events.filter((event) => event.type === 'item.subtitles')).toEqual([
       {
         type: 'item.subtitles',
         itemId: item.id,
@@ -368,6 +369,11 @@ describe('POST /api/internal/subtitle-jobs/:itemId/progress', () => {
         detail: 'alass 0.9',
       },
     ]);
+    expect(events).toContainEqual({
+      type: 'item.changed',
+      itemId: item.id,
+      kind: 'updated',
+    });
   });
 
   it('rejects an unknown state and a terminal state', async () => {

@@ -155,6 +155,6 @@ describe('newestFirst', () => {
 
 describe('poll interval', () => {
   it('asks for a refresh every 5 seconds', () => {
-    expect(ACTIVITY_POLL_MS).toBe(5000);
+    expect(ACTIVITY_POLL_MS).toBe(30000);
   });
 });

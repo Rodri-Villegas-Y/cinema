@@ -931,3 +931,30 @@ commit for native review. Push / PR / merge are the user's decisions.
   stage logs both its own line and `<stage> found nothing`. **Owed (live):**
   watch a real download + subtitle run in the Activity section, and the T18
   queue behaviour on the stalled Korean films.
+- **L53** — User (verbatim): "la peli movie/1404791 me dice que esta
+  descargada y lista para ver, pero en watch sale esto: Playback failed
+  (not_found). y veo bn el cuadro d activity, deberia estar oculto como un
+  acordion y si lo abro me muestra el log, no siempre lo voy a querer ver. y
+  he notado que todo los cambios no son reactivos, tengo q hacer F5 para ver
+  algun cambio si el worker hace algo cambio algo el frontend no se entera no
+  hay una logica de push notify o como se dice? los estado paso lo mismo le
+  doy download dice no cambian hasta recargar la pagina". **Diagnosis
+  (live):** (1) `not_found` came from the backend's Jellyfin lookup:
+  `findMovieByTmdbId` searched Jellyfin by the app's TMDB title ("Las malditas
+  (Dollhouse)") but Jellyfin names the same movie "Dollhouse" from its own
+  metadata, so the search found nothing although the item exists with
+  `Tmdb=1404791` (listed it directly; `anyProviderIdEquals` is ignored by this
+  Jellyfin). Fix: list the movies with ProviderIds and match the id locally.
+  (2) The activity log of that item showed the cause of the "ready but
+  stalled" confusion: the page was stale, the user pressed Download on a movie
+  that was already ready, `POST /request` reset it to `searching`, the retry
+  found no peers and marked a playable movie `stalled`. Fix: a request for an
+  item that is `ready|downloading|importing` is ignored (logged as "Request
+  ignored: already ready"). The wrongly stalled item 18 was repaired in the DB
+  (file present, subtitles ready → `ready`). (3) No push: the app had no
+  WebSocket client. The store now reports every write (`createLibrary
+  onChange`) and the hub broadcasts `item.changed {itemId, kind}`; the web has
+  a shared reconnecting `/ws` client (`lib/live.ts`) and `useAsync` can refetch
+  silently on a live bump, used by the Library and Detail screens and the
+  Activity log, which is now a collapsed accordion that loads only when
+  opened (30 s poll as a safety net). Backend 420 / web 202 tests.
