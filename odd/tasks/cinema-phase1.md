@@ -64,7 +64,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | done | `6cb50a4` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | done | `ac36cef`, `d4b0da6`, `f1bf6b6` |
 | T13 | Translation: pluggable engine; local free default = CTranslate2 + OPUS-MT (Apache-2.0) converted at image build; optional chat engine (Ollama / OpenAI-compatible); cue-aware translation preserving timings; `translate` stage + CLI. Design L40 | S5 | worker (+ parent evaluates quality live) | none | done | `0c8f712`, `d273893` |
-| T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | done | `d7a6aba`, `a76acea` |
+| T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | done | `d7a6aba`, `a76acea`, `7fa2e4a`, `c2d350c` |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
@@ -718,8 +718,9 @@ commit for native review. Push / PR / merge are the user's decisions.
   **GPU yield (risk item 4):** the worker shares one GPU with Jellyfin's
   transcoder. The backend Jellyfin client gains `transcodeActive()`:
   `GET /Sessions`, true when any session has
-  `PlayState.TranscodeInfo.TranscodeReasons` non-empty (direct play and
-  remux leave it empty, so the common MP4 path never blocks). Exposed as
+  `PlayState.PlayMethod === "Transcode"` or a session-level
+  `TranscodingInfo.TranscodeReasons` non-empty (direct play and remux leave
+  both empty, so the common MP4 path never blocks). Exposed as
   `POST /api/internal/playback/transcode-active` → `{transcodeActive}`
   (fail-open `false` on any Jellyfin error). The worker client adds
   `transcode_active()`. The `generate` stage, when the resolved device is
@@ -738,3 +739,16 @@ commit for native review. Push / PR / merge are the user's decisions.
   `TRANSCRIPTION_LANGUAGE=auto|<code>`, `TRANSCRIPTION_MAX_SECONDS`
   (default 7200) bound one job. Whisper is the safety net: a broken
   toolchain ends the job `none` with a `detail`, never `failed`.
+- **L44** — T14 review + verification. Native review (lineage
+  `review-a7918e92b4e7ce24`) returned 3 CRITICAL correction findings:
+  R3-iterator-errors (a decoder/CUDA failure while consuming the lazy
+  segment iterator escaped as a raw exception → the stage would end `failed`
+  instead of `none`) and R3/R4-zero-timeout (`TRANSCRIPTION_MAX_SECONDS=0`
+  was mapped back to 7200 instead of disabling the cap). Fixed in `7fa2e4a`;
+  the targeted validator approved and the authority burned. The independent
+  verifier then found a real blocker the review missed: `transcodeActive()`
+  read `PlayState.TranscodeInfo`, a field Jellyfin never exposes — real
+  `/Sessions` carries `TranscodingInfo` at the session level plus
+  `PlayState.PlayMethod`. The probe was always `false`, so the GPU yield was
+  dead code and playback would not win. Fixed in `c2d350c` with regression
+  tests for the real payload shape.
