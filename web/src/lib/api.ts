@@ -217,8 +217,8 @@ export function subtitleListPath(itemId: number): string {
 }
 
 /**
- * The WebVTT file a `<track>` element loads. `?v=<offsetMs>` is a cache
- * buster: the offset itself is applied by the backend from its own copy.
+ * The WebVTT text of a track. `?v=<offsetMs>` is a cache buster: the offset
+ * itself is applied by the backend from its own copy.
  */
 export function subtitleUrl(
   itemId: number,
@@ -267,10 +267,11 @@ async function readErrorCode(res: Response): Promise<string | null> {
 
 /**
  * The WebVTT text of a track with its stored offset applied, fetched by the
- * player itself and handed to `<track>` as a Blob URL. A `<track src>` that
- * points at the server can be answered from a browser cache that ignores the
- * `?v=` buster (after Reset the URL `?v=0` is one it already loaded), so the
- * cue timing would not follow the stored offset (L31).
+ * player itself and parsed there (T10f: the player owns the cue timing, so no
+ * `<track>` element is involved). A `<track src>` that points at the server can
+ * be answered from a browser cache that ignores the `?v=` buster (after Reset
+ * the URL `?v=0` is one it already loaded), so the cue timing would not follow
+ * the stored offset (L31).
  */
 async function fetchSubtitleVtt(
   itemId: number,

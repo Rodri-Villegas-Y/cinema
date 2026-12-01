@@ -1,4 +1,4 @@
-import Hls from 'hls.js';
+import Hls, { PlaylistLevelType } from 'hls.js';
 import {
   useCallback,
   useEffect,
@@ -23,7 +23,7 @@ import {
   CONTROLS_HIDE_AFTER_MS,
   controlsVisible,
 } from '../lib/controls-visibility';
-import { paintActiveCues } from '../lib/cues';
+import { paintCues } from '../lib/cues';
 import {
   choosePlayerMode,
   detectBrowserCapabilities,
@@ -44,12 +44,13 @@ import {
 import { formatDuration, formatTime } from '../lib/time-format';
 import {
   chooseTrack,
-  overlayTrackModes,
   readSubtitleLanguage,
   saveSubtitleLanguage,
   shiftOffset,
   subtitleStore,
 } from '../lib/subtitles';
+import { createTimelineMap, shiftFromInitPts } from '../lib/timeline-map';
+import { activeCuesAt, cueSignature, parseVtt, type Cue } from '../lib/vtt';
 import { navigate } from '../lib/use-route';
 import { SubtitleMenu } from '../components/SubtitleMenu';
 import {
@@ -70,6 +71,9 @@ const SKIP_FORWARD_SECONDS = 30;
 
 /** How often the idle rule re-evaluates while the video plays. */
 const ACTIVITY_TICK_MS = 250;
+
+/** No cues at all: a shared empty list keeps the state identity stable. */
+const NO_CUES: readonly Cue[] = [];
 
 type PlayerStatus =
   | { state: 'starting' }
@@ -157,9 +161,18 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const volumeRef = useRef<HTMLDivElement | null>(null);
   const controlsRef = useRef<HTMLDivElement | null>(null);
   const cuesBoxRef = useRef<HTMLDivElement | null>(null);
-  const cueTrackRef = useRef<HTMLTrackElement | null>(null);
-  /** Latest paint callback, so a track `load` can refresh the overlay. */
-  const paintCuesRef = useRef<() => void>(() => undefined);
+  /**
+   * hls.js re-bases the media timeline after a seek (it sets
+   * `timestampOffset = -initPTS / timescale`), so `currentTime` is the file's
+   * time minus that shift. This map answers the shift per buffered range (L32).
+   */
+  const timelineRef = useRef(createTimelineMap());
+  /** The shift hls.js is applying to the fragments it appends right now. */
+  const currentShiftRef = useRef(0);
+  /** The parsed cues of the selected track, in the subtitle file's time. */
+  const parsedCuesRef = useRef<readonly Cue[]>(NO_CUES);
+  /** What the overlay shows now, so an unchanged frame costs nothing. */
+  const paintedSignatureRef = useRef<string | null>(null);
   const volumeDraggingRef = useRef(false);
   const lastActivityRef = useRef(0);
 
@@ -209,22 +222,24 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const selectedTrack =
     subtitles.find((track) => track.id === subtitleTrackId) ?? null;
 
-  // The cues are fetched by us (no HTTP cache) and handed to `<track>` as a
-  // Blob URL, one per (track, offset): a browser cache can never serve the
-  // timing of an older offset after Reset (L31).
-  const [subtitleSrc, setSubtitleSrc] = useState<string | null>(null);
+  // The cues are fetched by us (no HTTP cache, L31) and parsed here instead of
+  // being handed to a `<track>`: the browser's cue timing follows the media
+  // timeline, which hls.js re-bases after a seek, so we choose the cue for the
+  // file time ourselves (L32).
+  const [parsedCues, setParsedCues] = useState<readonly Cue[]>(NO_CUES);
   const selectedTrackId = selectedTrack?.id ?? null;
   const selectedOffsetMs = selectedTrack?.offsetMs ?? 0;
   useEffect(() => {
-    setSubtitleSrc(null);
+    parsedCuesRef.current = NO_CUES;
+    setParsedCues(NO_CUES);
     if (selectedTrackId === null) return undefined;
     let cancelled = false;
-    let objectUrl: string | null = null;
     api.fetchSubtitleVtt(itemId, selectedTrackId, selectedOffsetMs).then(
       (text) => {
         if (cancelled) return;
-        objectUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
-        setSubtitleSrc(objectUrl);
+        const cues = parseVtt(text);
+        parsedCuesRef.current = cues;
+        setParsedCues(cues);
       },
       () => {
         // No cues this time; the menu still works and a retry is one click.
@@ -232,7 +247,6 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     );
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [itemId, selectedTrackId, selectedOffsetMs]);
 
@@ -318,7 +332,41 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     if (video) setBuffered(readRanges(video.buffered));
   }, []);
 
-  // --- stream startup (unchanged behaviour) ------------------------------
+  /**
+   * Paint the cues that belong to the current frame.
+   *
+   * `currentTime` lives on hls.js' media timeline; the cues are written in the
+   * file's time. Adding the shift of the fragment under the playhead is what
+   * keeps them together after a seek (0 while playing from the start).
+   */
+  const paintSubtitleCues = useCallback(() => {
+    const video = videoRef.current;
+    const box = cuesBoxRef.current;
+    if (!video || !box) return;
+    const mediaTime = video.currentTime;
+    const fileTime = mediaTime + timelineRef.current.shiftAt(mediaTime);
+    const active = activeCuesAt(parsedCuesRef.current, fileTime);
+    const signature = cueSignature(active);
+    if (signature === paintedSignatureRef.current) return;
+    paintedSignatureRef.current = signature;
+    paintCues(box, active);
+  }, []);
+
+  /**
+   * Nothing is ever painted by the browser: every text track hls.js or the
+   * element itself may expose is `disabled`, so a second subtitle can never
+   * appear over the picture (L26). Our own overlay draws the cues.
+   */
+  const disableTextTracks = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const list = video.textTracks;
+    for (let index = 0; index < list.length; index += 1) {
+      if (list[index].mode !== 'disabled') list[index].mode = 'disabled';
+    }
+  }, []);
+
+  // --- stream startup ---------------------------------------------------
 
   useEffect(() => {
     const video = videoRef.current;
@@ -326,6 +374,10 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
 
     let alive = true;
     let hls: Hls | null = null;
+    // A new stream starts with no shift of its own: hls.js reports the first
+    // one with INIT_PTS_FOUND (native HLS keeps 0).
+    timelineRef.current.clear();
+    currentShiftRef.current = 0;
     setStatus({ state: 'starting' });
 
     const mode = choosePlayerMode({
@@ -358,8 +410,33 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // We paint cues ourselves: hls.js can create text tracks of its own and
         // must never select one of them to be rendered natively.
         hls.subtitleDisplay = false;
+        // The shift hls.js is about to apply: `timestampOffset` is the same
+        // number negated, so file time = media time + this (L32).
+        hls.on(Hls.Events.INIT_PTS_FOUND, (_event, data) => {
+          if (!alive || data.id !== PlaylistLevelType.MAIN) return;
+          currentShiftRef.current = shiftFromInitPts(
+            data.initPTS,
+            data.timescale,
+          );
+          paintSubtitleCues();
+        });
+        // Remember which stretch of the media timeline carries which shift, so
+        // a fragment appended before a re-base keeps its own (L32).
+        hls.on(Hls.Events.FRAG_BUFFERED, (_event, data) => {
+          if (!alive || data.id !== PlaylistLevelType.MAIN) return;
+          const { frag } = data;
+          // startPTS/endPTS are already on the media timeline: hls.js has
+          // subtracted the init PTS from the file's own timestamps.
+          timelineRef.current.record({
+            start: frag.startPTS ?? frag.start,
+            end: frag.endPTS ?? frag.start + frag.duration,
+            shift: currentShiftRef.current,
+          });
+          paintSubtitleCues();
+        });
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           if (!alive) return;
+          disableTextTracks();
           setStatus({ state: 'ready' });
           autoplay();
         });
@@ -380,7 +457,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       hls?.destroy();
       if (mode === 'native') video.removeAttribute('src');
     };
-  }, [itemId, capabilities]);
+  }, [itemId, capabilities, disableTextTracks, paintSubtitleCues]);
 
   // Re-evaluate the idle rule only while it can actually hide something.
   useEffect(() => {
@@ -439,63 +516,105 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   }, [subtitles, subtitleTrackId, subtitlesLoaded]);
 
   /**
-   * Nothing is ever painted by the browser: our own `<track>` stays `hidden`
-   * (its cues still load and `activeCues` still updates, `cuechange` still
-   * fires) and every other text track — including the ones hls.js may add — is
-   * `disabled`. That is what makes “Off” really show nothing and keeps a
-   * second subtitle off the picture.
+   * Every text track the element or hls.js exposes is `disabled`: nothing is
+   * ever painted natively, and `showing` would add a second subtitle over the
+   * picture (L26). hls.js can add tracks after the media attached, so the list
+   * events are watched too.
    */
-  const applySubtitleModes = useCallback((): TextTrack | null => {
-    const video = videoRef.current;
-    const trackElement = cueTrackRef.current;
-    const own = trackElement ? trackElement.track : null;
-
-    if (video) {
-      const list = video.textTracks;
-      let ownIndex: number | null = null;
-      for (let index = 0; index < list.length; index += 1) {
-        if (own && list[index] === own) ownIndex = index;
-      }
-      const modes = overlayTrackModes(list.length, ownIndex);
-      for (let index = 0; index < list.length; index += 1) {
-        list[index].mode = modes[index];
-      }
-    }
-    // Defensive: covers a browser that has not listed the new element yet.
-    if (own) own.mode = 'hidden';
-    return own;
-  }, []);
-
-  // Runs on selection, on offset change (a new `<track>` element), when the
-  // stream starts (hls.js attaching media resets the tracks) and when the
-  // element finished loading — the cues are painted by our own overlay.
   useEffect(() => {
-    const own = applySubtitleModes();
-    const box = cuesBoxRef.current;
-    paintCuesRef.current = () => undefined;
-    if (!box) return undefined;
-    box.textContent = '';
-    if (!own) return undefined;
-
-    const paint = () => paintActiveCues(box, own);
-    // `load` covers a paused offset change: the reloaded cues must show at
-    // once, without waiting for playback to resume.
-    paintCuesRef.current = paint;
-    own.addEventListener('cuechange', paint);
-    paint();
+    disableTextTracks();
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const list = video.textTracks;
+    const onChange = () => disableTextTracks();
+    list.addEventListener('addtrack', onChange);
+    list.addEventListener('change', onChange);
     return () => {
-      own.removeEventListener('cuechange', paint);
-      if (paintCuesRef.current === paint) {
-        paintCuesRef.current = () => undefined;
+      list.removeEventListener('addtrack', onChange);
+      list.removeEventListener('change', onChange);
+    };
+  }, [disableTextTracks, status.state]);
+
+  /**
+   * The paint loop: an animation frame while playing (60 Hz matches the
+   * picture), `timeupdate` where a TV browser has no rAF, and the moments a
+   * frame alone would miss — a seek, a pause, the stream becoming ready.
+   */
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+
+    const paint = () => paintSubtitleCues();
+    video.addEventListener('seeked', paint);
+    video.addEventListener('pause', paint);
+    video.addEventListener('play', paint);
+
+    if (typeof requestAnimationFrame !== 'function') {
+      video.addEventListener('timeupdate', paint);
+      return () => {
+        video.removeEventListener('seeked', paint);
+        video.removeEventListener('pause', paint);
+        video.removeEventListener('play', paint);
+        video.removeEventListener('timeupdate', paint);
+      };
+    }
+
+    let frame = 0;
+    const tick = () => {
+      paintSubtitleCues();
+      frame = video.paused || video.ended ? 0 : requestAnimationFrame(tick);
+    };
+    const start = () => {
+      if (frame === 0 && !video.paused && !video.ended) {
+        frame = requestAnimationFrame(tick);
       }
     };
-  }, [
-    applySubtitleModes,
-    selectedTrack?.id,
-    // A new Blob URL is a new `<track>` element: re-attach `cuechange`.
-    subtitleSrc,
-    status.state,
-  ]);
+    video.addEventListener('playing', start);
+    start();
+
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      video.removeEventListener('seeked', paint);
+      video.removeEventListener('pause', paint);
+      video.removeEventListener('play', paint);
+      video.removeEventListener('playing', start);
+    };
+  }, [paintSubtitleCues, status.state]);
+
+  // A new fetch (offset, Reset, another track) repaints at once, even paused;
+  // a re-created overlay box starts empty.
+  useEffect(() => {
+    paintedSignatureRef.current = null;
+    paintSubtitleCues();
+  }, [paintSubtitleCues, parsedCues, selectedTrackId]);
+
+  /**
+   * Debug aid (L32): what the player thinks the timing is right now, so a real
+   * browser can be checked without a remote debugger. Harmless and tiny.
+   */
+  useEffect(() => {
+    const debug = () => {
+      const video = videoRef.current;
+      if (!video) return null;
+      const currentTime = video.currentTime;
+      const shift = timelineRef.current.shiftAt(currentTime);
+      const fileTime = currentTime + shift;
+      return {
+        currentTime,
+        shift,
+        fileTime,
+        activeCues: activeCuesAt(parsedCuesRef.current, fileTime).map(
+          (cue) => cue.text,
+        ),
+      };
+    };
+    window.__cinemaSubtitleDebug = debug;
+    return () => {
+      if (window.__cinemaSubtitleDebug === debug) {
+        delete window.__cinemaSubtitleDebug;
+      }
+    };
+  }, []);
 
   // Stage box and control bar height, measured: percentages of the element
   // cannot know where the picture is, and the control bar grows on a narrow
@@ -790,24 +909,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             setPlaying(false);
             setWaiting(false);
           }}
-        >
-          {selectedTrack && subtitleSrc && (
-            <track
-              ref={cueTrackRef}
-              // One element per fetched Blob: a new offset is a new Blob URL,
-              // so the browser builds the cues again from what we fetched.
-              key={subtitleSrc}
-              kind="subtitles"
-              // Deliberately *not* `default`: the browser must never paint the
-              // cues, the effect above keeps this track `hidden` and the
-              // overlay below draws them.
-              srcLang={selectedTrack.language}
-              label={selectedTrack.label}
-              src={subtitleSrc}
-              onLoad={() => paintCuesRef.current()}
-            />
-          )}
-        </video>
+        />
 
         {(status.state === 'starting' ||
           (waiting && status.state === 'ready')) && (
@@ -816,7 +918,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           </div>
         )}
 
-        {/* Cues are ours (T10d): filled from the track's `cuechange`. */}
+        {/* Cues are ours (T10d): drawn from the VTT we parsed (T10f). */}
         {selectedTrack && (
           <div ref={cuesBoxRef} className="player__cues" style={cueStyle} />
         )}
