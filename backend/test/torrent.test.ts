@@ -379,6 +379,16 @@ describe('qBittorrent client torrents', () => {
     await torrent.start(['aaa111', 'bbb222']);
     await torrent.stop('aaa111');
     await torrent.delete('aaa111', true);
+    await torrent.forceStart('aaa111', true);
+    await torrent.forceStart(['aaa111', 'bbb222'], false);
+
+    const forced = calls.filter(
+      (c) => c.url.pathname === '/api/v2/torrents/setForceStart',
+    );
+    expect(forced).toHaveLength(2);
+    expect(asForm(forced[0].body).get('value')).toBe('true');
+    expect(asForm(forced[1].body).get('hashes')).toBe('aaa111|bbb222');
+    expect(asForm(forced[1].body).get('value')).toBe('false');
 
     const start = calls.find(
       (c) => c.url.pathname === '/api/v2/torrents/start',

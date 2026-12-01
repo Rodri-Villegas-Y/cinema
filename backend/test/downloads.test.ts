@@ -66,6 +66,7 @@ class FakeTorrent implements TorrentClient {
   readonly added: AddTorrentInput[] = [];
   readonly started: string[] = [];
   readonly stopped: string[] = [];
+  readonly forced: { hashes: string[]; value: boolean }[] = [];
   readonly deleted: { hashes: string[]; deleteFiles: boolean }[] = [];
   readonly infoCalls: string[][] = [];
   logins = 0;
@@ -128,6 +129,13 @@ class FakeTorrent implements TorrentClient {
 
   async stop(hashes: string | string[]): Promise<void> {
     this.stopped.push(...(Array.isArray(hashes) ? hashes : [hashes]));
+  }
+
+  async forceStart(hashes: string | string[], value = true): Promise<void> {
+    this.forced.push({
+      hashes: Array.isArray(hashes) ? hashes : [hashes],
+      value,
+    });
   }
 
   async delete(hashes: string | string[], deleteFiles = false): Promise<void> {
@@ -274,6 +282,16 @@ describe('startDownload', () => {
     expect(stored.mediaState).toBe('downloading');
     expect(stored.selectedInfoHash).toBe('aaa');
     expect(stored.error).toBeNull();
+  });
+
+  it('force-starts the torrent so qBittorrent queueing cannot starve its metadata', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [], [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    // Forced right after the add (a queued magnet never fetches metadata).
+    expect(torrent.forced[0]).toEqual({ hashes: ['aaa'], value: true });
   });
 
   it('ignores items that are not searching', async () => {
@@ -495,6 +513,20 @@ describe('pollDownloads', () => {
 
     expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
     expect(library.get(item.id)?.mediaState).toBe('stalled');
+  });
+
+  it('does not stall a torrent that is only waiting in qBittorrent\'s queue', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'queuedDL', progress: 0 });
+
+    await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
+
+    expect(torrent.deleted).toEqual([]);
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
   });
 
   it('counts a stoppedUP torrent as complete', async () => {

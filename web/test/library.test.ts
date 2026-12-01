@@ -131,3 +131,15 @@ describe('canRetrySubtitles', () => {
     expect(canRetrySubtitles(undefined)).toBe(false);
   });
 });
+
+describe('errorLabel', () => {
+  it('explains a known error code in a sentence', async () => {
+    const { errorLabel } = await import('../src/lib/library');
+    expect(errorLabel('metadata_timeout')).toMatch(/swarm/);
+  });
+
+  it('shows an unknown code as is', async () => {
+    const { errorLabel } = await import('../src/lib/library');
+    expect(errorLabel('something_new')).toBe('something_new');
+  });
+});

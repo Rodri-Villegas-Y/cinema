@@ -9,6 +9,7 @@ import { posterUrl } from '../lib/images';
 import {
   canRetrySubtitles,
   findLibraryItem,
+  errorLabel,
   mediaStateLabel,
   readyLibraryItem,
   subtitleStateLabel,
@@ -132,7 +133,7 @@ function MovieDetail({
         {tracked && (
           <p className="hint hint--muted" role="status">
             In library — {mediaStateLabel(tracked.mediaState)}
-            {tracked.error ? ` (${tracked.error})` : ''} ·{' '}
+            {tracked.error ? ` — ${errorLabel(tracked.error)}` : ''} ·{' '}
             {subtitleStateLabel(tracked.subtitleState)}
           </p>
         )}

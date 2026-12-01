@@ -76,6 +76,12 @@ export interface TorrentClient {
   files(hash: string): Promise<QbtTorrentFile[]>;
   start(hashes: string | string[]): Promise<void>;
   stop(hashes: string | string[]): Promise<void>;
+  /**
+   * Force-start (or release) torrents, bypassing qBittorrent's queue. A magnet
+   * waiting in `queuedDL` never fetches its metadata, so the download
+   * orchestrator forces it while it waits for the file list (T18).
+   */
+  forceStart(hashes: string | string[], value?: boolean): Promise<void>;
   delete(hashes: string | string[], deleteFiles?: boolean): Promise<void>;
 }
 
@@ -281,6 +287,16 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
       await request('/api/v2/torrents/stop', {
         method: 'POST',
         body: new URLSearchParams({ hashes: joinHashes(hashes) }),
+      });
+    },
+
+    async forceStart(hashes: string | string[], value = true) {
+      await request('/api/v2/torrents/setForceStart', {
+        method: 'POST',
+        body: new URLSearchParams({
+          hashes: joinHashes(hashes),
+          value: value ? 'true' : 'false',
+        }),
       });
     },
 

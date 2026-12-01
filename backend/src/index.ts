@@ -105,6 +105,7 @@ const downloads = createDownloads({
   downloadDir: path.join(libraryDir, 'torrents'),
   broadcast: hub.broadcast,
   preferH264,
+  metadataTimeoutMs: config.TORRENT_METADATA_TIMEOUT_MS,
   stallTimeoutMs: config.TORRENT_STALL_TIMEOUT_MS,
   onError: (error) => {
     console.error('download error:', error);

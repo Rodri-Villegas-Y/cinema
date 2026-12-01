@@ -65,6 +65,7 @@ class FakeTorrent implements TorrentClient {
   async start(_hashes: string | string[]): Promise<void> {}
 
   async stop(_hashes: string | string[]): Promise<void> {}
+  async forceStart(_hashes: string | string[], _value?: boolean): Promise<void> {}
 
   async delete(hashes: string | string[], deleteFiles = false): Promise<void> {
     const list = Array.isArray(hashes) ? hashes : [hashes];

@@ -60,6 +60,11 @@ const EnvSchema = z.object({
   /** Download progress poll interval (T7); 5 s is plenty for a TV UI. */
   DOWNLOAD_POLL_MS: z.coerce.number().int().min(250).default(5000),
   /** No progress / no metadata within this window → try the next candidate. */
+  /**
+   * How long to wait for a magnet's metadata before trying the next
+   * candidate. Small swarms need minutes over DHT.
+   */
+  TORRENT_METADATA_TIMEOUT_MS: z.coerce.number().int().min(1000).default(180000),
   TORRENT_STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(600000),
   /**
    * What happens to a torrent once its item is `ready` (T15a, L29):

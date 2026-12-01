@@ -33,7 +33,7 @@ import { QbtError, type TorrentClient } from './torrent.js';
 const CATEGORY = 'movies';
 const DEFAULT_MAX_ATTEMPTS = 3;
 /** Metadata should arrive quickly; a magnet stuck in metaDL is dead. */
-const DEFAULT_METADATA_TIMEOUT_MS = 60_000;
+const DEFAULT_METADATA_TIMEOUT_MS = 180_000;
 const DEFAULT_METADATA_POLL_MS = 2_000;
 const DEFAULT_STALL_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -477,6 +477,11 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       });
       session.hash = hash;
 
+      // qBittorrent queues torrents beyond `max_active_downloads` (3 by
+      // default) and a queued magnet never fetches its metadata, so without
+      // this the wait below times out for no reason (T18, L48).
+      await torrent.forceStart(hash, true);
+
       const metadata = await waitForMetadata(hash);
       if (!metadata) {
         failure = 'metadata_timeout';
@@ -496,6 +501,9 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         continue;
       }
 
+      // Hand the torrent back to qBittorrent's queue: forced starts bypass the
+      // download limit, which is only wanted while the file list is fetched.
+      await torrent.forceStart(hash, false);
       await torrent.start(hash);
       session.hash = hash;
       session.failure = null;
@@ -606,6 +614,12 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       }
 
       const session = ensureSession(item);
+
+      // Waiting in qBittorrent's queue is not a stall: no bytes can flow yet.
+      if (info.state === 'queuedDL') {
+        session.zeroSince = null;
+        continue;
+      }
 
       if (info.state === 'stalledDL') {
         await stall(item, session, progress);

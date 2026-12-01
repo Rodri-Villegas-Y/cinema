@@ -77,3 +77,17 @@ export function canRetrySubtitles(
     item && RETRYABLE_SUBTITLE_STATES.includes(item.subtitleState),
   );
 }
+
+const ERROR_LABELS: Record<string, string> = {
+  metadata_timeout:
+    'No peers answered for this release (dead or tiny swarm). Try again later or pick another release.',
+  stalled: 'The download stopped receiving data.',
+  'no-video': 'The release has no video file.',
+  qbt_unavailable: 'qBittorrent is not reachable.',
+  indexer_unavailable: 'The indexer is not reachable.',
+};
+
+/** A human sentence for an item error code; unknown codes are shown as is. */
+export function errorLabel(code: string): string {
+  return ERROR_LABELS[code] ?? code;
+}
