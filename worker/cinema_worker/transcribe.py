@@ -259,22 +259,32 @@ class Transcriber:
             ) from exc
 
         collected: list[Segment] = []
-        for segment in segments_iter:
-            if clock is not None and deadline is not None and clock() > deadline:
-                raise TranscriptionFailed(
-                    f"transcription of {video_path.name} exceeded the time budget"
-                )
-            if pause_check is not None and pause_check():
-                raise TranscriptionYielded(
-                    "GPU yielded to an active transcode"
-                )
-            text = (segment.text or "").strip()
-            if text:
-                collected.append(
-                    Segment(
-                        float(segment.start), float(segment.end), text
+        try:
+            for segment in segments_iter:
+                if clock is not None and deadline is not None and clock() > deadline:
+                    raise TranscriptionFailed(
+                        f"transcription of {video_path.name} exceeded the time budget"
                     )
-                )
+                if pause_check is not None and pause_check():
+                    raise TranscriptionYielded(
+                        "GPU yielded to an active transcode"
+                    )
+                text = (segment.text or "").strip()
+                if text:
+                    collected.append(
+                        Segment(
+                            float(segment.start), float(segment.end), text
+                        )
+                    )
+        except TranscriptionError:
+            raise
+        except Exception as exc:
+            # The segment iterator is lazy: a decoder/CUDA failure surfaces
+            # here, not at the `transcribe` call, and must stay non-fatal.
+            raise TranscriptionFailed(
+                f"transcription failed for {video_path.name}: "
+                f"{type(exc).__name__}: {exc}"
+            ) from exc
 
         if not collected:
             raise TranscriptionFailed(

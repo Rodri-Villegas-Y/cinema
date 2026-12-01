@@ -108,6 +108,17 @@ def _positive_seconds(value: str | None, default: float) -> float:
     return seconds
 
 
+def _non_negative_seconds(value: str | None, default: float) -> float:
+    """A job budget where `0` means "no cap" (e.g. `TRANSCRIPTION_MAX_SECONDS`)."""
+    try:
+        seconds = float((value or "").strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(seconds) or seconds < 0:
+        return default
+    return seconds
+
+
 def _choice(value: str | None, allowed: tuple[str, ...], default: str) -> str:
     """A mode from a closed set; anything else means the default."""
     text = (value or "").strip().lower()
@@ -344,7 +355,7 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         transcription_model=text("TRANSCRIPTION_MODEL") or DEFAULT_TRANSCRIPTION_MODEL,
         transcription_language=text("TRANSCRIPTION_LANGUAGE")
         or DEFAULT_TRANSCRIPTION_LANGUAGE,
-        transcription_max_seconds=_positive_seconds(
+        transcription_max_seconds=_non_negative_seconds(
             values.get("TRANSCRIPTION_MAX_SECONDS"),
             DEFAULT_TRANSCRIPTION_MAX_SECONDS,
         ),

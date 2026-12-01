@@ -411,12 +411,16 @@ class TranscriptionConfigTest(unittest.TestCase):
             "auto",
         )
 
-    def test_the_budget_is_positive_and_defaults_to_two_hours(self):
+    def test_the_budget_defaults_to_two_hours_and_zero_disables_the_cap(self):
         self.assertEqual(
             load_config({"TRANSCRIPTION_MAX_SECONDS": "120"}).transcription_max_seconds,
             120.0,
         )
-        for value in ("0", "-5", "abc", ""):
+        self.assertEqual(
+            load_config({"TRANSCRIPTION_MAX_SECONDS": "0"}).transcription_max_seconds,
+            0.0,
+        )
+        for value in ("-5", "abc", ""):
             with self.subTest(value=value):
                 self.assertEqual(
                     load_config(

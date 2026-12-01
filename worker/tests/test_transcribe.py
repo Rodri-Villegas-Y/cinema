@@ -251,6 +251,30 @@ class TranscriberTest(unittest.TestCase):
                     video, deadline=50.0, clock=lambda: next(ticks)
                 )
 
+    def test_an_error_while_consuming_segments_is_a_transcription_failure(self):
+        # faster-whisper's segment iterator is lazy: a decoder/CUDA failure can
+        # surface on iteration, not at the `transcribe` call. It must still
+        # surface as TranscriptionFailed so the generate stage ends `none`.
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+
+            class BrokenModel:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                def transcribe(self, _path, **_kwargs):
+                    def segments():
+                        yield make_segment(1.0, 2.0, "ok")
+                        raise RuntimeError("CUDA decode failed")
+
+                    return segments(), SimpleNamespace(language="en", duration=2.0)
+
+            transcriber = self.build(
+                segments=[], info=None, model_factory=BrokenModel, video=video
+            )
+            with self.assertRaises(TranscriptionFailed):
+                transcriber.transcribe(video)
+
     def test_missing_video_is_a_failure_before_transcribing(self):
         with TemporaryDirectory() as temporary:
             model = make_model([], SimpleNamespace(language="en", duration=1.0))
