@@ -413,16 +413,11 @@ class OpensubtitlesStage:
             )
             return None
 
-        if hash_match:
-            # L36: a hash match was made for this exact rip — trust its timing,
-            # so the film's audio is never decoded for it.
-            self._log.info(
-                "opensubtitles candidate file_id=%s hash_match=yes score_before=? "
-                "method=hash-match score_after=? verdict=accepted",
-                cached.stem,
-            )
-            return decode_subtitle(cached.read_bytes())
-
+        # L37: a hash match is NOT trusted any more. Measured live, analysing
+        # a candidate costs ~0.3 s once the film's speech map is cached (the
+        # first decode of a 2 h film took ~15 s), and an uploader can attach a
+        # badly timed file to the right hash. The hash still ranks the
+        # candidate first (ranking.py); it just has to pass the same check.
         if run.sync_broken:
             return self._t11_validated_text(cached)
 

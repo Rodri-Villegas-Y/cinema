@@ -93,7 +93,7 @@ The daily allowance is ~20 downloads, so a rejected candidate is expensive and
 a mis-timed subtitle is worse. Each candidate therefore gets a verdict:
 
 ```
-trusted hash match          → accept as is (no audio decoding)
+hash match                  → ranked first, then validated like any other (L37)
 analyse (score before)
   good enough               → accept as is
   else alass → analyse      → accept its text if good
@@ -133,8 +133,16 @@ subtitle's cues become a second timeline, and both are compared:
 | `peak_ratio` | correlation at the best lag / correlation at lag 0 |
 | `cue_count`, `speech_ratio` | size of the two inputs, for calibration |
 
-The accept rule is `|best_lag_s| <= 0.5` **and** `f1 >= SUBTITLE_MIN_SCORE`
-(default 0.5, deliberately unmeasured — calibrate it on your own films).
+The accept rule is `|best_lag_s| <= 0.5` **and** `f1 >= SUBTITLE_MIN_SCORE`.
+**Calibrated live (L37)** on four real films: correct subtitles scored f1
+0.445–0.704 with |lag| ≤ 0.21 s; copies of Blade Runner shifted on purpose
+(+1 … +12 s, −3 s) scored f1 0.345–0.363 with the lag equal to the shift
+(1.1–12.2 s). Absolute f1 does not separate good from bad across films (a
+correct Blade Runner subtitle scores below a correct Breeder one), so the
+**measured offset is the real criterion** and `SUBTITLE_MIN_SCORE` (default
+0.30) is only a floor against empty/garbage files. alass and ffsubsync both
+brought a +4.5 s copy back to |lag| ≤ 0.15 s (f1 0.455 / 0.452) in 16 s / 19 s;
+decoding a 2 h film's audio takes ~15 s (cached afterwards).
 
 The speech timeline is cached in `STATE_DIR/vad/<key>.bin`, keyed by file size
 + `mtime_ns` + aggressiveness + frame length, so several candidates (and T14
@@ -252,7 +260,7 @@ All routes are under `/api/internal` and require
 | `LIBRARY_DIR` | `/library` | root every track path must stay inside |
 | `STATE_DIR` | `/state` | quota/login file, download cache, VAD cache, sync scratch (Docker volume) |
 | `SUBTITLE_SYNC` | `auto` | `auto` = validate+sync downloads, `off` = plain T11 |
-| `SUBTITLE_MIN_SCORE` | `0.5` | f1 threshold of the speech/cue metric |
+| `SUBTITLE_MIN_SCORE` | `0.30` | f1 threshold of the speech/cue metric |
 | `SUBTITLE_MAX_CANDIDATES` | `3` | downloads one job may spend |
 | `SUBTITLE_SYNC_TIMEOUT_SECONDS` | `900` | limit for one alass/ffsubsync run (and one audio decode) |
 | `VAD_AGGRESSIVENESS` | `2` | webrtcvad strictness, `0`–`3` |

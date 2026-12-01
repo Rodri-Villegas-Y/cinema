@@ -165,7 +165,7 @@ services:
       # Sync/validation of downloaded subtitles against the film's speech
       # (T12, L36). SUBTITLE_SYNC=off is the plain T11 behaviour.
       - SUBTITLE_SYNC=${SUBTITLE_SYNC:-auto}
-      - SUBTITLE_MIN_SCORE=${SUBTITLE_MIN_SCORE:-0.5}
+      - SUBTITLE_MIN_SCORE=${SUBTITLE_MIN_SCORE:-0.30}
       - SUBTITLE_MAX_CANDIDATES=${SUBTITLE_MAX_CANDIDATES:-3}
       - SUBTITLE_SYNC_TIMEOUT_SECONDS=${SUBTITLE_SYNC_TIMEOUT_SECONDS:-900}
       - VAD_AGGRESSIVENESS=${VAD_AGGRESSIVENESS:-2}

@@ -133,7 +133,7 @@ class SyncConfigTest(unittest.TestCase):
         config = load_config({})
         self.assertEqual(config.subtitle_sync, "auto")
         self.assertTrue(config.sync_enabled)
-        self.assertEqual(config.subtitle_min_score, 0.5)
+        self.assertEqual(config.subtitle_min_score, 0.30)
         self.assertEqual(config.subtitle_max_candidates, 3)
         self.assertEqual(config.subtitle_sync_timeout_seconds, 900.0)
         self.assertEqual(config.vad_aggressiveness, 2)
@@ -158,7 +158,7 @@ class SyncConfigTest(unittest.TestCase):
         self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": "-1"}).subtitle_min_score, 0.0)
         for value in ("", "abc", "nan"):
             with self.subTest(value=value):
-                self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": value}).subtitle_min_score, 0.5)
+                self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": value}).subtitle_min_score, 0.30)
 
     def test_the_candidate_budget_is_read_and_never_zero(self):
         self.assertEqual(

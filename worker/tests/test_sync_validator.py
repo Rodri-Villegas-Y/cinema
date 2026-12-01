@@ -133,8 +133,13 @@ class AlassTest(ValidatorTestCase):
             Path(argv[3]).write_text(GOOD_SRT, encoding="utf-8", newline="\n")
             return CompletedProcess()
 
+        # A Latin-1 file that is also 4 s late: it must fail the as-is check
+        # (measured lag) so that a sync tool actually runs and receives it.
+        late_latin1 = LATE_SRT.rstrip("\n") + (
+            "\n\n99\n00:09:00,000 --> 00:09:02,000\nEl señor canta.\n"
+        )
         self.subtitle.parent.mkdir(parents=True, exist_ok=True)
-        self.subtitle.write_bytes(ES_SRT.encode("latin-1"))
+        self.subtitle.write_bytes(late_latin1.encode("latin-1"))
 
         verdict = self.validator(runner=FakeRunner(handler))(self.video, self.subtitle)
 

@@ -62,7 +62,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
 | T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | partial — superseded by T9d for MP4 | `73cc500` |
 | T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | done | `6cb50a4` |
-| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | in progress | — |
+| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | in progress (implemented `ac36cef`, deployed; live calibration + end-to-end pending) | `ac36cef` |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
@@ -564,3 +564,23 @@ commit for native review. Push / PR / merge are the user's decisions.
   parent can measure real thresholds: score of the real subs, of copies
   shifted ±4.5 s / stretched 25→23.976 fps, and what alass / ffsubsync
   recover.
+- **L37** — T12 live calibration (worker image `ac36cef`, 4 real films with
+  Spanish subs; The Eyes has none). **Good subtitles:** f1 0.445 (Blade
+  Runner), 0.544 (Street Fighter), 0.644 (Breeder), 0.704 (Primetime); |lag|
+  ≤ 0.21 s; peak_ratio 1.00–1.02. **Blade Runner copies broken on purpose:**
+  f1 0.345–0.363 whatever the shift (+1, +2.5, +4.5, +12, −3 s) but `best_lag`
+  = the shift (−1.14, −2.64, −4.65, −12.15, +2.85), peak_ratio 1.25–1.31;
+  25→23.976 fps stretch: lag ±38–48 s, peak_ratio 1.04. **Repair of +4.5 s:**
+  alass f1 0.455 / lag 0.15 in 16.3 s; ffsubsync f1 0.452 / lag 0.03 in 18.6
+  s. Speech map of a 2 h film: ~15 s once, then 0.3 s per analysis.
+  **Conclusions:** (1) absolute f1 does NOT separate good from bad across
+  films (correct Blade Runner 0.445 < a shifted copy of nothing else, but <
+  correct Breeder 0.644), so the design default `SUBTITLE_MIN_SCORE=0.5`
+  would have rejected the CORRECT Blade Runner subtitle and burnt quota →
+  default is now 0.30, a floor against garbage only; (2) the criterion that
+  works is the measured offset (`|best_lag| <= 0.5 s`); (3) analysis is so
+  cheap that exact-hash candidates are no longer trusted blindly — they rank
+  first but are validated like any other (stage change + tests). Not
+  measurable with the data: a subtitle of the WRONG film — after a sync tool
+  its lag is ~0 by construction, so it could pass; mitigated only by the f1
+  floor and by the ranking (imdb/hash/release name). 355 worker tests.

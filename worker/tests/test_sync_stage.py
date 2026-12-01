@@ -103,9 +103,11 @@ class SyncStageTestCase(StageTestCase):
         return self.state_dir / "cache" / "opensubtitles" / f"{file_id}.srt"
 
 
-class TrustedHashTest(SyncStageTestCase):
-    def test_a_hash_match_skips_the_analysis_entirely(self):
-        self.serve(555, "1\n00:00:59,000 --> 00:01:00,000\nHola\n")  # nonsense timing
+class HashMatchIsValidatedTest(SyncStageTestCase):
+    """L37: an exact-hash candidate ranks first but is NOT trusted any more."""
+
+    def test_a_hash_match_is_analysed_like_any_other_candidate(self):
+        self.serve(555, GOOD_SRT)
         self.search_returns(hash_results=[candidate(555, hash_match=True)])
         speech = RecordingSpeech(SPEECH)
 
@@ -113,13 +115,29 @@ class TrustedHashTest(SyncStageTestCase):
             outcome = self.sync_stage(speech=speech).run(self.job(), ("es",))
 
         self.assertEqual(len(outcome.tracks), 1)
-        self.assertIn("Hola", self.delivered())
-        self.assertEqual(speech.calls, [])
+        self.assertNotEqual(speech.calls, [])
         joined = "\n".join(logs.output)
         self.assertIn("file_id=555", joined)
         self.assertIn("hash_match=yes", joined)
-        self.assertIn("method=hash-match", joined)
+        self.assertNotIn("method=hash-match", joined)
         self.assertIn("verdict=accepted", joined)
+
+    def test_a_badly_timed_hash_match_is_rejected_and_the_next_one_used(self):
+        # Right hash, wrong timing (nothing at the speech): must not be
+        # delivered just because the hash matched.
+        self.serve(555, "1\n00:00:59,000 --> 00:01:00,000\nHola\n")
+        self.serve(556, GOOD_SRT)
+        self.search_returns(
+            hash_results=[candidate(555, hash_match=True), candidate(556)]
+        )
+
+        outcome = self.sync_stage(speech=RecordingSpeech(SPEECH)).run(
+            self.job(), ("es",)
+        )
+
+        self.assertEqual(self.fake.downloads, [555, 556])
+        self.assertEqual(len(outcome.tracks), 1)
+        self.assertNotIn("Hola", self.delivered())
 
     def test_a_hash_match_still_has_to_be_a_subtitle(self):
         self.serve(555, HTML_BODY)

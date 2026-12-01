@@ -25,7 +25,7 @@ DEFAULT_OPENSUBTITLES_BASE_URL = "https://api.opensubtitles.com/api/v1"
 DEFAULT_SUBTITLE_SYNC = "auto"
 SUBTITLE_SYNC_MODES = ("auto", "off")
 #: f1 threshold of the speech/cue metric; the parent calibrates it.
-DEFAULT_SUBTITLE_MIN_SCORE = 0.5
+DEFAULT_SUBTITLE_MIN_SCORE = 0.30
 #: Downloads a single job may spend (the daily allowance is ~20).
 DEFAULT_SUBTITLE_MAX_CANDIDATES = 3
 #: Upper bound for one alass/ffsubsync run (and one VAD decode).

@@ -33,7 +33,7 @@ DEFAULT_FRAME_MS = 30
 #: How far the subtitle may be off before the correlation search gives up.
 DEFAULT_MAX_LAG_S = 60.0
 #: Below this f1 the subtitle is considered wrong, not just late (calibrated).
-DEFAULT_MIN_SCORE = 0.5
+DEFAULT_MIN_SCORE = 0.30
 #: A subtitle that still needs a shift larger than this is rejected.
 DEFAULT_MAX_ABS_LAG_S = 0.5
 
