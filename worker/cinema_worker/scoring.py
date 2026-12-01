@@ -20,12 +20,21 @@ cross-correlation runs on bit-packed frames (`int.bit_count`), which is exact
 and fast enough for a two-hour film without numpy: 4001 lags × 240 000 bits
 takes tens of milliseconds, so the same code runs on the host and in the image.
 
+The global metric cannot see a tool that moves *blocks* of cues: on a real
+film alass (with its default split penalty) left f1 and the lag looking fine
+while 14 of 775 cues sat up to 61 s away (L38). `shift_deviation` closes that
+hole: it pairs the cues of a tool's input and output and counts the ones that
+are far from the median shift. Both rules are pure: `shift_deviation` only
+needs the two texts.
+
 Pure: no I/O, no logging, no subprocesses.
 """
 
 from __future__ import annotations
 
 import re
+import statistics
+from dataclasses import dataclass
 from typing import Any, Iterable, Mapping, Sequence
 
 #: The frame length the VAD produces (webrtcvad accepts 10/20/30 ms).
@@ -36,6 +45,10 @@ DEFAULT_MAX_LAG_S = 60.0
 DEFAULT_MIN_SCORE = 0.30
 #: A subtitle that still needs a shift larger than this is rejected.
 DEFAULT_MAX_ABS_LAG_S = 0.5
+#: A cue that ended up further than this from the median shift moved alone (L38).
+DEFAULT_MOVE_TOLERANCE_S = 1.0
+#: Share of independently moved cues a synced variant may have (L38).
+DEFAULT_MAX_MOVED_FRACTION = 0.005
 
 #: `HH:MM:SS,mmm`, `HH:MM:SS.mmm`, `MM:SS.mmm`; hours optional (WebVTT).
 _TIMESTAMP = re.compile(
@@ -226,6 +239,58 @@ def analyse(
     return metrics
 
 
+@dataclass(frozen=True)
+class ShiftDeviation:
+    """How far one sync tool moved individual cues from its own median shift.
+
+    `total` is the number of paired cues, `median_shift` the middle per-cue
+    shift in seconds and `moved` how many cues sit further than the tolerance
+    from it. `mismatch` means the two texts cannot be paired at all (a
+    different cue count), so no deviation was computed.
+    """
+
+    total: int
+    median_shift: float
+    moved: int
+    mismatch: bool = False
+
+    @property
+    def fraction(self) -> float:
+        """Share of cues that moved independently (0.0 when nothing paired)."""
+        return (self.moved / self.total) if self.total > 0 else 0.0
+
+
+def shift_deviation(
+    input_text: str,
+    output_text: str,
+    tolerance_s: float = DEFAULT_MOVE_TOLERANCE_S,
+) -> ShiftDeviation:
+    """Compare the cue timings of two subtitle texts, cue by cue (L38).
+
+    A sync tool is expected to move the whole subtitle (or to stretch it), so
+    every cue should share roughly the same shift: a cue that lands more than
+    `tolerance_s` away from the *median* shift was moved independently from the
+    others, and a tool that does that is not trusted without ground truth.
+    Only the start times are compared; the pairing is by order, so a changed
+    cue count is reported as `mismatch` instead of a bogus deviation.
+    """
+    before = parse_srt_cues(input_text)
+    after = parse_srt_cues(output_text)
+    if len(before) != len(after):
+        return ShiftDeviation(0, 0.0, 0, mismatch=True)
+    if not before:
+        return ShiftDeviation(0, 0.0, 0)
+
+    shifts = [
+        round(new_start - old_start, 3)
+        for (old_start, _old_end), (new_start, _new_end) in zip(before, after)
+    ]
+    median_shift = round(float(statistics.median(shifts)), 3)
+    tolerance = abs(float(tolerance_s))
+    moved = sum(1 for shift in shifts if abs(shift - median_shift) > tolerance)
+    return ShiftDeviation(len(shifts), median_shift, moved)
+
+
 def accept(
     metrics: Mapping[str, Any] | None,
     min_score: float = DEFAULT_MIN_SCORE,
@@ -248,7 +313,11 @@ __all__ = [
     "DEFAULT_FRAME_MS",
     "DEFAULT_MAX_ABS_LAG_S",
     "DEFAULT_MAX_LAG_S",
+    "DEFAULT_MAX_MOVED_FRACTION",
     "DEFAULT_MIN_SCORE",
+    "DEFAULT_MOVE_TOLERANCE_S",
     "parse_srt_cues",
     "parse_timestamp",
+    "ShiftDeviation",
+    "shift_deviation",
 ]

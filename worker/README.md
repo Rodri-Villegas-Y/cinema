@@ -116,8 +116,12 @@ timing, the **synced** text is delivered. The raw download stays in
 
   ```
   opensubtitles candidate file_id=4429754 hash_match=no score_before=0.312 \
-  method=alass score_after=0.918 verdict=accepted
+  method=alass score_after=0.918 verdict=accepted \
+  detail='alass sync (score 0.31 → 0.92)'
   ```
+
+  `detail` is the verdict sentence plus anything the moved-cue guard threw
+  away, so a rejected variant is visible without reading the warnings.
 
 ##### The metric (`cinema_worker/scoring.py`)
 
@@ -149,6 +153,46 @@ The speech timeline is cached in `STATE_DIR/vad/<key>.bin`, keyed by file size
 later) decode the film once. Half a byte per second of film: ~120 kB for a
 2 h movie.
 
+##### Moved-cue guard and the alass split penalty (L38)
+
+The global metric has a blind spot: it cannot see a tool that re-times a
+*block* of cues while the rest of the file stays right. On the real
+end-to-end run alass (with its own default split penalty `7`) moved 14 of 775
+cues of Blade Runner by up to 61.46 s (the first cue by −61.46 s) while f1
+stayed at 0.455 and the lag at +0.15 s — a global "accept".
+
+Two changes close it:
+
+1. **alass runs with `--split-penalty`** taken from `ALASS_SPLIT_PENALTY`
+   (float, clamped to alass's own `0`–`1000`, default `30`).
+2. **A guard on every synced variant.** `scoring.shift_deviation(input, output,
+   tolerance_s=1.0)` pairs the cues of the tool's input and output by order and
+   returns `ShiftDeviation(total, median_shift, moved)`; a different cue count
+   comes back as `mismatch=True`. If the counts differ, or more than
+   `SUBTITLE_MAX_MOVED_FRACTION` (default `0.005` = 4 cues in 775) of the cues
+   sit further than 1 s from the median shift, the variant is dropped exactly
+   like a failed run: a warning is logged, the reason goes into the verdict
+   detail (`alass moved 14/775 cues independently`) and therefore into the
+   per-candidate line, and the next tool — ffsubsync, a constant shift plus a
+   framerate factor — gets its chance; if it fails too, the next candidate is
+   downloaded. A consequence worth knowing: a candidate that needs a framerate
+   stretch (cues must move by a growing amount) usually trips the guard, which
+   is the intended trade — ffsubsync then fixes it.
+
+Measured on the same +4.5 s copy of Blade Runner (775 cues), deviation from
+the true timing of the delivered file (L38):
+
+| Variant | Cues > 1 s off | Max deviation |
+| ------- | -------------- | ------------- |
+| alass default (`--split-penalty 7`) | **14** | 61.46 s |
+| alass `--no-split` | 0 | 0.27 s |
+| alass `--split-penalty 30` | 0 | 0.31 s |
+| alass `--split-penalty 100` | 0 | 0.31 s |
+| ffsubsync | 0 | 0.17 s |
+
+Each run took 11–19 s. That is why the default is `30` and why the guard is
+not optional: the global f1/lag simply cannot see this class of error.
+
 ##### Calibration CLI
 
 Same binary, same env as the worker (so `STATE_DIR=/state` is the volume and
@@ -165,8 +209,12 @@ Signature (JSON on stdout, human lines on stderr, non-zero exit on failure):
 analyse <video> <srt> [--json] [--min-score F] [--max-lag S] [--max-lag-search S]
 shift   <in.srt> <out.srt> <seconds>
 stretch <in.srt> <out.srt> <factor>        # e.g. 25/23.976
-sync    <video> <srt> <out.srt> --method alass|ffsubsync|auto [--json]
+sync    <video> <srt> <out.srt> --method alass|ffsubsync|auto [--json] \
+        [--split-penalty 0..1000] [--timeout S]
 ```
+
+`sync --split-penalty` passes the flag straight to alass, so the variants in
+the L38 table can be reproduced on a real film.
 
 A calibration session, from inside the container (`LIBRARY_DIR=/library`):
 
@@ -264,6 +312,8 @@ All routes are under `/api/internal` and require
 | `SUBTITLE_MAX_CANDIDATES` | `3` | downloads one job may spend |
 | `SUBTITLE_SYNC_TIMEOUT_SECONDS` | `900` | limit for one alass/ffsubsync run (and one audio decode) |
 | `VAD_AGGRESSIVENESS` | `2` | webrtcvad strictness, `0`–`3` |
+| `ALASS_SPLIT_PENALTY` | `30` | alass `--split-penalty`, `0`–`1000` (its own default of `7` moved cues, L38) |
+| `SUBTITLE_MAX_MOVED_FRACTION` | `0.005` | share of cues a sync tool may move independently before its variant is rejected, `0`–`1` |
 | `OPENSUBTITLES_API_KEY` | *(empty)* | api key from opensubtitles.com/consumers |
 | `OPENSUBTITLES_USERNAME` | *(empty)* | account user name |
 | `OPENSUBTITLES_PASSWORD` | *(empty)* | account password |
@@ -285,7 +335,7 @@ cinema_worker/
   ranking.py             pure candidate ranking
   subtitle_text.py       decode ladder, validation, newline normalisation
   vad.py                 ffmpeg → 16 kHz PCM → webrtcvad speech timeline (cached)
-  scoring.py             pure cue-vs-speech metric, lag estimate, accept rule
+  scoring.py             pure cue-vs-speech metric, lag estimate, accept rule, moved-cue guard
   syncers.py             alass/ffsubsync subprocess wrappers, SRT shift/stretch
   sync_validator.py      the per-candidate verdict (as-is / alass / ffsubsync)
   synctool.py            calibration CLI (`python -m cinema_worker.synctool`)

@@ -4,7 +4,7 @@
     python -m cinema_worker.synctool shift   <in.srt> <out.srt> <seconds>
     python -m cinema_worker.synctool stretch <in.srt> <out.srt> <factor>
     python -m cinema_worker.synctool sync    <video> <srt> <out.srt> \
-        --method alass|ffsubsync|auto
+        --method alass|ffsubsync|auto [--split-penalty 0..1000]
 
 Machine-readable JSON goes to **stdout** (so it can be piped into `jq`), human
 lines go to **stderr**, and anything that fails exits non-zero with a message.
@@ -50,7 +50,10 @@ from .scoring import (
 from .state import SUBTITLE_FILE_MODE, atomic_write_text
 from .subtitle_text import decode_subtitle
 from .syncers import (
+    DEFAULT_ALASS_SPLIT_PENALTY,
     DEFAULT_TIMEOUT_SECONDS,
+    MAX_SPLIT_PENALTY,
+    MIN_SPLIT_PENALTY,
     SyncError,
     SyncUnavailable,
     read_synced_subtitle,
@@ -147,7 +150,27 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS,
         help="seconds per tool (default: %(default)s)",
     )
+    sync_parser.add_argument(
+        "--split-penalty", type=_split_penalty, default=DEFAULT_ALASS_SPLIT_PENALTY,
+        help=(
+            "alass --split-penalty, 0-1000 (default: %(default)s; alass's own "
+            "default moved cues on a real film, L38)"
+        ),
+    )
     return parser
+
+
+def _split_penalty(text: str) -> float:
+    """`30` → `30.0`, refusing values outside what alass accepts (0–1000)."""
+    try:
+        value = float(text.strip())
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"not a split penalty: {text!r}")
+    if not MIN_SPLIT_PENALTY <= value <= MAX_SPLIT_PENALTY:
+        raise argparse.ArgumentTypeError(
+            f"the split penalty must be {MIN_SPLIT_PENALTY:g}-{MAX_SPLIT_PENALTY:g}"
+        )
+    return value
 
 
 def _factor(text: str) -> float:
@@ -376,7 +399,13 @@ def _sync(
     before = _metrics(text, timeline)
 
     synced, method = _run_method(
-        args.method, video, text, runner=runner, timeout=float(args.timeout), err=err
+        args.method,
+        video,
+        text,
+        runner=runner,
+        timeout=float(args.timeout),
+        split_penalty=float(args.split_penalty),
+        err=err,
     )
     after = _metrics(synced, timeline)
     target = Path(args.target)
@@ -412,6 +441,7 @@ def _run_method(
     *,
     runner: Runner | None,
     timeout: float,
+    split_penalty: float = DEFAULT_ALASS_SPLIT_PENALTY,
     err: TextIO,
 ) -> tuple[str, str]:
     """Sync with the requested method; `auto` tries alass then ffsubsync."""
@@ -424,8 +454,11 @@ def _run_method(
         for name in methods:
             srt_out = work / f"{name}.srt"
             execute = run_alass if name == "alass" else run_ffsubsync
+            extra = {"split_penalty": split_penalty} if name == "alass" else {}
             try:
-                execute(video, srt_in, srt_out, runner=runner, timeout=timeout)
+                execute(
+                    video, srt_in, srt_out, runner=runner, timeout=timeout, **extra
+                )
             except SyncUnavailable as exc:
                 errors.append(f"{name}: {exc}")
                 print(f"{name} is not available: {exc}", file=err)

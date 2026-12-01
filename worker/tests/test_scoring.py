@@ -8,7 +8,13 @@ case below states the numbers it expects instead of "some score".
 import unittest
 
 from cinema_worker import scoring
-from cinema_worker.scoring import accept, analyse, parse_srt_cues
+from cinema_worker.scoring import (
+    ShiftDeviation,
+    accept,
+    analyse,
+    parse_srt_cues,
+    shift_deviation,
+)
 from tests.sync_fakes import (
     cues_from_timeline,
     shifted,
@@ -198,6 +204,90 @@ class AnalyseTimelineTest(unittest.TestCase):
         self.assertLess(elapsed, 30.0)
 
 
+class ShiftDeviationTest(unittest.TestCase):
+    """L38: did a sync tool move cues independently instead of shifting them?"""
+
+    def cues(self, count=775, start=120.0, step=4.0):
+        return [(start + index * step, start + index * step + 2.0) for index in range(count)]
+
+    def test_a_constant_shift_moves_no_cue_independently(self):
+        source = srt_from_cues(self.cues(20))
+        target = srt_from_cues(shifted(self.cues(20), 4.5))
+
+        deviation = shift_deviation(source, target)
+
+        self.assertIsInstance(deviation, ShiftDeviation)
+        self.assertEqual(deviation.total, 20)
+        self.assertEqual(deviation.moved, 0)
+        self.assertFalse(deviation.mismatch)
+        self.assertAlmostEqual(deviation.median_shift, 4.5, places=3)
+        self.assertEqual(deviation.fraction, 0.0)
+
+    def test_a_block_of_cues_displaced_by_a_minute_counts_as_moved(self):
+        cues = self.cues(775)
+        broken = list(cues)
+        for index in range(14):  # what alass's own default did (L38)
+            start, end = broken[index]
+            broken[index] = (start - 61.46, end - 61.46)
+
+        deviation = shift_deviation(srt_from_cues(cues), srt_from_cues(broken))
+
+        self.assertEqual(deviation.total, 775)
+        self.assertEqual(deviation.moved, 14)
+        self.assertFalse(deviation.mismatch)
+        self.assertAlmostEqual(deviation.fraction, 14 / 775, places=6)
+
+    def test_jitter_inside_the_tolerance_is_not_a_move(self):
+        cues = self.cues(10)
+        noisy = [
+            (start + (0.4 if index % 2 else -0.4), end + (0.4 if index % 2 else -0.4))
+            for index, (start, end) in enumerate(cues)
+        ]
+
+        deviation = shift_deviation(srt_from_cues(cues), srt_from_cues(noisy))
+
+        self.assertEqual(deviation.moved, 0)
+        self.assertAlmostEqual(deviation.median_shift, 0.0, places=3)
+
+    def test_the_tolerance_is_where_the_line_says(self):
+        cues = self.cues(10)
+        one_second = list(cues)
+        one_second[3] = (cues[3][0] + 1.0, cues[3][1] + 1.0)
+
+        self.assertEqual(
+            shift_deviation(srt_from_cues(cues), srt_from_cues(one_second)).moved, 0
+        )
+        self.assertEqual(
+            shift_deviation(
+                srt_from_cues(cues), srt_from_cues(one_second), tolerance_s=0.5
+            ).moved,
+            1,
+        )
+
+    def test_a_changed_cue_count_is_a_mismatch(self):
+        deviation = shift_deviation(
+            srt_from_cues(self.cues(10)), srt_from_cues(self.cues(9))
+        )
+
+        self.assertTrue(deviation.mismatch)
+        self.assertEqual(deviation.total, 0)
+        self.assertEqual(deviation.moved, 0)
+        self.assertEqual(deviation.fraction, 0.0)
+
+    def test_empty_input_pair_has_nothing_to_compare(self):
+        deviation = shift_deviation("", "")
+
+        self.assertFalse(deviation.mismatch)
+        self.assertEqual(deviation.total, 0)
+        self.assertEqual(deviation.moved, 0)
+        self.assertEqual(deviation.median_shift, 0.0)
+
+    def test_an_empty_output_against_cues_is_a_mismatch(self):
+        deviation = shift_deviation(srt_from_cues(self.cues(3)), "")
+
+        self.assertTrue(deviation.mismatch)
+
+
 class AcceptRuleTest(unittest.TestCase):
     def metrics(self, f1=0.9, lag=0.0):
         return {"f1": f1, "best_lag_s": lag, "overlap": f1, "coverage": f1}
@@ -228,6 +318,8 @@ class ModuleSurfaceTest(unittest.TestCase):
     def test_the_defaults_match_the_design(self):
         self.assertEqual(scoring.DEFAULT_FRAME_MS, 30)
         self.assertEqual(scoring.DEFAULT_MAX_LAG_S, 60.0)
+        self.assertEqual(scoring.DEFAULT_MOVE_TOLERANCE_S, 1.0)
+        self.assertEqual(scoring.DEFAULT_MAX_MOVED_FRACTION, 0.005)
         self.assertIs(scoring.accept, accept)
 
 

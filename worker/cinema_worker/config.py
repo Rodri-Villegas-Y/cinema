@@ -12,6 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
+from .scoring import DEFAULT_MAX_MOVED_FRACTION
+from .syncers import (
+    DEFAULT_ALASS_SPLIT_PENALTY,
+    MAX_SPLIT_PENALTY,
+    MIN_SPLIT_PENALTY,
+)
+
 DEFAULT_BACKEND_URL = "http://backend:8080"
 DEFAULT_TOKEN_FILE = "/data/worker.token"
 DEFAULT_LANGUAGES = "es"
@@ -32,6 +39,10 @@ DEFAULT_SUBTITLE_MAX_CANDIDATES = 3
 DEFAULT_SUBTITLE_SYNC_TIMEOUT_SECONDS = 900.0
 #: webrtcvad aggressiveness: 0 = most permissive, 3 = strictest.
 DEFAULT_VAD_AGGRESSIVENESS = 2
+#: alass `--split-penalty` (0–1000): its own default of 7 moved cues (L38).
+DEFAULT_SUBTITLE_ALASS_SPLIT_PENALTY = DEFAULT_ALASS_SPLIT_PENALTY
+#: Share of cues a sync tool may move independently before it is not trusted.
+DEFAULT_SUBTITLE_MAX_MOVED_FRACTION = DEFAULT_MAX_MOVED_FRACTION
 
 
 def parse_languages(value: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -103,6 +114,19 @@ def _bounded_int(value: str | None, default: int, low: int, high: int) -> int:
     return max(low, min(number, high))
 
 
+def _bounded_float(
+    value: str | None, default: float, low: float, high: float
+) -> float:
+    """A float clamped into `[low, high]`; nonsense means the default."""
+    try:
+        number = float((value or "").strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return max(low, min(number, high))
+
+
 @dataclass(frozen=True)
 class Config:
     """Resolved worker settings."""
@@ -131,6 +155,10 @@ class Config:
     subtitle_sync_timeout_seconds: float = DEFAULT_SUBTITLE_SYNC_TIMEOUT_SECONDS
     #: webrtcvad aggressiveness, 0–3.
     vad_aggressiveness: int = DEFAULT_VAD_AGGRESSIVENESS
+    #: alass `--split-penalty`, 0–1000 (L38: 30 keeps the cues together).
+    alass_split_penalty: float = DEFAULT_SUBTITLE_ALASS_SPLIT_PENALTY
+    #: Share of cues a sync tool may move independently, 0–1 (L38 guard).
+    subtitle_max_moved_fraction: float = DEFAULT_SUBTITLE_MAX_MOVED_FRACTION
 
     @property
     def sync_enabled(self) -> bool:
@@ -195,5 +223,15 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         ),
         vad_aggressiveness=_bounded_int(
             values.get("VAD_AGGRESSIVENESS"), DEFAULT_VAD_AGGRESSIVENESS, 0, 3
+        ),
+        alass_split_penalty=_bounded_float(
+            values.get("ALASS_SPLIT_PENALTY"),
+            DEFAULT_SUBTITLE_ALASS_SPLIT_PENALTY,
+            MIN_SPLIT_PENALTY,
+            MAX_SPLIT_PENALTY,
+        ),
+        subtitle_max_moved_fraction=_fraction(
+            values.get("SUBTITLE_MAX_MOVED_FRACTION"),
+            DEFAULT_SUBTITLE_MAX_MOVED_FRACTION,
         ),
     )

@@ -74,16 +74,21 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
                 min_score=config.subtitle_min_score,
                 timeout=config.subtitle_sync_timeout_seconds,
                 aggressiveness=config.vad_aggressiveness,
+                split_penalty=config.alass_split_penalty,
+                max_moved_fraction=config.subtitle_max_moved_fraction,
                 work_dir=config.state_dir / "sync-tmp",
             )
             max_candidates = config.subtitle_max_candidates
             log.info(
                 "subtitle sync enabled (min_score=%s, max_candidates=%s, "
-                "timeout=%ss, vad_aggressiveness=%s)",
+                "timeout=%ss, vad_aggressiveness=%s, alass_split_penalty=%s, "
+                "max_moved_fraction=%s)",
                 config.subtitle_min_score,
                 config.subtitle_max_candidates,
                 config.subtitle_sync_timeout_seconds,
                 config.vad_aggressiveness,
+                config.alass_split_penalty,
+                config.subtitle_max_moved_fraction,
             )
         else:
             log.info(

@@ -168,6 +168,11 @@ services:
       - SUBTITLE_MIN_SCORE=${SUBTITLE_MIN_SCORE:-0.30}
       - SUBTITLE_MAX_CANDIDATES=${SUBTITLE_MAX_CANDIDATES:-3}
       - SUBTITLE_SYNC_TIMEOUT_SECONDS=${SUBTITLE_SYNC_TIMEOUT_SECONDS:-900}
+      # L38: alass always gets --split-penalty (0-1000, default 30; the tool's
+      # own default of 7 moved 14 of 775 cues on a real film) and a synced
+      # variant that moves blocks of cues independently is rejected.
+      - ALASS_SPLIT_PENALTY=${ALASS_SPLIT_PENALTY:-30}
+      - SUBTITLE_MAX_MOVED_FRACTION=${SUBTITLE_MAX_MOVED_FRACTION:-0.005}
       - VAD_AGGRESSIVENESS=${VAD_AGGRESSIVENESS:-2}
       # Subtitle sources (T11). Empty = that source is skipped.
       - OPENSUBTITLES_API_KEY=${OPENSUBTITLES_API_KEY:-}

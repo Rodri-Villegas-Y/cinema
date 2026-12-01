@@ -6,7 +6,9 @@ Two tools, two roles:
   to the subtitle tracks inside a video: `alass <reference> <in> <out>`. It
   also fixes framerate differences (25 → 23.976) and splits a film into
   segments with different offsets. On a rip without embedded subtitles it
-  simply fails, which is why ffsubsync is the next step.
+  simply fails, which is why ffsubsync is the next step. It always runs with
+  `--split-penalty` (L38): the tool's own default of `7` moved 14 of 775 cues
+  of a real film by up to 61 s while the global score looked healthy.
 - **ffsubsync** (`ffsubsync 0.5.1`, installed as both `ffs` and `ffsubsync`)
   aligns to the film's *speech*: `ffs <video> -i <in> -o <out>`.
 
@@ -25,6 +27,7 @@ the calibration CLI and its tests.
 
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from pathlib import Path
@@ -40,6 +43,13 @@ FFSUBSYNC_BINARY = "ffs"
 DEFAULT_TIMEOUT_SECONDS = 900.0
 #: How much of a tool's stderr to keep in the error message.
 STDERR_TAIL = 400
+#: L38: alass splits a film into segments with their own offsets, and its own
+#: default (`7`) moved 14 of 775 cues by up to 61 s on a real film while the
+#: global score still looked fine. `30` kept every cue within 0.31 s.
+DEFAULT_ALASS_SPLIT_PENALTY = 30.0
+#: alass accepts `-p/--split-penalty <0..1000>`.
+MIN_SPLIT_PENALTY = 0.0
+MAX_SPLIT_PENALTY = 1000.0
 
 Runner = Callable[..., Any]
 
@@ -74,6 +84,18 @@ class SyncTimeout(SyncError):
     """The tool did not finish within the configured limit (it was killed)."""
 
 
+def split_penalty_text(value: float | int | str) -> str:
+    """`30` → `"30"`, `12.5` → `"12.5"`, out-of-range clamped into 0–1000."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        number = DEFAULT_ALASS_SPLIT_PENALTY
+    if not math.isfinite(number):
+        number = DEFAULT_ALASS_SPLIT_PENALTY
+    number = max(MIN_SPLIT_PENALTY, min(number, MAX_SPLIT_PENALTY))
+    return f"{number:g}"
+
+
 def run_alass(
     video: str | Path,
     srt_in: str | Path,
@@ -81,9 +103,22 @@ def run_alass(
     *,
     runner: Runner | None = None,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    split_penalty: float = DEFAULT_ALASS_SPLIT_PENALTY,
 ) -> str:
-    """Align `srt_in` to the `video` with alass; return the synced text."""
-    argv = [ALASS_BINARY, str(video), str(srt_in), str(srt_out)]
+    """Align `srt_in` to the `video` with alass; return the synced text.
+
+    `--split-penalty` (L38) keeps alass from cutting the film into segments
+    with independent offsets: with its own default the global metrics looked
+    fine while a handful of cues were a minute away from the rest.
+    """
+    argv = [
+        ALASS_BINARY,
+        "--split-penalty",
+        split_penalty_text(split_penalty),
+        str(video),
+        str(srt_in),
+        str(srt_out),
+    ]
     return _run("alass", argv, srt_out, runner=runner, timeout=timeout)
 
 
@@ -242,13 +277,17 @@ def stretch_srt(text: str, factor: float) -> str:
 
 __all__ = [
     "ALASS_BINARY",
+    "DEFAULT_ALASS_SPLIT_PENALTY",
     "DEFAULT_TIMEOUT_SECONDS",
     "FFSUBSYNC_BINARY",
+    "MAX_SPLIT_PENALTY",
+    "MIN_SPLIT_PENALTY",
     "millis_to_timestamp",
     "read_synced_subtitle",
     "run_alass",
     "run_ffsubsync",
     "shift_srt",
+    "split_penalty_text",
     "stretch_srt",
     "SyncError",
     "SyncFailed",

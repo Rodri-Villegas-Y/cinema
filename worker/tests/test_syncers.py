@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from cinema_worker.scoring import parse_srt_cues
 from cinema_worker.syncers import (
     ALASS_BINARY,
+    DEFAULT_ALASS_SPLIT_PENALTY,
     FFSUBSYNC_BINARY,
     SyncError,
     SyncFailed,
@@ -23,6 +24,7 @@ from cinema_worker.syncers import (
     run_alass,
     run_ffsubsync,
     shift_srt,
+    split_penalty_text,
     stretch_srt,
 )
 from tests.sync_fakes import CompletedProcess, FakeRunner, fails, writes, writes_bytes
@@ -110,12 +112,37 @@ class RunAlassTest(unittest.TestCase):
 
         argv, kwargs = runner.calls[0]
         self.assertEqual(Path(argv[0]).name, ALASS_BINARY)
-        self.assertEqual(argv[1], str(self.video))
-        self.assertEqual(argv[2], str(self.srt_in))
-        self.assertEqual(argv[3], str(self.srt_out))
+        self.assertEqual(argv[1:3], ["--split-penalty", "30"])
+        self.assertEqual(argv[3], str(self.video))
+        self.assertEqual(argv[4], str(self.srt_in))
+        self.assertEqual(argv[5], str(self.srt_out))
         self.assertEqual(kwargs.get("timeout"), 900)
         self.assertTrue(kwargs.get("capture_output"))
         self.assertEqual(text, SRT)
+
+    def test_the_split_penalty_is_configurable_and_clamped(self):
+        for value, expected in (
+            (100, "100"),
+            (1, "1"),
+            (30.0, "30"),
+            (12.5, "12.5"),
+            (0, "0"),
+            (2500, "1000"),
+            (-5, "0"),
+        ):
+            with self.subTest(value=value):
+                runner = FakeRunner(writes(SRT))
+
+                run_alass(
+                    self.video,
+                    self.srt_in,
+                    self.srt_out,
+                    runner=runner,
+                    split_penalty=value,
+                )
+
+                argv, _kwargs = runner.calls[0]
+                self.assertEqual(argv[1:3], ["--split-penalty", expected])
 
     def test_the_output_file_is_what_is_returned(self):
         synced = "1\n00:00:02,000 --> 00:00:04,000\nHola\n"
@@ -239,6 +266,17 @@ class RunFfsubsyncTest(unittest.TestCase):
             run_ffsubsync(
                 self.video, self.srt_in, self.srt_out, runner=FakeRunner(fails("killed"))
             )
+
+
+class SplitPenaltyTest(unittest.TestCase):
+    def test_the_default_is_the_calibrated_one(self):
+        self.assertEqual(DEFAULT_ALASS_SPLIT_PENALTY, 30.0)
+        self.assertEqual(split_penalty_text(DEFAULT_ALASS_SPLIT_PENALTY), "30")
+
+    def test_nonsense_falls_back_to_the_default(self):
+        for value in ("abc", "", "nan", "inf"):
+            with self.subTest(value=value):
+                self.assertEqual(split_penalty_text(value), "30")
 
 
 class DefaultRunnerTest(unittest.TestCase):

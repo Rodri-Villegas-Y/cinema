@@ -137,6 +137,9 @@ class SyncConfigTest(unittest.TestCase):
         self.assertEqual(config.subtitle_max_candidates, 3)
         self.assertEqual(config.subtitle_sync_timeout_seconds, 900.0)
         self.assertEqual(config.vad_aggressiveness, 2)
+        # L38: alass's own default split penalty moved cues on a real film.
+        self.assertEqual(config.alass_split_penalty, 30.0)
+        self.assertEqual(config.subtitle_max_moved_fraction, 0.005)
 
     def test_sync_can_be_switched_off(self):
         for value in ("off", " OFF ", "Off"):
@@ -187,4 +190,52 @@ class SyncConfigTest(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertEqual(
                     load_config({"VAD_AGGRESSIVENESS": raw}).vad_aggressiveness, expected
+                )
+
+    def test_the_alass_split_penalty_is_read_and_clamped_to_0_1000(self):
+        self.assertEqual(
+            load_config({"ALASS_SPLIT_PENALTY": "100"}).alass_split_penalty, 100.0
+        )
+        self.assertEqual(
+            load_config({"ALASS_SPLIT_PENALTY": "0"}).alass_split_penalty, 0.0
+        )
+        self.assertEqual(
+            load_config({"ALASS_SPLIT_PENALTY": "12.5"}).alass_split_penalty, 12.5
+        )
+        self.assertEqual(
+            load_config({"ALASS_SPLIT_PENALTY": "5000"}).alass_split_penalty, 1000.0
+        )
+        self.assertEqual(
+            load_config({"ALASS_SPLIT_PENALTY": "-5"}).alass_split_penalty, 0.0
+        )
+        for value in ("", "abc", "nan", "off"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"ALASS_SPLIT_PENALTY": value}).alass_split_penalty, 30.0
+                )
+
+    def test_the_max_moved_fraction_is_read_and_clamped_to_0_1(self):
+        self.assertEqual(
+            load_config({"SUBTITLE_MAX_MOVED_FRACTION": "0.2"}).subtitle_max_moved_fraction,
+            0.2,
+        )
+        self.assertEqual(
+            load_config({"SUBTITLE_MAX_MOVED_FRACTION": "0"}).subtitle_max_moved_fraction,
+            0.0,
+        )
+        self.assertEqual(
+            load_config({"SUBTITLE_MAX_MOVED_FRACTION": "3"}).subtitle_max_moved_fraction,
+            1.0,
+        )
+        self.assertEqual(
+            load_config({"SUBTITLE_MAX_MOVED_FRACTION": "-1"}).subtitle_max_moved_fraction,
+            0.0,
+        )
+        for value in ("", "abc", "nan"):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config(
+                        {"SUBTITLE_MAX_MOVED_FRACTION": value}
+                    ).subtitle_max_moved_fraction,
+                    0.005,
                 )

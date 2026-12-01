@@ -439,13 +439,14 @@ class OpensubtitlesStage:
         run.note_verdict(verdict)
         self._log.info(
             "opensubtitles candidate file_id=%s hash_match=%s score_before=%s "
-            "method=%s score_after=%s verdict=%s",
+            "method=%s score_after=%s verdict=%s detail=%r",
             cached.stem,
             "yes" if hash_match else "no",
             _score(verdict, "score_before"),
             getattr(verdict, "method", "?" ),
             _score(verdict, "score_after"),
             "accepted" if getattr(verdict, "accepted", False) else "rejected",
+            str(getattr(verdict, "detail", "") or ""),
         )
         if not getattr(verdict, "accepted", False):
             return None

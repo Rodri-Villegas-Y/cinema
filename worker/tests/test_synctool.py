@@ -239,6 +239,48 @@ class SyncCommandTest(CliTestCase):
         self.assertIn("sync", self.err.getvalue().lower())
         self.assertFalse((self.root / "out.srt").exists())
 
+    def test_the_split_penalty_reaches_alass(self):
+        target = self.root / "out.srt"
+        runner = FakeRunner(writes(GOOD_SRT))
+
+        code = self.run_cli(
+            "sync", self.video, self.srt, target, "--method", "alass",
+            "--split-penalty", "100", "--json", runner=runner,
+        )
+
+        self.assertEqual(code, 0)
+        argv, _kwargs = runner.calls[0]
+        self.assertEqual(argv[1:3], ["--split-penalty", "100"])
+
+    def test_the_split_penalty_defaults_to_the_calibrated_value(self):
+        target = self.root / "out.srt"
+        runner = FakeRunner(writes(GOOD_SRT))
+
+        code = self.run_cli(
+            "sync", self.video, self.srt, target, "--method", "alass", "--json",
+            runner=runner,
+        )
+
+        self.assertEqual(code, 0)
+        argv, _kwargs = runner.calls[0]
+        self.assertEqual(argv[1:3], ["--split-penalty", "30"])
+
+    def test_a_split_penalty_outside_0_1000_is_a_usage_error(self):
+        for value in ("-1", "2500", "abc"):
+            with self.subTest(value=value):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        self.run_cli(
+                            "sync",
+                            self.video,
+                            self.srt,
+                            self.root / "o.srt",
+                            "--split-penalty",
+                            value,
+                        )
+
+                self.assertEqual(raised.exception.code, 2)
+
     def test_an_unknown_method_is_a_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit) as raised:

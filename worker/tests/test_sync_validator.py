@@ -18,6 +18,7 @@ from cinema_worker.sync_validator import (
     SyncValidator,
     Verdict,
 )
+from cinema_worker.syncers import shift_srt
 from cinema_worker.vad import VadTimeout, VadToolMissing
 from tests.sync_fakes import (
     CompletedProcess,
@@ -39,6 +40,32 @@ GOOD_CUES = cues_from_timeline(SPEECH, frame_ms=FRAME_MS)
 GOOD_SRT = srt_from_cues(GOOD_CUES)
 LATE_SRT = srt_from_cues(shifted(GOOD_CUES, 4.0))
 ES_SRT = "1\n00:00:01,000 --> 00:00:03,000\nEl señor canta.\n"
+
+
+def moves_a_block(cues, *, block=1, seconds=60.0):
+    """`block` leading cues pushed `seconds` away from the rest (L38)."""
+    moved = list(cues)
+    for index in range(block):
+        start, end = moved[index]
+        moved[index] = (start + seconds, end + seconds)
+    return moved
+
+
+BLOCK_MOVED_SRT = srt_from_cues(
+    moves_a_block([(1.0, 3.0), *GOOD_CUES[1:]])
+)  # what alass's own default did
+
+
+def writes_per_command(texts):
+    """A runner handler that writes `texts[command]` and succeeds."""
+
+    def handler(argv, _kwargs):
+        Path(argv[-1]).write_text(
+            texts[Path(argv[0]).name], encoding="utf-8", newline="\n"
+        )
+        return CompletedProcess()
+
+    return handler
 
 
 class ValidatorTestCase(unittest.TestCase):
@@ -129,8 +156,11 @@ class AlassTest(ValidatorTestCase):
         seen = {}
 
         def handler(argv, _kwargs):
-            seen["input"] = Path(argv[2]).read_text(encoding="utf-8")
-            Path(argv[3]).write_text(GOOD_SRT, encoding="utf-8", newline="\n")
+            # `alass --split-penalty 30 <video> <in> <out>`: the paths are last.
+            seen["input"] = Path(argv[-2]).read_text(encoding="utf-8")
+            Path(argv[-1]).write_text(
+                shift_srt(seen["input"], -4.0), encoding="utf-8", newline="\n"
+            )
             return CompletedProcess()
 
         # A Latin-1 file that is also 4 s late: it must fail the as-is check
@@ -185,6 +215,74 @@ class AlassTest(ValidatorTestCase):
 
         self.assertTrue(verdict.accepted)
         self.assertEqual(verdict.method, METHOD_FFSUBSYNC)
+
+
+class MovedCueGuardTest(ValidatorTestCase):
+    """L38: global metrics cannot see a tool that re-times blocks of cues."""
+
+    def test_an_alass_output_that_moves_a_block_is_rejected_and_ffsubsync_wins(self):
+        runner = FakeRunner(
+            writes_per_command({"alass": BLOCK_MOVED_SRT, "ffs": GOOD_SRT})
+        )
+
+        with self.assertLogs("cinema_worker", level="WARNING") as logs:
+            verdict = self.validator(runner=runner)(self.video, self.write(LATE_SRT))
+
+        self.assertTrue(verdict.accepted)
+        self.assertEqual(verdict.method, METHOD_FFSUBSYNC)
+        self.assertEqual(verdict.text, GOOD_SRT)
+        self.assertEqual(runner.commands, ["alass", "ffs"])
+        self.assertIn("alass moved 1/4 cues independently", verdict.detail)
+        self.assertIn("alass moved 1/4 cues independently", "\n".join(logs.output))
+
+    def test_when_both_tools_move_a_block_the_candidate_is_rejected(self):
+        runner = FakeRunner(
+            writes_per_command({"alass": BLOCK_MOVED_SRT, "ffs": BLOCK_MOVED_SRT})
+        )
+
+        verdict = self.validator(runner=runner)(self.video, self.write(LATE_SRT))
+
+        self.assertFalse(verdict.accepted)
+        self.assertIsNone(verdict.text)
+        self.assertTrue(verdict.detail.startswith("best score "), verdict.detail)
+        self.assertIn("alass moved 1/4 cues independently", verdict.detail)
+        self.assertIn("ffsubsync moved 1/4 cues independently", verdict.detail)
+
+    def test_a_uniform_output_is_accepted_and_the_guard_is_silent(self):
+        runner = FakeRunner(writes(GOOD_SRT))
+
+        verdict = self.validator(runner=runner)(self.video, self.write(LATE_SRT))
+
+        self.assertTrue(verdict.accepted)
+        self.assertEqual(verdict.method, METHOD_ALASS)
+        self.assertNotIn("independently", verdict.detail)
+
+    def test_a_changed_cue_count_is_a_mismatch_and_the_next_tool_runs(self):
+        fewer = srt_from_cues(GOOD_CUES[:-1])
+        runner = FakeRunner(writes_per_command({"alass": fewer, "ffs": GOOD_SRT}))
+
+        verdict = self.validator(runner=runner)(self.video, self.write(LATE_SRT))
+
+        self.assertTrue(verdict.accepted)
+        self.assertEqual(verdict.method, METHOD_FFSUBSYNC)
+        self.assertEqual(runner.commands, ["alass", "ffs"])
+        self.assertIn("alass changed the cue count", verdict.detail)
+
+    def test_the_threshold_is_the_configured_fraction(self):
+        # One cue of four is 25%: allowed by 0.25, refused by the 0.005 default.
+        runner = FakeRunner(
+            writes_per_command({"alass": BLOCK_MOVED_SRT, "ffs": BLOCK_MOVED_SRT})
+        )
+
+        lenient = self.validator(runner=runner, max_moved_fraction=0.25)(
+            self.video, self.write(LATE_SRT)
+        )
+        strict = self.validator(runner=runner)(self.video, self.write(LATE_SRT))
+
+        self.assertTrue(lenient.accepted)
+        self.assertEqual(lenient.method, METHOD_ALASS)
+        self.assertFalse(strict.accepted)
+        self.assertIn("moved 1/4 cues independently", strict.detail)
 
 
 class RejectTest(ValidatorTestCase):
