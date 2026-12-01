@@ -28,7 +28,7 @@ services:
       - SERVER_COUNTRIES=${SERVER_COUNTRIES:-}
       - TZ=${TZ:-UTC}
     volumes:
-      - ./data/gluetun:/gluetun
+      - ${DATA_ROOT:-./data}/gluetun:/gluetun
     restart: unless-stopped
 
   qbittorrent:
