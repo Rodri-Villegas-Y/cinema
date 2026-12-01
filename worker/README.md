@@ -7,13 +7,14 @@ cross-container locking is not reliable).
 
 T10 built the loop, the contract and the `sidecar` stage; **T11** adds the
 `opensubtitles` stage (hash-first search, ranked candidates, quota-aware
-one-at-a-time downloads, cache). Sync (T12), translation (T13) and Whisper
-generation (T14) plug into the same stage list.
+one-at-a-time downloads, cache); **T12** adds sync and validation (score every
+candidate against the film's speech, fix the bad ones with alass/ffsubsync).
+Translation (T13) and Whisper generation (T14) plug into the same stage list.
 
 - Design: `docs/ARCHITECTURE.md` § *Subtitle pipeline* and § *Components >
   Subtitle worker*.
 - Plan and contract: `odd/tasks/cinema-phase1.md` (T10 contract **L22**, T11
-  design **L24**).
+  design **L24**, T12 design **L36**).
 
 ## What the worker does
 
@@ -23,7 +24,9 @@ generation (T14) plug into the same stage list.
 2. Reports `searching` progress.
 3. Runs the stages in order, keeping the tracks each one produced:
    `sidecar` → `opensubtitles`. It stops as soon as every wanted language is
-   covered, so a local `.srt` never costs an OpenSubtitles download.
+   covered, so a local `.srt` never costs an OpenSubtitles download. The
+   `opensubtitles` stage validates (and, in T12, synchronises) every download
+   against the film's own speech before delivering it.
 4. Posts the result: `ready` with all tracks, `none`, or — when a source asked
    for one — `none` plus `retryAfterSeconds` and a short `detail`.
 5. Sleeps `WORKER_POLL_SECONDS` only when the queue was empty.
@@ -72,15 +75,121 @@ only when nothing else exists.
 
 Candidates are then tried **one at a time**: a download happens only when the
 previous candidate failed validation, so the daily allowance is never spent on
-a guess. Validation (`subtitle_text.py`) decodes UTF-8 → cp1252 → Latin-1,
-requires a `-->` cue, and rejects HTML, empty bodies and files over 2 MB. The
-accepted file is written as `<video basename>.<lang>.srt` next to the video
-(atomic temp+rename, mode `644`), because that is what the backend serves and
-what T12 will sync. A `validator(path) -> bool` hook lets T12 plug sync/VAD
-scoring in without touching this module.
+a guess. The file is decoded UTF-8 → cp1252 → Latin-1, must contain a `-->`
+cue, and HTML, empty bodies and files over 2 MB are rejected. A `validator`
+hook (T11) and a `verdict_provider` hook (T12) make the accept decision
+pluggable.
+
+The accepted file is written as `<video basename>.<lang>.srt` next to the
+video (atomic temp+rename, mode `644`), because that is what the backend serves
+and what T12 syncs.
 
 Nothing found for a wanted language → English is tried last (unless it was
 already wanted) and stored as `<basename>.en.srt`; T13 translates it later.
+
+#### Sync and validation (T12, L36)
+
+The daily allowance is ~20 downloads, so a rejected candidate is expensive and
+a mis-timed subtitle is worse. Each candidate therefore gets a verdict:
+
+```
+trusted hash match          → accept as is (no audio decoding)
+analyse (score before)
+  good enough               → accept as is
+  else alass → analyse      → accept its text if good
+  else ffsubsync → analyse  → accept its text if good
+  else                      → reject, next candidate
+```
+
+- Only the accepted variant is written next to the film: when a tool fixed the
+timing, the **synced** text is delivered. The raw download stays in
+  `/state/cache/opensubtitles/<file_id>.srt` (the quota is never paid twice).
+- A job downloads at most `SUBTITLE_MAX_CANDIDATES` (default 3) candidates.
+- When every candidate is rejected the result is `none` with a detail such as
+  `best score 0.41 (alass) over 3 candidates`; T14 (Whisper) is the safety net.
+- `SUBTITLE_SYNC=off` restores the exact T11 behaviour (only "looks like an
+  SRT").
+- If the VAD toolchain itself is broken (no `ffmpeg`, no `webrtcvad`, decode
+  timeout) nothing is rejected: one warning is logged and the job falls back to
+  the T11 check, so a missing tool never leaves a user without subtitles.
+- One log line per candidate, no secrets:
+
+  ```
+  opensubtitles candidate file_id=4429754 hash_match=no score_before=0.312 \
+  method=alass score_after=0.918 verdict=accepted
+  ```
+
+##### The metric (`cinema_worker/scoring.py`)
+
+The film's speech is a byte per 30 ms frame (`vad.speech_timeline`); the
+subtitle's cues become a second timeline, and both are compared:
+
+| Key | Meaning |
+| --- | ------- |
+| `overlap` | share of cue time that has speech under it |
+| `coverage` | share of speech time covered by a cue |
+| `f1` | harmonic mean of the two (`SUBTITLE_MIN_SCORE` thresholds it) |
+| `best_lag_s` | shift that aligns the cues, from FFT-quality bit cross-correlation over ±60 s; **+** means the cues are early |
+| `peak_ratio` | correlation at the best lag / correlation at lag 0 |
+| `cue_count`, `speech_ratio` | size of the two inputs, for calibration |
+
+The accept rule is `|best_lag_s| <= 0.5` **and** `f1 >= SUBTITLE_MIN_SCORE`
+(default 0.5, deliberately unmeasured — calibrate it on your own films).
+
+The speech timeline is cached in `STATE_DIR/vad/<key>.bin`, keyed by file size
++ `mtime_ns` + aggressiveness + frame length, so several candidates (and T14
+later) decode the film once. Half a byte per second of film: ~120 kB for a
+2 h movie.
+
+##### Calibration CLI
+
+Same binary, same env as the worker (so `STATE_DIR=/state` is the volume and
+the speech timeline is cached across commands):
+
+```bash
+docker compose run --rm --entrypoint python worker \
+  -m cinema_worker.synctool analyse <video> <srt> [--json]
+```
+
+Signature (JSON on stdout, human lines on stderr, non-zero exit on failure):
+
+```text
+analyse <video> <srt> [--json] [--min-score F] [--max-lag S] [--max-lag-search S]
+shift   <in.srt> <out.srt> <seconds>
+stretch <in.srt> <out.srt> <factor>        # e.g. 25/23.976
+sync    <video> <srt> <out.srt> --method alass|ffsubsync|auto [--json]
+```
+
+A calibration session, from inside the container (`LIBRARY_DIR=/library`):
+
+```bash
+cd /library/media/movies/"Blade Runner (1982) [tmdbid-78]"
+# 1. what do the delivered subtitles score?
+python -m cinema_worker.synctool analyse "Blade Runner (1982).mp4" "Blade Runner (1982).es.srt"
+# 2. what do copies that should be rejected score?
+python -m cinema_worker.synctool shift "Blade Runner (1982).es.srt" /tmp/+4.5.srt 4.5
+python -m cinema_worker.synctool analyse "Blade Runner (1982).mp4" /tmp/+4.5.srt
+python -m cinema_worker.synctool shift "Blade Runner (1982).es.srt" /tmp/-4.5.srt -4.5
+python -m cinema_worker.synctool analyse "Blade Runner (1982).mp4" /tmp/-4.5.srt
+python -m cinema_worker.synctool stretch "Blade Runner (1982).es.srt" /tmp/25-23976.srt 25/23.976
+python -m cinema_worker.synctool analyse "Blade Runner (1982).mp4" /tmp/25-23976.srt
+# 3. what can the tools recover from the worst copy?
+python -m cinema_worker.synctool sync "Blade Runner (1982).mp4" /tmp/+4.5.srt /tmp/fixed.srt --method auto
+```
+
+Pick `SUBTITLE_MIN_SCORE` between the score of a good subtitle (should be
+accepted) and of a shifted/stretched one (should not). `--state-dir ""` skips
+the timeline cache; the default is `$STATE_DIR` (`/state` in the container).
+
+Measured on a synthetic 20 s file (noise bursts = speech), in the image:
+
+| Subtitle | f1 | `best_lag_s` | verdict |
+| -------- | -- | ------------ | ------- |
+| aligned | 0.976 | 0.00 | accepted |
+| shifted +2.5 s | 0.147 | −2.40 | rejected |
+| shifted +4.5 s | 0.378 | −4.38 | rejected |
+| stretched 25/23.976 | 0.883 | −0.30 | accepted (within 0.5 s) |
+| shifted +2.5 s, after real ffsubsync | 0.976 | 0.00 | accepted |
 
 #### State file and cache (`STATE_DIR`, default `/state`)
 
@@ -88,8 +197,10 @@ already wanted) and stored as `<basename>.en.srt`; T13 translates it later.
 token + expiry, the `base_url` the login returned, the login block, and the
 quota (`remaining`, `reset_at`). `/state/cache/opensubtitles/<file_id>.srt`
 keeps every downloaded raw file: a re-run never pays the quota twice for the
-same file. Both live on the `worker-state` Docker volume — never on the
-Windows bind mount.
+same file. `/state/vad/<key>.bin` caches the speech timeline; `/state/sync-tmp/`
+is the throwaway directory the sync tools write into (empty between runs).
+Everything lives on the `worker-state` Docker volume — never on the Windows
+bind mount.
 
 #### Quota and rate limits
 
@@ -139,7 +250,12 @@ All routes are under `/api/internal` and require
 | `SUBTITLE_LANGUAGES` | `es` | fallback when a job omits `languages` |
 | `WORKER_POLL_SECONDS` | `10` | idle poll interval |
 | `LIBRARY_DIR` | `/library` | root every track path must stay inside |
-| `STATE_DIR` | `/state` | quota/login file + download cache (Docker volume) |
+| `STATE_DIR` | `/state` | quota/login file, download cache, VAD cache, sync scratch (Docker volume) |
+| `SUBTITLE_SYNC` | `auto` | `auto` = validate+sync downloads, `off` = plain T11 |
+| `SUBTITLE_MIN_SCORE` | `0.5` | f1 threshold of the speech/cue metric |
+| `SUBTITLE_MAX_CANDIDATES` | `3` | downloads one job may spend |
+| `SUBTITLE_SYNC_TIMEOUT_SECONDS` | `900` | limit for one alass/ffsubsync run (and one audio decode) |
+| `VAD_AGGRESSIVENESS` | `2` | webrtcvad strictness, `0`–`3` |
 | `OPENSUBTITLES_API_KEY` | *(empty)* | api key from opensubtitles.com/consumers |
 | `OPENSUBTITLES_USERNAME` | *(empty)* | account user name |
 | `OPENSUBTITLES_PASSWORD` | *(empty)* | account password |
@@ -160,14 +276,21 @@ cinema_worker/
   opensubtitles_stage.py the `opensubtitles` stage (search order, one at a time)
   ranking.py             pure candidate ranking
   subtitle_text.py       decode ladder, validation, newline normalisation
+  vad.py                 ffmpeg → 16 kHz PCM → webrtcvad speech timeline (cached)
+  scoring.py             pure cue-vs-speech metric, lag estimate, accept rule
+  syncers.py             alass/ffsubsync subprocess wrappers, SRT shift/stretch
+  sync_validator.py      the per-candidate verdict (as-is / alass / ffsubsync)
+  synctool.py            calibration CLI (`python -m cinema_worker.synctool`)
   state.py               atomic writes, state file, download cache
 tests/                   unittest suite + fake backend and fake OpenSubtitles
 ```
 
 `pipeline.Pipeline` takes a list of stages; each stage exposes `name`,
 `state` (the progress state it reports) and `run(job, wanted)` returning
-tracks or a `StageOutcome` (tracks plus an optional retry). T12 `sync`, T13
-`translate` and T14 `generate` append to the same list.
+tracks or a `StageOutcome` (tracks plus an optional retry). The
+`opensubtitles` stage additionally takes a `verdict_provider` (the
+`SyncValidator`) and a `reporter` (the backend progress call, used to report
+`syncing`). T13 `translate` and T14 `generate` append to the same list.
 
 ## Tests
 
@@ -187,8 +310,14 @@ In the container the suite runs as part of the image build
 (`docker compose build worker`), and can be re-run on the built image:
 
 ```bash
+python -m unittest discover -s tests -v     # on the host: tests needing
+                                           # webrtcvad/ffmpeg skip cleanly
 docker compose run --rm worker python -m unittest discover -s tests -v
 ```
+
+The sync metric is pure Python (bit-packed frames, no numpy), so its table
+tests run everywhere; only the `webrtcvad` integration test skips on a host
+without the extension.
 
 ## Docker
 
@@ -198,8 +327,22 @@ docker compose up -d backend worker
 docker compose logs -f worker
 ```
 
-The image is `python:3.12-slim` and the process runs as uid/gid `1000`
-(`PUID`/`PGID` build args), so files written next to the media are owned like
-the media itself. No ports are published. `DATA_ROOT` is mounted read-only
-(token file); `MEDIA_ROOT` is mounted at `/library`; `worker-state` is mounted
-at `/state`. No ffmpeg/whisper yet — T12/T14 add them.
+The image is `python:3.12-slim` plus the sync toolchain:
+
+| Tool | How | Version |
+| ---- | --- | ------- |
+| `ffmpeg` | apt (`--no-install-recommends`, lists removed) | Debian's (7.1.5 on trixie) |
+| `alass` | pinned upstream release binary (sha256 verified) | alass-cli 2.0.0 |
+| `ffs` / `ffsubsync` | `requirements.txt` | ffsubsync 0.5.1 |
+| `webrtcvad` | `webrtcvad-wheels` (the original cannot build on 3.12) | 2.0.14.post1 |
+| `numpy` | `requirements.txt` (pulled by ffsubsync) | 2.5.5 |
+
+The build smoke-checks every binary (`ffmpeg -version`, `alass --version`,
+`ffs --version`, `import webrtcvad, numpy`, `synctool --help`) before it runs
+the unit tests, so a moved upstream release or a broken base image fails the
+build instead of a live job. Final image: **661 MB**.
+
+The process runs as uid/gid `1000` (`PUID`/`PGID` build args), so files written
+next to the media are owned like the media itself. No ports are published.
+`DATA_ROOT` is mounted read-only (token file); `MEDIA_ROOT` is mounted at
+`/library`; `worker-state` is mounted at `/state`.

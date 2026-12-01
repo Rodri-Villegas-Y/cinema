@@ -124,3 +124,67 @@ class OpensubtitlesConfigTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncConfigTest(unittest.TestCase):
+    """T12 (L36): how strict the validator is and how much quota it may spend."""
+
+    def test_defaults_match_the_design(self):
+        config = load_config({})
+        self.assertEqual(config.subtitle_sync, "auto")
+        self.assertTrue(config.sync_enabled)
+        self.assertEqual(config.subtitle_min_score, 0.5)
+        self.assertEqual(config.subtitle_max_candidates, 3)
+        self.assertEqual(config.subtitle_sync_timeout_seconds, 900.0)
+        self.assertEqual(config.vad_aggressiveness, 2)
+
+    def test_sync_can_be_switched_off(self):
+        for value in ("off", " OFF ", "Off"):
+            with self.subTest(value=value):
+                config = load_config({"SUBTITLE_SYNC": value})
+                self.assertEqual(config.subtitle_sync, "off")
+                self.assertFalse(config.sync_enabled)
+
+    def test_an_unknown_mode_falls_back_to_auto(self):
+        for value in ("", "yes", "1", "sometimes"):
+            with self.subTest(value=value):
+                config = load_config({"SUBTITLE_SYNC": value})
+                self.assertEqual(config.subtitle_sync, "auto")
+                self.assertTrue(config.sync_enabled)
+
+    def test_the_minimum_score_is_read_and_clamped(self):
+        self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": "0.62"}).subtitle_min_score, 0.62)
+        self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": "1.5"}).subtitle_min_score, 1.0)
+        self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": "-1"}).subtitle_min_score, 0.0)
+        for value in ("", "abc", "nan"):
+            with self.subTest(value=value):
+                self.assertEqual(load_config({"SUBTITLE_MIN_SCORE": value}).subtitle_min_score, 0.5)
+
+    def test_the_candidate_budget_is_read_and_never_zero(self):
+        self.assertEqual(
+            load_config({"SUBTITLE_MAX_CANDIDATES": "1"}).subtitle_max_candidates, 1
+        )
+        for value in ("0", "-2", "abc", ""):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"SUBTITLE_MAX_CANDIDATES": value}).subtitle_max_candidates, 3
+                )
+
+    def test_the_sync_timeout_is_read_and_positive(self):
+        self.assertEqual(
+            load_config({"SUBTITLE_SYNC_TIMEOUT_SECONDS": "120"}).subtitle_sync_timeout_seconds,
+            120.0,
+        )
+        for value in ("0", "-5", "abc", ""):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    load_config({"SUBTITLE_SYNC_TIMEOUT_SECONDS": value}).subtitle_sync_timeout_seconds,
+                    900.0,
+                )
+
+    def test_the_vad_aggressiveness_is_clamped_to_its_range(self):
+        for raw, expected in (("0", 0), ("1", 1), ("3", 3), ("9", 3), ("-1", 0), ("x", 2), ("", 2)):
+            with self.subTest(raw=raw):
+                self.assertEqual(
+                    load_config({"VAD_AGGRESSIVENESS": raw}).vad_aggressiveness, expected
+                )

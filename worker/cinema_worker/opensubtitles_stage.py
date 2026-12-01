@@ -21,6 +21,19 @@ Whatever passes validation is written as `<video basename>.<lang>.srt` next to
 the video (atomic, mode 644), because that is what the backend serves and what
 T12 will sync. When no wanted language is found, English is tried last and
 kept as a track — T13 translates it later.
+
+T12 (design L36) plugs the sync/validation in as a *verdict provider*:
+
+- a `moviehash_match` candidate is trusted: it only has to look like an SRT,
+  the film's audio is never decoded for it;
+- every other candidate is scored against the film's speech; a good one is
+  delivered as-is, a bad one is run through `alass` and then `ffsubsync`, and
+  the first variant that passes is delivered (the *synced* text, not the raw
+  download, which stays in the cache);
+- a job stops after `SUBTITLE_MAX_CANDIDATES` downloads;
+- a broken VAD toolchain (missing ffmpeg/webrtcvad, decode timeout) does not
+  reject anything: one warning, then the plain T11 validation for that job, so
+  a missing tool never leaves a user without subtitles.
 """
 
 from __future__ import annotations
@@ -41,9 +54,10 @@ from .opensubtitles import (
     Transient,
 )
 from .pipeline import StageOutcome, Track
-from .ranking import rank_candidates, result_file_id
+from .ranking import rank_candidates, result_attributes, result_file_id
 from .state import atomic_write_text
 from .subtitle_text import decode_subtitle, validate_subtitle_file
+from .vad import VadError
 
 #: A quota reset is padded so a request never lands a second too early.
 QUOTA_MARGIN_SECONDS = 300
@@ -60,8 +74,41 @@ DEFAULT_QUOTA_WAIT_SECONDS = 60 * 60
 FALLBACK_LANGUAGE = "en"
 #: Every track this stage produces is attributed to this source.
 TRACK_SOURCE = "opensubtitles"
-
 Validator = Callable[[Path], bool]
+#: `verdict(video, downloaded_subtitle)` → what to do with that candidate.
+VerdictProvider = Callable[[Path, Path], Any]
+#: `reporter(item_id, state, detail)` — the backend progress call (L22).
+ProgressReporter = Callable[..., Any]
+
+
+class _RunState:
+    """Per-job bookkeeping: the download budget and the sync fallback."""
+
+    def __init__(self, max_candidates: int | None) -> None:
+        self.max_candidates = max_candidates
+        self.downloads = 0
+        self.candidates = 0
+        self.exhausted = False
+        self.sync_broken = False
+        self.syncing_reported = False
+        self.best_score: float | None = None
+        self.best_method: str | None = None
+
+    def can_download(self) -> bool:
+        """False once the job has spent its allowance (or is out)."""
+        if self.max_candidates is not None and self.downloads >= self.max_candidates:
+            self.exhausted = True
+            return False
+        return True
+
+    def note_verdict(self, verdict: Any) -> None:
+        score = getattr(verdict, "score_after", None)
+        if not isinstance(score, (int, float)):
+            return
+        if self.best_score is None or float(score) > self.best_score:
+            self.best_score = float(score)
+            self.best_method = getattr(verdict, "method", None)
+
 
 
 class _QuotaReached(Exception):
@@ -108,6 +155,9 @@ class OpensubtitlesStage:
         library_dir: str | os.PathLike[str],
         languages: str | Iterable[str] | None = None,
         validator: Validator | None = None,
+        verdict_provider: VerdictProvider | None = None,
+        max_candidates: int | None = None,
+        reporter: ProgressReporter | None = None,
         clock: Callable[[], float] = time.time,
         logger: logging.Logger | None = None,
     ) -> None:
@@ -115,6 +165,10 @@ class OpensubtitlesStage:
         self.library_dir = Path(library_dir)
         self.languages = parse_languages(languages)
         self.validator = validator or validate_subtitle_file
+        #: `None` means "plain T11": no analysis, no sync, no candidate budget.
+        self.verdict_provider = verdict_provider
+        self.max_candidates = max_candidates
+        self.reporter = reporter
         self._clock = clock
         self._log = logger or logging.getLogger("cinema_worker.opensubtitles")
 
@@ -149,10 +203,11 @@ class OpensubtitlesStage:
         tracks: list[Track] = []
         retry_after: int | None = None
         detail: str | None = None
+        run = _RunState(self.max_candidates)
 
         for language in wanted_languages:
             try:
-                track = self._deliver(video, job, language)
+                track = self._deliver(video, job, language, run)
             except _QuotaReached as signal:
                 retry_after, detail = self._quota_retry(signal.reset_at)
                 break
@@ -174,7 +229,7 @@ class OpensubtitlesStage:
         ):
             try:
                 fallback = self._deliver(
-                    video, job, FALLBACK_LANGUAGE, fallback=True
+                    video, job, FALLBACK_LANGUAGE, run, fallback=True
                 )
             except _QuotaReached as signal:
                 retry_after, detail = self._quota_retry(signal.reset_at)
@@ -189,11 +244,30 @@ class OpensubtitlesStage:
                     tracks.append(fallback)
 
         if not tracks and retry_after is None and detail is None:
-            self._log.info(
-                "opensubtitles found nothing usable for item_id=%s", job.get("itemId")
-            )
+            rejected = self._best_detail(run)
+            if rejected is not None:
+                detail = rejected
+                self._log.info(
+                    "opensubtitles rejected every candidate for item_id=%s (%s)",
+                    job.get("itemId"),
+                    rejected,
+                )
+            else:
+                self._log.info(
+                    "opensubtitles found nothing usable for item_id=%s", job.get("itemId")
+                )
         return StageOutcome(
             tracks=tuple(tracks), retry_after_seconds=retry_after, detail=detail
+        )
+
+    def _best_detail(self, run: _RunState) -> str | None:
+        """`best score 0.41 (alass) over 3 candidates`, or `None` without sync."""
+        if run.best_score is None or self.verdict_provider is None:
+            return None
+        return (
+            f"best score {run.best_score:.2f} ({run.best_method or 'as-is'})"
+            f" over {run.candidates} candidate"
+            f"{'s' if run.candidates != 1 else ''}"
         )
 
     # -- one language ------------------------------------------------------
@@ -202,14 +276,19 @@ class OpensubtitlesStage:
         video: Path,
         job: Mapping[str, Any],
         language: str,
+        run: _RunState,
         *,
         fallback: bool = False,
     ) -> Track | None:
         for candidate in self._candidates(video, job, language):
+            if run.exhausted or not run.can_download():
+                break
             file_id = result_file_id(candidate)
             if file_id is None:
                 continue
-            track = self._try_candidate(video, file_id, language, fallback=fallback)
+            track = self._try_candidate(
+                video, job, candidate, file_id, language, run, fallback=fallback
+            )
             if track is not None:
                 return track
         return None
@@ -266,11 +345,21 @@ class OpensubtitlesStage:
 
     # -- one candidate -----------------------------------------------------
     def _try_candidate(
-        self, video: Path, file_id: int, language: str, *, fallback: bool = False
+        self,
+        video: Path,
+        job: Mapping[str, Any],
+        candidate: Mapping[str, Any],
+        file_id: int,
+        language: str,
+        run: _RunState,
+        *,
+        fallback: bool = False,
     ) -> Track | None:
         cached = self.client.state.cached(file_id)
         if cached is None:
-            data = self._download(file_id)
+            if not run.can_download():
+                return None
+            data = self._download(file_id, run)
             if not data:
                 self._log.info(
                     "opensubtitles candidate %s is empty; trying the next one", file_id
@@ -278,24 +367,13 @@ class OpensubtitlesStage:
                 return None
             cached = self.client.state.store_cache(file_id, data)
 
-        try:
-            valid = bool(self.validator(cached))
-        except Exception as exc:  # a broken validator must not lose the job
-            self._log.warning(
-                "validator raised for candidate %s (%s); rejecting it",
-                file_id,
-                type(exc).__name__,
-            )
-            valid = False
-        if not valid:
-            self._log.info(
-                "opensubtitles candidate %s failed validation; trying the next one",
-                file_id,
-            )
+        hash_match = _hash_match(candidate)
+        text = self._accepted_text(video, job, cached, hash_match, run)
+        if text is None:
             return None
 
         target = video.with_name(f"{video.stem}.{language}.srt")
-        atomic_write_text(target, decode_subtitle(cached.read_bytes()))
+        atomic_write_text(target, text)
         self._log.info(
             "opensubtitles delivered language=%s from file_id=%s", language, file_id
         )
@@ -306,8 +384,109 @@ class OpensubtitlesStage:
             fallback=fallback,
         )
 
-    def _download(self, file_id: int) -> bytes | None:
+    # -- validation / sync (T12) -------------------------------------------
+    def _accepted_text(
+        self,
+        video: Path,
+        job: Mapping[str, Any],
+        cached: Path,
+        hash_match: bool,
+        run: _RunState,
+    ) -> str | None:
+        """The text to deliver for one cached download, or `None` to reject it."""
+        if self.verdict_provider is None:
+            return self._t11_validated_text(cached)
+
+        try:
+            looks_like_srt = bool(self.validator(cached))
+        except Exception as exc:  # a broken validator must not lose the job
+            self._log.warning(
+                "validator raised for %s (%s); rejecting it",
+                cached.name,
+                type(exc).__name__,
+            )
+            looks_like_srt = False
+        if not looks_like_srt:
+            self._log.info(
+                "opensubtitles candidate %s is not a subtitle; trying the next one",
+                cached.name,
+            )
+            return None
+
+        if hash_match:
+            # L36: a hash match was made for this exact rip — trust its timing,
+            # so the film's audio is never decoded for it.
+            self._log.info(
+                "opensubtitles candidate file_id=%s hash_match=yes score_before=? "
+                "method=hash-match score_after=? verdict=accepted",
+                cached.stem,
+            )
+            return decode_subtitle(cached.read_bytes())
+
+        if run.sync_broken:
+            return self._t11_validated_text(cached)
+
+        self._report_syncing(job, run)
+        try:
+            verdict = self.verdict_provider(video, cached)
+        except VadError as exc:
+            # A broken toolchain is not the candidate's fault (L36).
+            run.sync_broken = True
+            self._log.warning(
+                "sync validation unavailable (%s: %s); falling back to the plain "
+                "subtitle check for this job so subtitles are still delivered",
+                type(exc).__name__,
+                exc,
+            )
+            return self._t11_validated_text(cached)
+
+        run.candidates += 1
+        run.note_verdict(verdict)
+        self._log.info(
+            "opensubtitles candidate file_id=%s hash_match=%s score_before=%s "
+            "method=%s score_after=%s verdict=%s",
+            cached.stem,
+            "yes" if hash_match else "no",
+            _score(verdict, "score_before"),
+            getattr(verdict, "method", "?" ),
+            _score(verdict, "score_after"),
+            "accepted" if getattr(verdict, "accepted", False) else "rejected",
+        )
+        if not getattr(verdict, "accepted", False):
+            return None
+        text = getattr(verdict, "text", None)
+        if isinstance(text, str) and text.strip():
+            return text
+        return self._t11_validated_text(cached)
+
+    def _t11_validated_text(self, cached: Path) -> str | None:
+        """T11 behaviour: the file passed, deliver it decoded."""
+        try:
+            valid = bool(self.validator(cached))
+        except Exception:  # pragma: no cover - already validated above
+            valid = False
+        if not valid:
+            return None
+        return decode_subtitle(cached.read_bytes())
+
+    def _report_syncing(self, job: Mapping[str, Any], run: _RunState) -> None:
+        """Report `syncing` once per job (contract L22); never fatal."""
+        if run.syncing_reported or self.reporter is None:
+            return
+        run.syncing_reported = True
+        item_id = job.get("itemId")
+        if not isinstance(item_id, int):
+            return
+        try:
+            self.reporter(item_id, "syncing", None)
+        except Exception as exc:  # progress is advisory
+            self._log.warning(
+                "cannot report state 'syncing' for item_id=%s: %s", item_id, exc
+            )
+
+    def _download(self, file_id: int, run: _RunState) -> bytes | None:
         self._guard_quota()
+        run.downloads += 1
         try:
             link = self.client.download(file_id)
             return self.client.fetch_subtitle(link.link)
@@ -361,6 +540,21 @@ class OpensubtitlesStage:
 
 def _clamp_retry(seconds: int) -> int:
     return max(MIN_RETRY_SECONDS, min(int(seconds), MAX_RETRY_SECONDS))
+
+
+def _hash_match(candidate: Mapping[str, Any]) -> bool:
+    """True when the API matched this subtitle to the film's own hash."""
+    try:
+        attributes = result_attributes(candidate)
+    except Exception:  # pragma: no cover - defensive
+        return False
+    return isinstance(attributes, Mapping) and attributes.get("moviehash_match") is True
+
+
+def _score(verdict: Any, name: str) -> str:
+    """Format one verdict score for the per-candidate log line."""
+    value = getattr(verdict, name, None)
+    return f"{float(value):.3f}" if isinstance(value, (int, float)) else "?"
 
 
 __all__ = [

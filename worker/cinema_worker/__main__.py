@@ -26,6 +26,7 @@ from .opensubtitles_stage import OpensubtitlesStage
 from .pipeline import JobResult, Pipeline
 from .sidecar import SidecarStage
 from .state import StateStore
+from .sync_validator import SyncValidator
 
 #: First retry delay after a transient failure, doubling up to the cap.
 DEFAULT_BACKOFF_INITIAL = 1.0
@@ -46,10 +47,15 @@ def configure_logging(level: int = logging.INFO) -> None:
 
 
 def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
-    """The default stage list: local sidecars, then OpenSubtitles (T11).
+    """The default stage list: local sidecars, then OpenSubtitles (T11/T12).
 
     The OpenSubtitles stage is only registered when the api key, the username
     and the password are all set; otherwise one log line says why it is off.
+
+    With `SUBTITLE_SYNC=off` the stage gets no verdict provider and no
+    candidate budget: that is exactly the T11 behaviour. With `auto` (the
+    default) every non-hash candidate is scored against the film's speech and
+    synced with alass/ffsubsync before it is delivered (L36).
     """
     log = logging.getLogger("cinema_worker")
     stages: list[Any] = [SidecarStage(config.library_dir, config.languages)]
@@ -60,11 +66,38 @@ def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
             config.opensubtitles_base_url,
             config.state_dir,
         )
+        verdict_provider = None
+        max_candidates = None
+        if config.sync_enabled:
+            verdict_provider = SyncValidator(
+                state_dir=config.state_dir,
+                min_score=config.subtitle_min_score,
+                timeout=config.subtitle_sync_timeout_seconds,
+                aggressiveness=config.vad_aggressiveness,
+                work_dir=config.state_dir / "sync-tmp",
+            )
+            max_candidates = config.subtitle_max_candidates
+            log.info(
+                "subtitle sync enabled (min_score=%s, max_candidates=%s, "
+                "timeout=%ss, vad_aggressiveness=%s)",
+                config.subtitle_min_score,
+                config.subtitle_max_candidates,
+                config.subtitle_sync_timeout_seconds,
+                config.vad_aggressiveness,
+            )
+        else:
+            log.info(
+                "subtitle sync is off (SUBTITLE_SYNC=off): downloaded subtitles "
+                "are only checked for looking like an SRT"
+            )
         stages.append(
             OpensubtitlesStage(
                 OpensubtitlesClient(config, state=StateStore(config.state_dir)),
                 library_dir=config.library_dir,
                 languages=config.languages,
+                verdict_provider=verdict_provider,
+                max_candidates=max_candidates,
+                reporter=client.progress,
             )
         )
     else:
@@ -202,7 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     log.info(
         "subtitle worker starting version=%s backend_url=%s library_dir=%s "
         "state_dir=%s opensubtitles=%s languages=%s poll_seconds=%s "
-        "token_source=%s",
+        "token_source=%s sync=%s",
         __version__,
         config.backend_url,
         config.library_dir,
@@ -211,6 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ",".join(config.languages),
         config.poll_seconds,
         config.token_source,
+        config.subtitle_sync,
     )
 
     run_loop(config, stop, logger=log)

@@ -1,0 +1,14 @@
+# Subtitle sync/validation toolchain (T12, design L36).
+#
+# The worker validates every downloaded subtitle against the film's own speech
+# (ffmpeg → PCM → webrtcvad) and syncs the bad ones with alass / ffsubsync.
+# The tools themselves (ffmpeg, alass) are installed by the Dockerfile from apt
+# and from the pinned upstream release; these are the Python pieces.
+#
+# Pinned on purpose: the image build is the code review, and `ffs`/`webrtcvad`
+# versions decide how the VAD behaves. Only `python:3.12-slim` wheels are used
+# (no compiler in the runtime image): webrtcvad-wheels replaces the original
+# `webrtcvad`, which cannot build on 3.12.
+ffsubsync==0.5.1
+webrtcvad-wheels==2.0.14.post1
+numpy==2.5.5

@@ -162,6 +162,13 @@ services:
       - WORKER_POLL_SECONDS=${WORKER_POLL_SECONDS:-10}
       - LIBRARY_DIR=/library
       - STATE_DIR=/state
+      # Sync/validation of downloaded subtitles against the film's speech
+      # (T12, L36). SUBTITLE_SYNC=off is the plain T11 behaviour.
+      - SUBTITLE_SYNC=${SUBTITLE_SYNC:-auto}
+      - SUBTITLE_MIN_SCORE=${SUBTITLE_MIN_SCORE:-0.5}
+      - SUBTITLE_MAX_CANDIDATES=${SUBTITLE_MAX_CANDIDATES:-3}
+      - SUBTITLE_SYNC_TIMEOUT_SECONDS=${SUBTITLE_SYNC_TIMEOUT_SECONDS:-900}
+      - VAD_AGGRESSIVENESS=${VAD_AGGRESSIVENESS:-2}
       # Subtitle sources (T11). Empty = that source is skipped.
       - OPENSUBTITLES_API_KEY=${OPENSUBTITLES_API_KEY:-}
       - OPENSUBTITLES_USERNAME=${OPENSUBTITLES_USERNAME:-}
@@ -172,7 +179,8 @@ services:
       # Read-only: the token file is the backend's, the worker only reads it.
       - ${DATA_ROOT:-./data}:/data:ro
       # Worker-owned state: download cache, daily quota counters, API login
-      # tokens. A Docker volume (Linux fs), never the Windows bind mount.
+      # tokens, cached VAD speech timelines and sync scratch space. A Docker
+      # volume (Linux fs), never the Windows bind mount.
       - worker-state:/state
       # Same tree the backend sees as /library, so track paths match exactly.
       - ${MEDIA_ROOT:-./data/library}:/library

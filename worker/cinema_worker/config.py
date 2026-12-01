@@ -21,6 +21,17 @@ DEFAULT_LIBRARY_DIR = "/library"
 DEFAULT_STATE_DIR = "/state"
 #: The public OpenSubtitles API; `OPENSUBTITLES_BASE_URL` overrides it (tests).
 DEFAULT_OPENSUBTITLES_BASE_URL = "https://api.opensubtitles.com/api/v1"
+#: T12 (L36): validate/sync downloaded subtitles against the film's speech.
+DEFAULT_SUBTITLE_SYNC = "auto"
+SUBTITLE_SYNC_MODES = ("auto", "off")
+#: f1 threshold of the speech/cue metric; the parent calibrates it.
+DEFAULT_SUBTITLE_MIN_SCORE = 0.5
+#: Downloads a single job may spend (the daily allowance is ~20).
+DEFAULT_SUBTITLE_MAX_CANDIDATES = 3
+#: Upper bound for one alass/ffsubsync run (and one VAD decode).
+DEFAULT_SUBTITLE_SYNC_TIMEOUT_SECONDS = 900.0
+#: webrtcvad aggressiveness: 0 = most permissive, 3 = strictest.
+DEFAULT_VAD_AGGRESSIVENESS = 2
 
 
 def parse_languages(value: str | Iterable[str] | None) -> tuple[str, ...]:
@@ -57,6 +68,41 @@ def _positive_seconds(value: str | None, default: float) -> float:
     return seconds
 
 
+def _choice(value: str | None, allowed: tuple[str, ...], default: str) -> str:
+    """A mode from a closed set; anything else means the default."""
+    text = (value or "").strip().lower()
+    return text if text in allowed else default
+
+
+def _fraction(value: str | None, default: float) -> float:
+    """A 0–1 threshold, clamped; blanks and nonsense mean the default."""
+    try:
+        number = float((value or "").strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number):
+        return default
+    return max(0.0, min(number, 1.0))
+
+
+def _positive_int(value: str | None, default: int) -> int:
+    """A count that must be at least 1."""
+    try:
+        number = int((value or "").strip())
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def _bounded_int(value: str | None, default: int, low: int, high: int) -> int:
+    """An integer clamped into `[low, high]`; nonsense means the default."""
+    try:
+        number = int((value or "").strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(number, high))
+
+
 @dataclass(frozen=True)
 class Config:
     """Resolved worker settings."""
@@ -75,6 +121,21 @@ class Config:
     opensubtitles_username: str | None = None
     opensubtitles_password: str | None = None
     opensubtitles_base_url: str = DEFAULT_OPENSUBTITLES_BASE_URL
+    #: `auto` validates/syncs downloaded subtitles, `off` is plain T11.
+    subtitle_sync: str = DEFAULT_SUBTITLE_SYNC
+    #: f1 threshold the validator accepts (calibrated on real films).
+    subtitle_min_score: float = DEFAULT_SUBTITLE_MIN_SCORE
+    #: Downloads one job may spend before it gives up (quota is ~20/day).
+    subtitle_max_candidates: int = DEFAULT_SUBTITLE_MAX_CANDIDATES
+    #: Time limit of one alass/ffsubsync run (and of one audio decode).
+    subtitle_sync_timeout_seconds: float = DEFAULT_SUBTITLE_SYNC_TIMEOUT_SECONDS
+    #: webrtcvad aggressiveness, 0–3.
+    vad_aggressiveness: int = DEFAULT_VAD_AGGRESSIVENESS
+
+    @property
+    def sync_enabled(self) -> bool:
+        """True unless `SUBTITLE_SYNC=off` (exact T11 behaviour)."""
+        return self.subtitle_sync != "off"
 
     @property
     def opensubtitles_configured(self) -> bool:
@@ -119,4 +180,20 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         opensubtitles_base_url=(
             text("OPENSUBTITLES_BASE_URL") or DEFAULT_OPENSUBTITLES_BASE_URL
         ).rstrip("/"),
+        subtitle_sync=_choice(
+            values.get("SUBTITLE_SYNC"), SUBTITLE_SYNC_MODES, DEFAULT_SUBTITLE_SYNC
+        ),
+        subtitle_min_score=_fraction(
+            values.get("SUBTITLE_MIN_SCORE"), DEFAULT_SUBTITLE_MIN_SCORE
+        ),
+        subtitle_max_candidates=_positive_int(
+            values.get("SUBTITLE_MAX_CANDIDATES"), DEFAULT_SUBTITLE_MAX_CANDIDATES
+        ),
+        subtitle_sync_timeout_seconds=_positive_seconds(
+            values.get("SUBTITLE_SYNC_TIMEOUT_SECONDS"),
+            DEFAULT_SUBTITLE_SYNC_TIMEOUT_SECONDS,
+        ),
+        vad_aggressiveness=_bounded_int(
+            values.get("VAD_AGGRESSIVENESS"), DEFAULT_VAD_AGGRESSIVENESS, 0, 3
+        ),
     )
