@@ -68,7 +68,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e`, `9faa576`, `ea57a02`, `f418abe` |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
-| T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | worker | item 3 (extends the internal worker contract) | pending | — |
+| T17 | Per-item activity log (user request L48): an `item_events` table (`item_id, at, stage, message`), written by the backend at every transition (requested, release picked, torrent added, metadata waiting/received, queued, downloading %, imported, ready, stalled + reason, retry) and by the worker over the internal API (searching, sidecar found, subtitle found/rejected/synced, translating en→es, generating, ready/none + detail); shown as a "Log" section on the movie/library item page, live over WebSocket | S3, S4, S5 | 2 parallel writers (T17a backend+web, T17b worker) | item 3 (extends the internal worker contract) | in progress | — |
 | T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | done | `a8247ae` |
 | T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | done | `f4c0c0a` |
 
@@ -871,3 +871,49 @@ commit for native review. Push / PR / merge are the user's decisions.
   of delivering gibberish. **Not yet verified live:** the T18 queue behaviour
   against real qBittorrent (needs the user to re-request the stalled films;
   old items have no `original_language` until re-requested).
+- **L51** — T17 design (parent), contract for both writers. **Event store
+  (backend):** migration v9 `item_events(id INTEGER PK AUTOINCREMENT, item_id
+  INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE, at INTEGER NOT
+  NULL, stage TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'info', message TEXT
+  NOT NULL)` + index `(item_id, id)`. `stage` ∈ `request|download|import|
+  subtitles`, `level` ∈ `info|warn|error`. New `backend/src/events.ts`:
+  `createEvents({db, broadcast?, now?})` → `add(itemId, stage, message,
+  level='info')` (message trimmed to 300 chars, ignores an unknown item id,
+  keeps only the newest 500 events per item, broadcasts WS `{type:
+  'item.event', itemId, event}`) and `list(itemId, limit=200)` oldest→newest.
+  `GET /api/library/:itemId/events` (session auth) → `{events:[{id, at, stage,
+  level, message}]}`, 404 for an unknown item. **Backend emitters** (one
+  short English sentence each, no secrets/api keys/magnets ever): request
+  (`Requested` / `Requested again`, `Release picked: <title> (<quality>)` or
+  `No release found` warn, `Not enough free space` warn); downloads.ts
+  (`Torrent added (attempt N of M)`, `Waiting for metadata`, `Metadata
+  received: N files`, `Release rejected: <reason>` warn, `No peers answered in
+  <S> s, trying the next release` warn, `Download started`, progress
+  milestones 25/50/75 % once each per session, `Waiting in qBittorrent's
+  queue`, `Download stalled: <reason>` warn/error, `Download complete`);
+  imports.ts (`Importing`, `Imported as <basename> (hardlink|copy)`, `Ready to
+  play`, `Import failed: <code>` error); subtitle-jobs.ts: every `progress`
+  call → `Subtitles: <state>` + ` — <detail>` when the worker sent one; every
+  `result` → `Subtitles ready: es (opensubtitles), en (translated)…` /
+  `No subtitles found — <detail>` warn / `Subtitles failed: <error>` error /
+  `Retrying in N min — <detail>` when `retryAfterSeconds`. The emitters are
+  optional dependencies (absent in old tests → no-op). **Worker (T17b), no
+  contract change** (`POST …/progress` already takes `{state, detail ≤ 500}`):
+  report a `detail` at the points that matter, through the existing
+  `reporter(item_id, state, detail)`: sidecar (`found es` / `no sidecar
+  subtitles`), opensubtitles (`hash match found` / `searching by imdb id`,
+  per candidate `candidate 1/3: score 0.45, synced with alass, accepted` /
+  `rejected (score 0.12)`, `quota exhausted, retry at HH:MM UTC`, `no
+  candidates`), translate (`translating en → es (748 cues)` and
+  `translated: 748 cues in 14 s`), generate (`transcribing in ko (model small,
+  cpu)`, `transcribed: 36 cues`, `language detection not trusted: de 52%`,
+  `waiting: playback is transcoding`). Pipeline also reports `<stage> found
+  nothing` when a stage ends empty. Never include credentials, tokens or file
+  system paths beyond the basename. **Web (T17a):** an "Activity" section on
+  the movie page (`/movie/:tmdbId`, only when the movie is tracked in the
+  library) listing events newest-first with time (`HH:MM:SS`), a level color
+  and the message; loads `GET …/events`, refreshes by WebSocket `item.event`
+  if the app already has a WS client, otherwise by polling every 5 s while the
+  item is not terminal (`ready` + subtitles `ready|none|failed`, or media
+  `failed|stalled|rejected|no-torrent-found`). Pure helpers (formatting,
+  terminal check) unit-tested. Pointer-first, no new dependency.
