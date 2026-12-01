@@ -62,12 +62,12 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T10e | Subtitle offset visibility (user report L28): Reset button + highlighted value when the stored offset is not 0 (`fb6763e`) | S5, S7 | inline | none | done | `fb6763e`, `3ec3d67` |
 | T10f | Subtitle timing after seeks (L32): map the player's media time back to the file's time using the offset hls.js actually applied per buffered fragment, and choose cues ourselves from the fetched VTT | S4, S5 | worker | none | partial — superseded by T9d for MP4 | `73cc500` |
 | T9d | Direct play for browser-compatible files (L33): MP4/M4V with H.264 (+HEVC when the browser reports it) and AAC (+AC3/E-AC3 when reported) is streamed as the original file with HTTP Range through the backend proxy (no ffmpeg, timeline = file time); HLS only for everything else | S4, S5, S7 | worker | item 3 (playback path shared by every title) | done | `6cb50a4` |
-| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
+| T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score + offset estimate; threshold reject → next candidate (max N downloads per job); calibration CLI. Design L36 | S5 | worker (+ parent calibrates live) | none | in progress | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
-| T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
+| T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
@@ -520,3 +520,47 @@ commit for native review. Push / PR / merge are the user's decisions.
   `accept-ranges: bytes`, `video/mp4`. T10f's hls.js mapping now only
   applies to HLS (non-MP4 / incompatible codecs) and stays best-effort.
   Owed: Samsung browser check of progressive MP4 + seeking.
+- **L35** — User (verbatim): "ya probe en la tv y se ve bn y los subtitulos
+  tambien super!! y si agregar la documentacion y guia para servicio
+  automatico en red local en T16. continua con T12". **Confirmed by the user
+  on the Samsung TV:** direct-play video and subtitles look right (T9d, T10d
+  overlay, T10f problem gone). LAN access: Docker Desktop on this Windows
+  publishes `:8082` only on localhost and its firewall rules
+  ("Docker Desktop Backend", inbound Block, Private+Public) stop LAN clients,
+  so the TV could not reach it; `tools/lan-proxy.mjs 8083 8082` (zero
+  dependencies; streams Range responses, tunnels WebSocket, aborts upstream
+  when the client leaves) listens on the LAN — TV URL
+  `http://192.168.1.91:8083`. It runs as a background job of this session
+  only: **T16 must document it and a boot-time service** (new row text).
+- **L36** — T12 design (parent). Facts: the worker image is stdlib-only
+  Python 3.12 today; OpenSubtitles quota is ~20 downloads/day, so every
+  rejected candidate costs quota. **Per candidate** (the validator hook of the
+  `opensubtitles` stage; hash-matched candidates are trusted and skip all of
+  this): (1) analyse the downloaded SRT against the video's speech; (2) if it
+  is well synced accept it as is; (3) else try `alass` on it, analyse the
+  result; (4) else `ffsubsync`, analyse; (5) accept the best variant when it
+  passes, writing the SYNCED text as the delivered `<basename>.<lang>.srt`
+  (the raw download stays in the cache); (6) else reject and take the next
+  candidate, at most `SUBTITLE_MAX_CANDIDATES` (default 3) downloads per job;
+  if none passes, result `none` with `detail` naming the best score (T14
+  Whisper is the safety net). **Own validation metric (VAD):** ffmpeg decodes
+  the film's audio to 16 kHz mono PCM, piped (never a whole-file buffer);
+  webrtcvad (`webrtcvad-wheels`, comes with ffsubsync) marks 30 ms frames as
+  speech; the speech timeline is cached in `STATE_DIR/vad/` keyed by file
+  size+mtime so several candidates (and T14) pay once. `analyse(cues,
+  speech)` returns `overlap` (share of cue time with speech), `coverage`
+  (share of speech time inside a cue), `f1`, and via FFT cross-correlation
+  over ±60 s the `best_lag_s` and `peak_ratio`. Accept rule (thresholds
+  configurable, defaults to be CALIBRATED by the parent on the 5 real
+  films): `abs(best_lag_s) <= 0.5` and `f1 >= SUBTITLE_MIN_SCORE`. **Image:**
+  `ffmpeg` (apt), `alass` (pinned GitHub release binary, verify sha256),
+  `ffsubsync` + `webrtcvad-wheels` via pinned `requirements.txt`; build
+  smoke-checks every binary; unit tests still run in the build. Tools run
+  as subprocesses with timeouts (`SUBTITLE_SYNC_TIMEOUT_SECONDS`, default
+  900) behind an injectable runner. **Env:** `SUBTITLE_SYNC=auto|off`
+  (`off` = T11 behaviour), `SUBTITLE_MIN_SCORE`, `SUBTITLE_MAX_CANDIDATES`,
+  `VAD_AGGRESSIVENESS` (0–3, default 2). **Calibration CLI**
+  `python -m cinema_worker.synctool analyse|sync|shift …` prints JSON so the
+  parent can measure real thresholds: score of the real subs, of copies
+  shifted ±4.5 s / stretched 25→23.976 fps, and what alass / ffsubsync
+  recover.
