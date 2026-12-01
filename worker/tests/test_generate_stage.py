@@ -130,6 +130,26 @@ class GenerateStageTest(unittest.TestCase):
             (self.folder / "Hope (2026).ko.srt").is_file()
         )
 
+    def test_transcribes_in_the_tmdb_original_language(self):
+        transcriber = FakeTranscriber(device="cpu", language="ko")
+        stage = self.build(transcriber)
+        job = self.job()
+        job["originalLanguage"] = "ko"
+
+        stage.run(job, ["es"])
+
+        self.assertEqual(transcriber.calls[0][1]["language"], "ko")
+
+    def test_an_unknown_original_language_falls_back_to_auto_detection(self):
+        transcriber = FakeTranscriber(device="cpu", language="es")
+        stage = self.build(transcriber)
+        for value in (None, "", "xx"):
+            transcriber.calls.clear()
+            job = self.job()
+            job["originalLanguage"] = value
+            stage.run(job, ["es"])
+            self.assertIsNone(transcriber.calls[0][1]["language"], value)
+
     def test_yields_before_transcribing_when_cuda_and_a_transcode_is_active(self):
         transcriber = FakeTranscriber(device="cuda", language="es")
         stage = self.build(transcriber, transcode_active=lambda: True)

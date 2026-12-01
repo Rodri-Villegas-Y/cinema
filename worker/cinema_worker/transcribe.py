@@ -39,6 +39,28 @@ DEFAULT_BEAM_SIZE = 5
 AUTO_LANGUAGE = "auto"
 #: A transcription whose language could not be detected.
 UNDETERMINED = "und"
+#: Whisper's auto-detect reads one 30 s window by default, which is often
+#: silence or music; look at several spread over the film instead.
+LANGUAGE_DETECTION_SEGMENTS = 4
+#: Below this confidence an auto-detected language is not trusted: an English
+#: clip detected as German produced confident gibberish (L49).
+MIN_LANGUAGE_PROBABILITY = 0.6
+#: TMDB language codes that Whisper names differently.
+_TMDB_TO_WHISPER = {"cn": "yue"}
+
+
+def whisper_language(code: object) -> str | None:
+    """A TMDB `original_language` as a Whisper language code, or `None`.
+
+    `None` means "let Whisper detect it": no code, `xx` (TMDB's "no linguistic
+    content") and `auto` all fall back to detection.
+    """
+    if not isinstance(code, str):
+        return None
+    value = code.strip().lower()
+    if not value or value in ("xx", AUTO_LANGUAGE):
+        return None
+    return _TMDB_TO_WHISPER.get(value, value)
 
 
 class TranscriptionError(Exception):
@@ -239,17 +261,26 @@ class Transcriber:
             raise TranscriptionFailed(f"video {video_path.name} does not exist")
 
         model = self._load()
-        wanted_language = (language or self.language).strip().lower()
-        if wanted_language == AUTO_LANGUAGE:
-            wanted_language = None
+        wanted_language = whisper_language(language or self.language)
 
-        try:
-            segments_iter, info = model.transcribe(
+        def run(code: str | None) -> tuple[Any, Any]:
+            return model.transcribe(
                 str(video_path),
-                language=wanted_language,
+                language=code,
                 beam_size=self.beam_size,
                 vad_filter=True,
+                language_detection_segments=LANGUAGE_DETECTION_SEGMENTS,
             )
+
+        try:
+            try:
+                segments_iter, info = run(wanted_language)
+            except ValueError:
+                # A language Whisper does not know: detect it instead.
+                if wanted_language is None:
+                    raise
+                wanted_language = None
+                segments_iter, info = run(None)
         except TranscriptionError:
             raise
         except Exception as exc:
@@ -285,6 +316,18 @@ class Transcriber:
                 f"transcription failed for {video_path.name}: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
+
+        probability = getattr(info, "language_probability", None)
+        if (
+            wanted_language is None
+            and isinstance(probability, (int, float))
+            and probability < MIN_LANGUAGE_PROBABILITY
+        ):
+            raise TranscriptionFailed(
+                f"the language of {video_path.name} was detected as "
+                f"{_info_language(info)!r} with only {probability:.0%} "
+                "confidence; not trusting it"
+            )
 
         if not collected:
             raise TranscriptionFailed(
@@ -335,5 +378,8 @@ __all__ = [
     "cuda_available",
     "format_timestamp",
     "resolve_capability",
+    "whisper_language",
+    "LANGUAGE_DETECTION_SEGMENTS",
+    "MIN_LANGUAGE_PROBABILITY",
     "segments_to_srt",
 ]

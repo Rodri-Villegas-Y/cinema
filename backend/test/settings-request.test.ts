@@ -14,7 +14,13 @@ import { createTmdb, type FetchLike } from '../src/tmdb.js';
 import { createIndexer, type IndexerFetch } from '../src/indexer.js';
 import type { Downloads } from '../src/downloads.js';
 
-const MOVIE = { id: 603, title: 'The Matrix', imdb_id: 'tt0133093', release_date: '1999-03-31' };
+const MOVIE = {
+  id: 603,
+  title: 'The Matrix',
+  imdb_id: 'tt0133093',
+  release_date: '1999-03-31',
+  original_language: 'ko',
+};
 const CANDIDATE = {
   title: 'The.Matrix.1999.1080p.WEB-DL.H.264-GROUP',
   size: 4 * 1024 ** 3,
@@ -118,5 +124,24 @@ describe('stored settings drive library behaviour', () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     });
     expect(res.json().job.languages).toEqual(['ko', 'en']);
+  });
+
+  it('stores the TMDB original language and hands it to the worker (T19)', async () => {
+    await authed('POST', '/api/library/request', { tmdbId: 603 });
+    const library = createLibrary(db);
+    const item = library.list()[0];
+    expect(item.originalLanguage).toBe('ko');
+
+    library.update(item.id, {
+      mediaState: 'ready',
+      subtitleState: 'pending',
+      filePath: path.join(tmp, 'media', 'movies', 'm', 'm.mp4'),
+    });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/internal/subtitle-jobs/claim',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.json().job.originalLanguage).toBe('ko');
   });
 });

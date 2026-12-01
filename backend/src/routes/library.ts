@@ -208,6 +208,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     const item = existing
       ? (library.update(existing.id, {
           imdbId: movie.imdbId,
+          originalLanguage: movie.originalLanguage || null,
           mediaState: 'searching',
           qualityProfile: profile,
           error: null,
@@ -215,6 +216,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       : library.create({
           tmdbId: body.tmdbId,
           imdbId: movie.imdbId,
+          originalLanguage: movie.originalLanguage || null,
           title: movie.title,
           year: movie.year,
           qualityProfile: profile,

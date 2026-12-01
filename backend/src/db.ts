@@ -107,6 +107,15 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 8,
+    name: 'item_original_language',
+    sql: `
+      -- T19 (L49): TMDB's original_language ('ko', 'en', ...). The subtitle
+      -- worker transcribes with it instead of guessing from 30 s of audio.
+      ALTER TABLE items ADD COLUMN original_language TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

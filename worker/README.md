@@ -470,6 +470,12 @@ language. If translation cannot cover the wanted language, the transcription
 itself is kept as a `fallback` track so a successful transcription is never
 thrown away.
 
+- **Source language (T19):** the claim carries TMDB's `originalLanguage` (`ko`
+  for a Korean film) and Whisper transcribes in it, instead of guessing from the
+  first 30 s of audio (an English clip was once detected as German and produced
+  confident gibberish). Without it (`xx`, empty, old items) Whisper detects over
+  4 spread segments and an auto-detected language below 60 % confidence is
+  refused rather than delivered. TMDB's `cn` (Cantonese) is sent as `yue`.
 - **Model by capability:** `TRANSCRIPTION_DEVICE=auto` probes CUDA;
   `TRANSCRIPTION_MODEL=auto` picks `large-v3` (`int8_float16`) on a GPU (the
   ≥ 6 GB-VRAM assumption; weaker GPUs should set `medium`/`small`) and `small`

@@ -167,7 +167,7 @@ describe('migration v5', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 
     fresh
       .prepare(
@@ -269,6 +269,7 @@ describe('POST /api/internal/subtitle-jobs/claim', () => {
         itemId: item.id,
         tmdbId: TMDB_ID,
         imdbId: 'tt0133093',
+        originalLanguage: null,
         title: 'Hope',
         year: 2026,
         filePath: item.filePath,

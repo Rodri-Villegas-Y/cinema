@@ -14,6 +14,7 @@ from cinema_worker.transcribe import (
     TranscriptionUnavailable,
     TranscriptionYielded,
     format_timestamp,
+    whisper_language,
     resolve_capability,
     segments_to_srt,
 )
@@ -62,6 +63,18 @@ class CapabilityTest(unittest.TestCase):
             resolve_capability("cpu", "huge", probe=lambda: False),
             Capability("cpu", "small", "int8"),
         )
+
+
+class WhisperLanguageTest(unittest.TestCase):
+    def test_tmdb_codes_map_to_whisper_codes(self):
+        self.assertEqual(whisper_language("ko"), "ko")
+        self.assertEqual(whisper_language(" EN "), "en")
+        # TMDB uses `cn` for Cantonese; Whisper calls it `yue`.
+        self.assertEqual(whisper_language("cn"), "yue")
+
+    def test_unknown_or_no_language_means_auto_detection(self):
+        for value in (None, "", "xx", "  ", "auto"):
+            self.assertIsNone(whisper_language(value), value)
 
 
 class FormatTimestampTest(unittest.TestCase):
@@ -169,6 +182,61 @@ class TranscriberTest(unittest.TestCase):
         self.assertEqual(built.kwargs["device"], "cpu")
         self.assertEqual(built.kwargs["compute_type"], "int8")
         self.assertEqual(built.kwargs["download_root"], "/state/models")
+
+    def test_auto_detection_looks_at_several_segments(self):
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+            model = make_model(
+                [make_segment(1.0, 2.0, "hi")],
+                SimpleNamespace(language="en", duration=5.0, language_probability=0.95),
+            )
+            transcriber = self.build(
+                segments=[], info=None, model_factory=model, video=video
+            )
+            transcriber.transcribe(video)
+        kwargs = model.created[0].calls[0][1]
+        self.assertIsNone(kwargs["language"])
+        self.assertGreater(kwargs["language_detection_segments"], 1)
+
+    def test_a_forced_language_skips_detection_and_is_passed_through(self):
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+            model = make_model(
+                [make_segment(1.0, 2.0, "안녕")],
+                SimpleNamespace(language="ko", duration=5.0, language_probability=1.0),
+            )
+            transcriber = self.build(
+                segments=[], info=None, model_factory=model, video=video
+            )
+            transcriber.transcribe(video, language="ko")
+        self.assertEqual(model.created[0].calls[0][1]["language"], "ko")
+
+    def test_a_low_confidence_detected_language_is_refused(self):
+        # An English clip detected as German (L49) must not become a track.
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+            model = make_model(
+                [make_segment(1.0, 2.0, "Zeichnosecken")],
+                SimpleNamespace(language="de", duration=5.0, language_probability=0.31),
+            )
+            transcriber = self.build(
+                segments=[], info=None, model_factory=model, video=video
+            )
+            with self.assertRaises(TranscriptionFailed):
+                transcriber.transcribe(video)
+
+    def test_a_low_confidence_is_accepted_when_the_language_was_forced(self):
+        with TemporaryDirectory() as temporary:
+            video = self.make_video(temporary)
+            model = make_model(
+                [make_segment(1.0, 2.0, "x")],
+                SimpleNamespace(language="ko", duration=5.0, language_probability=0.2),
+            )
+            transcriber = self.build(
+                segments=[], info=None, model_factory=model, video=video
+            )
+            result = transcriber.transcribe(video, language="ko")
+        self.assertEqual(result.language, "ko")
 
     def test_skips_segments_with_no_text(self):
         with TemporaryDirectory() as temporary:

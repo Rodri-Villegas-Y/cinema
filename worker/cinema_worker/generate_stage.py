@@ -30,6 +30,7 @@ from .transcribe import (
     TranscriptionUnavailable,
     TranscriptionYielded,
     segments_to_srt,
+    whisper_language,
 )
 from .translation.base import (
     TranslationFailed,
@@ -163,8 +164,10 @@ class GenerateStage:
         )
 
         try:
+            # TMDB's original language beats Whisper's guess (L49, T19).
             transcription = self.transcriber.transcribe(
                 video,
+                language=whisper_language(job.get("originalLanguage")),
                 pause_check=pause_check,
                 deadline=deadline,
                 clock=self._clock,

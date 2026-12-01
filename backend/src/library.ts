@@ -75,6 +75,8 @@ export interface LibraryItem {
   id: number;
   tmdbId: number;
   imdbId: string | null;
+  /** TMDB `original_language` (`ko`, `en`, …); `null` when unknown (T19). */
+  originalLanguage: string | null;
   mediaType: string;
   title: string;
   year: number | null;
@@ -105,6 +107,7 @@ export interface LibraryItem {
 export interface CreateItemInput {
   tmdbId: number;
   imdbId?: string | null;
+  originalLanguage?: string | null;
   mediaType?: string;
   title: string;
   year?: number | null;
@@ -113,6 +116,7 @@ export interface CreateItemInput {
 
 export interface UpdateItemInput {
   imdbId?: string | null;
+  originalLanguage?: string | null;
   mediaState?: MediaState;
   subtitleState?: SubtitleState;
   qualityProfile?: string;
@@ -179,6 +183,7 @@ interface ItemRow {
   id: number;
   tmdb_id: number;
   imdb_id: string | null;
+  original_language: string | null;
   media_type: string;
   title: string;
   year: number | null;
@@ -202,6 +207,7 @@ interface ItemRow {
 /** Patchable column per update key — a whitelist, never built from input. */
 const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   imdbId: 'imdb_id',
+  originalLanguage: 'original_language',
   mediaState: 'media_state',
   subtitleState: 'subtitle_state',
   qualityProfile: 'quality_profile',
@@ -222,6 +228,7 @@ function mapRow(row: ItemRow): LibraryItem {
     id: row.id,
     tmdbId: row.tmdb_id,
     imdbId: row.imdb_id,
+    originalLanguage: row.original_language,
     mediaType: row.media_type,
     title: row.title,
     year: row.year,
@@ -334,13 +341,15 @@ export function createLibrary(db: Db): LibraryStore {
       const result = db
         .prepare(
           'INSERT INTO items (' +
-            'tmdb_id, imdb_id, media_type, title, year, media_state, ' +
-            'subtitle_state, quality_profile, created_at, updated_at' +
-            ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'tmdb_id, imdb_id, original_language, media_type, title, year, ' +
+            'media_state, subtitle_state, quality_profile, created_at, ' +
+            'updated_at' +
+            ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .run(
           input.tmdbId,
           input.imdbId ?? null,
+          input.originalLanguage ?? null,
           input.mediaType ?? 'movie',
           input.title,
           input.year ?? null,

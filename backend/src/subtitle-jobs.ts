@@ -43,6 +43,8 @@ export interface SubtitleJob {
   itemId: number;
   tmdbId: number;
   imdbId: string | null;
+  /** TMDB original language; the worker transcribes in it (T19). */
+  originalLanguage: string | null;
   title: string;
   year: number | null;
   filePath: string | null;
@@ -147,6 +149,7 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
       itemId: item.id,
       tmdbId: item.tmdbId,
       imdbId: item.imdbId,
+      originalLanguage: item.originalLanguage,
       title: item.title,
       year: item.year,
       filePath: item.filePath,
