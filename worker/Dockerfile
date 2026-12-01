@@ -103,6 +103,8 @@ RUN ffmpeg -version | head -n 1 \
     && python -c "import webrtcvad, numpy; print('webrtcvad+numpy ok', numpy.__version__)" \
     && python -c "import ctranslate2, sentencepiece; print('ctranslate2', ctranslate2.__version__, 'sentencepiece ok')" \
     && python -c "import faster_whisper; print('faster-whisper', faster_whisper.__version__)" \
+    && ffmpeg -v error -f lavfi -i anullsrc=r=16000:cl=mono -t 1 /tmp/smoke.wav \
+    && python -c "from faster_whisper.audio import decode_audio; n=len(decode_audio('/tmp/smoke.wav', sampling_rate=16000)); assert n>0; print('whisper audio decode ok', n)" \
     && python -m cinema_worker.synctool --help > /dev/null \
     && python -m cinema_worker.translate_tool --help > /dev/null \
     && python -m cinema_worker.translate_tool pairs \
@@ -123,5 +125,10 @@ RUN groupadd --gid "${PGID}" worker \
 # owner, so it must belong to the worker user; otherwise the volume is
 # root-owned and the worker gets EACCES (seen live in T11).
 RUN mkdir -p /state && chown "${PUID}:${PGID}" /state
+# Hugging Face cache (faster-whisper model download, T14). The worker user's
+# home (/app) is read-only for it, so the default ~/.cache/huggingface fails
+# with "Permission denied" the first time a model is fetched (seen live in
+# the T16 acceptance run). Keep it on the writable state volume instead.
+ENV HF_HOME=/state/huggingface
 USER ${PUID}:${PGID}
 CMD ["python", "-m", "cinema_worker"]

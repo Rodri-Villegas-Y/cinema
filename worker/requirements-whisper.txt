@@ -8,3 +8,9 @@
 # 4.x, so the single pin stays authoritative across both stages.
 faster-whisper==1.2.1
 ctranslate2==4.9.1
+# PyAV is pinned BELOW 17 on purpose: faster-whisper 1.2.1 only requires
+# "av>=11", so pip picked av 19, which no longer accepts the
+# `metadata_errors` argument faster-whisper passes to av.open() and every
+# transcription failed with "TypeError: open() got an unexpected keyword
+# argument 'metadata_errors'" (found live in the T16 acceptance run).
+av==16.1.0
