@@ -57,7 +57,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T9 | Playback: frontend capability report → Jellyfin DeviceProfile → `PlaybackInfo` → backend HLS proxy (token never reaches browser); player page with hls.js. Verify on the TV: one H.264 and one **HEVC 10-bit** release play (confirms remux-only claim) | S4, S7 | worker (context backstop) | item 2 | done | `8105c7e`, `b317190` |
 | T9c | Player controls (user report L19): overlay controls that auto-hide after inactivity and reappear on pointer movement; progress/seek bar (click/drag to seek) with current time / duration; skip back/forward buttons (±10 s / ±30 s); volume/mute; fullscreen; buffered range; all pointer-first (large hit targets, no key dependency). Verify seeking against the live Jellyfin HLS (seek to the middle of Blade Runner and confirm playback resumes) | S4, S7 | worker (context backstop) | none | done | `da358c5` |
 | T10 | Subtitle worker skeleton (Python container, job queue owned by the backend and reached over an internal HTTP API — contract L22, stage progress) + backend WebVTT endpoint with stored offset + player subtitle track and ±0.5 s offset control | S4, S5 | 2 parallel writers (T10a backend+web, T10b worker+compose) | none | done | `8cc34c3`, `93d6e0a`, `be762ac` |
-| T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | in progress | — |
+| T11 | Subtitle search: OpenSubtitles hash-first, then imdb id + release-name ranking; target language from config + English fallback; quota-aware one-at-a-time downloads; cache; re-search button. subdl deferred (no key yet). Contract L24 | S5 | 1 writer (worker+backend+web share one contract) | none | done | `28fcdec`, `a20db9e`, `e2a8103` |
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
@@ -337,3 +337,23 @@ commit for native review. Push / PR / merge are the user's decisions.
      `none` or `failed`.
   9. Compose passes `OPENSUBTITLES_*`, `SUBDL_API_KEY`, `STATE_DIR` to the
      worker (done by the parent); secrets are never logged.
+- **L25** — T11 execution: one writer for worker + backend + web
+  (`28fcdec`, `a20db9e`): 211 worker / 270 backend / 114 web tests. The live
+  run against the real API found 3 bugs the fake server could not (`e2a8103`):
+  (1) the `worker-state` named volume was root-owned and the worker (uid
+  1000) got EACCES → `/state` is created and chowned in the image; (2) the
+  real `/login` answers `base_url` as a **bare host** (`api.opensubtitles.com`),
+  the fake returned a full URL → `normalise_base_url`; (3) a track whose file
+  was deleted stayed listed forever → a final result (ready/none) now
+  reconciles tracks by path: vanished paths are pruned, tracks still
+  reported keep id + user offset; failed/retry results never prune.
+  **Verified live** (user's account, 20 downloads/day): Blade Runner (1982)
+  hash `4253936802fc8f68` → es subtitle file_id 4429754, 775 cues, UTF-8
+  accents OK, written atomically as `<basename>.es.srt`, track
+  source=opensubtitles; second run reused the cache (same file in 1 s, quota
+  unchanged 19/20); Street Fighter (2026), no stored imdb id → es file_id
+  13070499, 1387 cues; quota 18/20, reset 23:59 UTC. Not yet exercised live:
+  406 quota-exhausted path, English fallback, "nothing found" (covered only
+  by fake-server tests). Test debris cleaned: the fake `.es.srt` was
+  replaced by the real subtitle; track 1 offset reset to 0 (it was 2000 from
+  my tests).
