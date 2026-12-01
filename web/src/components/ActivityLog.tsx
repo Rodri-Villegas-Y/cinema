@@ -13,7 +13,6 @@ import { useEffect, useState } from 'react';
 import { useLiveVersion } from '../lib/live';
 import { api, type ItemEvent, type LibraryItem } from '../lib/api';
 import {
-  ACTIVITY_POLL_MS,
   formatEventTime,
   isTerminal,
   levelClass,
@@ -31,7 +30,6 @@ export function ActivityLog({ item }: { item: LibraryItem }) {
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    let timer: ReturnType<typeof setInterval> | undefined;
 
     const load = (): void => {
       api.itemEvents(itemId).then(
@@ -47,13 +45,11 @@ export function ActivityLog({ item }: { item: LibraryItem }) {
     };
 
     void load();
-    // Polling stops by itself once the item is terminal (the item prop is a
-    // dependency, so the effect restarts when the state changes).
-    if (!terminal) timer = setInterval(load, ACTIVITY_POLL_MS);
-
+    // `live` bumps on a push or on the 5 s polling fallback (lib/live.ts),
+    // so the open log refetches itself; `terminal` also restarts the effect
+    // when the item reaches a rest state.
     return () => {
       alive = false;
-      if (timer !== undefined) clearInterval(timer);
     };
   }, [itemId, terminal, open, live]);
 

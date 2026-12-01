@@ -100,6 +100,9 @@ export function subscribeLive(listener: LiveListener): () => void {
 export function useLiveVersion(
   types: readonly string[],
   itemId?: number,
+  /** Polling fallback in ms (0 = push only). The WebSocket push may be
+   * unavailable, so refetch on a timer too; one extra fetch is cheap. */
+  pollMs = 5000,
 ): number {
   const [version, setVersion] = useState(0);
   const typesRef = useRef(types);
@@ -113,11 +116,14 @@ export function useLiveVersion(
       clearTimeout(timer);
       timer = setTimeout(() => setVersion((value) => value + 1), 250);
     });
+    const poll =
+      pollMs > 0 ? setInterval(() => setVersion((value) => value + 1), pollMs) : undefined;
     return () => {
       clearTimeout(timer);
+      if (poll) clearInterval(poll);
       off();
     };
-  }, [itemId]);
+  }, [itemId, pollMs]);
 
   return version;
 }

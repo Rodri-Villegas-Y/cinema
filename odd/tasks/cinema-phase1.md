@@ -958,3 +958,15 @@ commit for native review. Push / PR / merge are the user's decisions.
   silently on a live bump, used by the Library and Detail screens and the
   Activity log, which is now a collapsed accordion that loads only when
   opened (30 s poll as a safety net). Backend 420 / web 202 tests.
+- **L54** — Live updates: the WebSocket push never worked in production — the
+  `/ws` route handler crashed with `socket.close is not a function` because
+  @fastify/websocket hands it `(request, reply)` instead of `(socket, req)`,
+  so the upgrade was never hijacked and every page still needed an F5. Fixed
+  the handler to detect the ws socket defensively (no crash), and — the real
+  resilience — the client now polls every 5 s as a fallback (lib/live.ts
+  `useLiveVersion` gained a timer, the ActivityLog dropped its separate poll),
+  so states and the open Activity log refresh by themselves even without a
+  working push. The Activity accordion stays closed by default and loads only
+  when opened. Backend 420 / web 201 tests. **Owed:** a real end-to-end WS
+  upgrade fix for @fastify/websocket (deferred; polling covers it), and
+  re-verifying the 5 s refresh on the TV.

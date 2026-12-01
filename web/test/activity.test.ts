@@ -7,7 +7,6 @@ import type {
   SubtitleState,
 } from '../src/lib/api';
 import {
-  ACTIVITY_POLL_MS,
   formatEventTime,
   isTerminal,
   levelClass,
@@ -153,8 +152,3 @@ describe('newestFirst', () => {
   });
 });
 
-describe('poll interval', () => {
-  it('asks for a refresh every 5 seconds', () => {
-    expect(ACTIVITY_POLL_MS).toBe(30000);
-  });
-});

@@ -241,15 +241,23 @@ export function buildApp({
   }
 
   // --- authenticated WebSocket channel (download progress events) ---------
+  // The `/ws` route streams `item.changed` / `item.event` to open pages.
+  // @fastify/websocket documents `(socket, req)`, but its current dispatch
+  // can hand this handler `(request, reply)` when the upgrade is not hijacked,
+  // so detect the ws socket defensively. Live updates also fall back to
+  // polling on the client, so a missed upgrade is never fatal (L53).
   app.get('/ws', { websocket: true }, (socket, req) => {
-    const cookies = parseCookies(req.headers.cookie);
+    const s = socket as { on?: unknown; close?: unknown };
+    if (typeof s.on !== 'function') return; // not a hijacked upgrade: no-op
+    const headers = (req as { headers?: { cookie?: string } }).headers;
+    const cookies = parseCookies(headers?.cookie);
     const token = cookies[SESSION_COOKIE];
     if (!token || !auth.isValidSession(token)) {
-      socket.close(1008, 'unauthorized');
+      (s as { close: (c: number, r: string) => void }).close(1008, 'unauthorized');
       return;
     }
-    hub.add(socket);
-    socket.on('message', () => {});
+    hub.add(s as never);
+    (s as { on: (e: string, l: () => void) => void }).on('message', () => {});
   });
 
   // --- built SPA (production) ---------------------------------------------
