@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ApiError, api, subtitleUrl, type SubtitleTrack } from '../lib/api';
+import { ApiError, api, type SubtitleTrack } from '../lib/api';
 import { LoadingNotice } from '../components/Status';
 import {
   FullscreenExitIcon,
@@ -208,6 +208,33 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
 
   const selectedTrack =
     subtitles.find((track) => track.id === subtitleTrackId) ?? null;
+
+  // The cues are fetched by us (no HTTP cache) and handed to `<track>` as a
+  // Blob URL, one per (track, offset): a browser cache can never serve the
+  // timing of an older offset after Reset (L31).
+  const [subtitleSrc, setSubtitleSrc] = useState<string | null>(null);
+  const selectedTrackId = selectedTrack?.id ?? null;
+  const selectedOffsetMs = selectedTrack?.offsetMs ?? 0;
+  useEffect(() => {
+    setSubtitleSrc(null);
+    if (selectedTrackId === null) return undefined;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    api.fetchSubtitleVtt(itemId, selectedTrackId, selectedOffsetMs).then(
+      (text) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
+        setSubtitleSrc(objectUrl);
+      },
+      () => {
+        // No cues this time; the menu still works and a retry is one click.
+      },
+    );
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [itemId, selectedTrackId, selectedOffsetMs]);
 
   /** Any pointer movement or click brings the overlay back. */
   const markActivity = useCallback(() => {
@@ -465,7 +492,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   }, [
     applySubtitleModes,
     selectedTrack?.id,
-    selectedTrack?.offsetMs,
+    // A new Blob URL is a new `<track>` element: re-attach `cuechange`.
+    subtitleSrc,
     status.state,
   ]);
 
@@ -763,23 +791,19 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             setWaiting(false);
           }}
         >
-          {selectedTrack && (
+          {selectedTrack && subtitleSrc && (
             <track
               ref={cueTrackRef}
-              // A new key + src force the browser to reload the cues once the
-              // backend applied the new offset.
-              key={`${selectedTrack.id}:${selectedTrack.offsetMs}`}
+              // One element per fetched Blob: a new offset is a new Blob URL,
+              // so the browser builds the cues again from what we fetched.
+              key={subtitleSrc}
               kind="subtitles"
               // Deliberately *not* `default`: the browser must never paint the
               // cues, the effect above keeps this track `hidden` and the
               // overlay below draws them.
               srcLang={selectedTrack.language}
               label={selectedTrack.label}
-              src={subtitleUrl(
-                itemId,
-                selectedTrack.id,
-                selectedTrack.offsetMs,
-              )}
+              src={subtitleSrc}
               onLoad={() => paintCuesRef.current()}
             />
           )}

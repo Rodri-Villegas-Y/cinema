@@ -265,6 +265,34 @@ async function readErrorCode(res: Response): Promise<string | null> {
   }
 }
 
+/**
+ * The WebVTT text of a track with its stored offset applied, fetched by the
+ * player itself and handed to `<track>` as a Blob URL. A `<track src>` that
+ * points at the server can be answered from a browser cache that ignores the
+ * `?v=` buster (after Reset the URL `?v=0` is one it already loaded), so the
+ * cue timing would not follow the stored offset (L31).
+ */
+async function fetchSubtitleVtt(
+  itemId: number,
+  trackId: number,
+  offsetMs: number,
+): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(subtitleUrl(itemId, trackId, offsetMs), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError(0, 'network');
+  }
+  if (!res.ok) {
+    if (res.status === 401) expireSession();
+    throw new ApiError(res.status, await readErrorCode(res));
+  }
+  return res.text();
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (init.body !== undefined) headers['content-type'] = 'application/json';
@@ -317,9 +345,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ capabilities: capabilities ?? {} }),
     }),
+  // `no-store`: the stored offset must always be the server's current one
+  // (a cached list kept an old offset after Reset, L31).
   listSubtitles: (itemId: number) =>
-    request<SubtitleTracks>(subtitleListPath(itemId)),
+    request<SubtitleTracks>(subtitleListPath(itemId), { cache: 'no-store' }),
   subtitleUrl,
+  fetchSubtitleVtt,
   setSubtitleOffset: (itemId: number, trackId: number, offsetMs: number) =>
     request<{ offsetMs: number }>(subtitleOffsetPath(itemId, trackId), {
       method: 'PUT',

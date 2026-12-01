@@ -165,6 +165,41 @@ describe('api client', () => {
     expect(calls[0].init?.credentials).toBe('same-origin');
   });
 
+  it('lists subtitle tracks bypassing the HTTP cache (L31)', async () => {
+    const calls = stubFetch({ tracks: [] });
+    await api.listSubtitles(7);
+    expect(calls[0].url).toBe('/api/subtitles/7');
+    expect(calls[0].init?.cache).toBe('no-store');
+  });
+
+  it('fetches the WebVTT text itself, never from a cache (L31)', async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        return new Response('WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHola', {
+          status: 200,
+        });
+      }),
+    );
+    const text = await api.fetchSubtitleVtt(7, 3, 0);
+    expect(text.startsWith('WEBVTT')).toBe(true);
+    expect(calls[0].url).toBe('/api/subtitles/7/3.vtt?v=0');
+    expect(calls[0].init?.cache).toBe('no-store');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
+
+  it('reports a failed WebVTT fetch as an ApiError', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    );
+    await expect(api.fetchSubtitleVtt(7, 3, 0)).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+
   it('stores a track offset with a PUT', async () => {
     const calls = stubFetch({ offsetMs: -500 });
     const stored = await api.setSubtitleOffset(7, 3, -500);

@@ -776,6 +776,9 @@ describe('GET /api/subtitles/:itemId', () => {
     });
 
     expect(res.statusCode).toBe(200);
+    // The stored offset changes with every PUT: the list must not be cached
+    // (an old offset survived Reset on the user's browser, L31).
+    expect(res.headers['cache-control']).toBe('no-store');
     const { tracks } = res.json();
     expect(tracks).toHaveLength(2);
     expect(tracks[0]).toEqual({
