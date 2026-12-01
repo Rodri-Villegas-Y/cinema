@@ -584,3 +584,23 @@ commit for native review. Push / PR / merge are the user's decisions.
   measurable with the data: a subtitle of the WRONG film — after a sync tool
   its lag is ~0 by construction, so it could pass; mitigated only by the f1
   floor and by the ranking (imdb/hash/release name). 355 worker tests.
+- **L38** — T12 end-to-end on the real pipeline (Blade Runner; the cached
+  OpenSubtitles file, a HASH MATCH, shifted +4.5 s in `/state/cache` so no
+  quota is spent): worker logged `hash_match=yes score_before=0.345
+  method=alass score_after=0.455 verdict=accepted` in 18 s — the old "trust
+  the hash" rule would have delivered it shifted. **But checking the
+  delivered file cue by cue against the original exposed a defect:** alass
+  with its default `--split-penalty 7` moved 14 of 775 cues by more than 1 s
+  (first cue −61.46 s) while the global metric looked fine (f1 0.455, lag
+  +0.15). Measured on the same bad copy, deviation from the true timing:
+  alass default: 14 cues >1 s, max 61.46 s; `--no-split`: 0, max 0.27 s;
+  `--split-penalty 30`: 0, max 0.31 s; `--split-penalty 100`: 0, max 0.31 s;
+  ffsubsync: 0, max 0.17 s (11–19 s each). **Decisions:** alass runs with
+  `--split-penalty 30` (env `ALASS_SPLIT_PENALTY`); and a guard rejects any
+  synced variant whose per-cue shift (output vs input, same cue count)
+  deviates from the median shift by > 1 s on more than
+  `SUBTITLE_MAX_MOVED_FRACTION` (default 0.005) of the cues — a tool that
+  moves blocks independently is not trusted without ground truth; the flow
+  then falls through to ffsubsync (constant shift + framerate) and, failing
+  that, to the next candidate. The global f1/lag cannot see this class of
+  error. (Binary name is `alass`, not `alass-cli`.)
