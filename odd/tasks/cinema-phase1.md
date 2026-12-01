@@ -63,7 +63,8 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
-| T15 | Torrent retention policy (seed until ratio / remove after import — decision L28) + Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
+| T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | in progress | — |
+| T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
@@ -418,3 +419,20 @@ commit for native review. Push / PR / merge are the user's decisions.
   limits (`max_ratio_enabled=false`), so every torrent seeds forever — with no
   VPN that keeps the user's real IP in the swarm. Policy to decide (user) and
   implement in T15.
+- **L29** — User (verbatim): "ha entiendo en torrents es el archivo para
+  compartir con otros la pelicula vale, que se configurable en el .env es
+  decir si se quiere ahcer la purga la pelicula al descargar para no seguir
+  compartiendo y exponer la IP. y asi solo queda la peli en media".
+  **Design (parent):** env `TORRENT_AFTER_IMPORT` = `keep` (seed forever,
+  today's behaviour), `ratio` (default: seed until `TORRENT_SEED_RATIO`=1.0 OR
+  `TORRENT_SEED_MAX_HOURS`=48, 0 = no time cap, then purge; the time cap
+  matters because a swarm with no leechers never reaches ratio), `remove`
+  (purge as soon as the item is `ready`). `TORRENT_RETENTION_DRY_RUN=true`
+  only logs what would be purged. A sweep (every 60 s) purges with
+  `qBittorrent delete(hash, deleteFiles=true)`: that removes the `torrents/`
+  name; the hardlinked (or copied) file in `media/` stays. **Safety rules:**
+  only items `ready` with `file_path` set; the media file must exist, be a
+  regular file and non-empty; the torrent must be 100 % finished; NEVER if
+  the media path is inside the torrent's download path; one item failing
+  never aborts the sweep. Removing the torrent frees no disk space (same
+  data) — it only stops sharing.
