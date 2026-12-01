@@ -51,31 +51,23 @@ export function createRemoval(options: RemovalOptions): Removal {
       const item = library.get(itemId);
       if (!item) throw new RemovalError(404, 'not_found');
 
+      // Validate the media path up front: an invalid path must fail before
+      // ANY mutation (torrent or row), otherwise a delete would leave a row
+      // without its torrent or media.
+      let movieDir: string | null = null;
       if (item.filePath) {
         const resolved = resolveLibraryPath(libraryDir, item.filePath, realpath);
         if (!resolved) throw new RemovalError(400, 'invalid_path');
-
-        // The movie folder is the video's parent; delete it whole (video +
-        // sidecars), but only when it is a strict sub-folder of media/movies.
-        const movieDir = path.dirname(resolved);
+        movieDir = path.dirname(resolved);
         const mediaMoviesRoot = path.resolve(libraryDir, 'media', 'movies');
         if (!isPathInside(mediaMoviesRoot, movieDir)) {
           throw new RemovalError(400, 'invalid_path');
         }
-        try {
-          fs.rmSync(movieDir, { recursive: true, force: true });
-        } catch (error) {
-          onWarning(
-            `cannot delete media for item ${itemId}: ${
-              error instanceof Error ? error.message : 'unknown error'
-            }`,
-          );
-          throw new RemovalError(500, 'delete_failed');
-        }
       }
 
-      // The torrent is independent of the row: a purge failure must not keep
-      // the item around, and the retention sweep purges it later.
+      // Delete the torrent first: a failure keeps the row for the item-based
+      // retention sweep. The path is already validated, so nothing is
+      // partially removed before this point.
       if (item.selectedInfoHash) {
         try {
           await torrent.delete(item.selectedInfoHash, true);
@@ -85,6 +77,20 @@ export function createRemoval(options: RemovalOptions): Removal {
               error instanceof Error ? error.message : 'unknown error'
             }`,
           );
+          throw new RemovalError(502, 'torrent_delete_failed');
+        }
+      }
+
+      if (movieDir) {
+        try {
+          fs.rmSync(movieDir, { recursive: true, force: true });
+        } catch (error) {
+          onWarning(
+            `cannot delete media for item ${itemId}: ${
+              error instanceof Error ? error.message : 'unknown error'
+            }`,
+          );
+          throw new RemovalError(500, 'delete_failed');
         }
       }
 

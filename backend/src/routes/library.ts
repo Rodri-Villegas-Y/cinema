@@ -17,6 +17,7 @@ import {
 } from '../indexer.js';
 import {
   QUALITY_PROFILES,
+  isQualityProfile,
   pickRelease,
   qualityLabel,
   type QualityProfile,
@@ -31,6 +32,7 @@ import type { RequireAuth } from '../auth-plugin.js';
 import type { Downloads } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import { RemovalError, type Removal } from '../removal.js';
+import type { SettingsStore } from '../settings.js';
 import type { Storage } from '../storage.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
@@ -52,6 +54,8 @@ export interface LibraryOptions {
   capabilities?: Capabilities;
   /** Item removal (T15); absent in API-only tests. */
   removal?: Removal;
+  /** Settings store (T15): the saved quality profile is the request default. */
+  settings?: SettingsStore;
 }
 
 const AvailabilityQuery = z.object({
@@ -144,6 +148,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const capabilities = options.capabilities;
   const storage = options.storage;
   const removal = options.removal;
+  const settings = options.settings;
 
   app.addHook('preHandler', requireAuth);
 
@@ -185,7 +190,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
   app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
-    const profile = body.qualityProfile ?? defaultProfile;
+    // T15: the saved profile is the default for a request that omits one.
+    const storedProfile = settings?.get('quality_profile');
+    const profile = body.qualityProfile
+      ?? (isQualityProfile(storedProfile) ? storedProfile : defaultProfile);
 
     // T15: refuse a new download when the library volume is below the
     // minimum free space (checked before the indexer search).

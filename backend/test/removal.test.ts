@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { migrate } from '../src/db.js';
 import { createLibrary } from '../src/library.js';
-import { createRemoval, RemovalError } from '../src/removal.js';
+import { createRemoval } from '../src/removal.js';
 
 let tmp: string;
 let libraryDir: string;
@@ -84,7 +84,7 @@ describe('remove', () => {
     expect(library.get(created.id)).toBeNull();
   });
 
-  it('still removes the row when the torrent cannot be deleted', async () => {
+  it('keeps the row when the torrent cannot be deleted', async () => {
     const library = createLibrary(db);
     const created = item();
     fake.fail = true;
@@ -96,9 +96,15 @@ describe('remove', () => {
       onWarning: (message) => warnings.push(message),
     });
 
-    await removal.remove(created.id);
-
-    expect(library.get(created.id)).toBeNull();
+    await expect(removal.remove(created.id)).rejects.toMatchObject({
+      status: 502,
+    });
+    // The row survives so the item-based retention sweep can still purge the
+    // torrent later; the media is untouched (torrent delete happens first).
+    expect(library.get(created.id)).not.toBeNull();
+    expect(
+      fs.existsSync(path.join(libraryDir, 'media', 'movies', 'Film (2026)')),
+    ).toBe(true);
     expect(warnings.length).toBe(1);
   });
 
@@ -129,7 +135,7 @@ describe('remove', () => {
     await expect(removal.remove(999)).rejects.toMatchObject({ status: 404 });
   });
 
-  it('rejects a media path outside the library', async () => {
+  it('rejects a media path outside the library without touching the torrent', async () => {
     const library = createLibrary(db);
     const created = library.update(
       library.create({ tmdbId: 603, title: 'Film', year: 2026 }).id,
@@ -141,12 +147,11 @@ describe('remove', () => {
       libraryDir,
     });
 
-    await expect(removal.remove(created.id)).rejects.toBeInstanceOf(
-      RemovalError,
-    );
     await expect(removal.remove(created.id)).rejects.toMatchObject({
       status: 400,
     });
+    // The path is validated before any mutation: the torrent is untouched.
+    expect(fake.deletes).toEqual([]);
     expect(library.get(created.id)).not.toBeNull();
   });
 
@@ -167,6 +172,7 @@ describe('remove', () => {
     await expect(removal.remove(created.id)).rejects.toMatchObject({
       status: 400,
     });
+    expect(fake.deletes).toEqual([]);
     expect(fs.existsSync(loose)).toBe(true);
     expect(library.get(created.id)).not.toBeNull();
   });

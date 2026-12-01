@@ -162,6 +162,7 @@ export function buildApp({
       storage,
       capabilities,
       removal,
+      settings,
     });
   }
 
