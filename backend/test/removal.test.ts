@@ -99,12 +99,12 @@ describe('remove', () => {
     await expect(removal.remove(created.id)).rejects.toMatchObject({
       status: 502,
     });
-    // The row survives so the item-based retention sweep can still purge the
-    // torrent later; the media is untouched (torrent delete happens first).
+    // The media was already removed (it goes first), but the row survives so
+    // a retry can delete the still-referenced torrent.
     expect(library.get(created.id)).not.toBeNull();
     expect(
       fs.existsSync(path.join(libraryDir, 'media', 'movies', 'Film (2026)')),
-    ).toBe(true);
+    ).toBe(false);
     expect(warnings.length).toBe(1);
   });
 

@@ -10,7 +10,7 @@ import { playbackRoutes } from './routes/playback.js';
 import { subtitleRoutes } from './routes/subtitles.js';
 import { createLibrary } from './library.js';
 import { createPlayback } from './playback.js';
-import { createSubtitleJobs } from './subtitle-jobs.js';
+import { createSubtitleJobs, parseLanguages } from './subtitle-jobs.js';
 import { createRequireWorkerToken } from './worker-auth.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
@@ -200,7 +200,15 @@ export function buildApp({
       jobs: createSubtitleJobs({
         library,
         libraryDir: libraryDir ?? '',
-        languages: subtitleLanguages ?? [],
+        // T15: a saved subtitle-languages setting takes effect at claim time
+        // without a restart; the env default applies when nothing is stored.
+        languages: settings
+          ? () => {
+              const stored = settings.get('subtitle_languages');
+              const codes = stored !== null ? parseLanguages(stored) : [];
+              return codes.length > 0 ? codes : (subtitleLanguages ?? []);
+            }
+          : (subtitleLanguages ?? []),
         broadcast: hub.broadcast,
       }),
       requireWorkerToken: createRequireWorkerToken(workerToken),

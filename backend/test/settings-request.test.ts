@@ -6,6 +6,7 @@ import path from 'node:path';
 import { migrate } from '../src/db.js';
 import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
+import { createLibrary } from '../src/library.js';
 import { createSettings } from '../src/settings.js';
 import { createStorage } from '../src/storage.js';
 import { createCapabilities } from '../src/capabilities.js';
@@ -98,5 +99,24 @@ describe('stored settings drive library behaviour', () => {
 
     const items = await authed('GET', '/api/library/items');
     expect(items.json().items[0].qualityProfile).toBe('max');
+  });
+
+  it('uses the saved subtitle languages for a claimed job', async () => {
+    await authed('PUT', '/api/settings', { subtitleLanguages: ['ko', 'en'] });
+
+    const library = createLibrary(db);
+    const created = library.create({ tmdbId: 603, title: 'The Matrix', year: 1999 });
+    library.update(created.id, {
+      mediaState: 'ready',
+      subtitleState: 'pending',
+      filePath: path.join(tmp, 'media', 'movies', 'm', 'm.mp4'),
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/internal/subtitle-jobs/claim',
+      headers: { authorization: `Bearer ${TOKEN}` },
+    });
+    expect(res.json().job.languages).toEqual(['ko', 'en']);
   });
 });

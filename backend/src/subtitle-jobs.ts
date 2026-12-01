@@ -89,8 +89,9 @@ export interface SubtitleJobsOptions {
   library: LibraryStore;
   /** `LIBRARY_DIR`: every track path must resolve inside it. */
   libraryDir: string;
-  /** Target languages from config (SUBTITLE_LANGUAGES, split by comma). */
-  languages: string[];
+  /** Target languages from config (SUBTITLE_LANGUAGES, split by comma), or a
+   * getter so a runtime settings override can take effect at claim time (T15). */
+  languages: string[] | (() => string[]);
   broadcast?: (event: WsEvent) => void;
   now?: () => number;
   /** Injectable for tests; defaults to `fs.realpathSync`. */
@@ -131,6 +132,10 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
   const now = options.now ?? (() => Date.now());
   const realpath = options.realpath ?? fs.realpathSync;
 
+  function currentLanguages(): string[] {
+    return typeof languages === 'function' ? languages() : languages;
+  }
+
   function requireItem(itemId: number): LibraryItem {
     const item = library.get(itemId);
     if (!item) throw notFound();
@@ -145,7 +150,7 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
       title: item.title,
       year: item.year,
       filePath: item.filePath,
-      languages,
+      languages: currentLanguages(),
     };
   }
 

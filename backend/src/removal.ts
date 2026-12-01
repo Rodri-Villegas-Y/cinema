@@ -52,8 +52,7 @@ export function createRemoval(options: RemovalOptions): Removal {
       if (!item) throw new RemovalError(404, 'not_found');
 
       // Validate the media path up front: an invalid path must fail before
-      // ANY mutation (torrent or row), otherwise a delete would leave a row
-      // without its torrent or media.
+      // ANY mutation.
       let movieDir: string | null = null;
       if (item.filePath) {
         const resolved = resolveLibraryPath(libraryDir, item.filePath, realpath);
@@ -65,22 +64,8 @@ export function createRemoval(options: RemovalOptions): Removal {
         }
       }
 
-      // Delete the torrent first: a failure keeps the row for the item-based
-      // retention sweep. The path is already validated, so nothing is
-      // partially removed before this point.
-      if (item.selectedInfoHash) {
-        try {
-          await torrent.delete(item.selectedInfoHash, true);
-        } catch (error) {
-          onWarning(
-            `cannot delete torrent for item ${itemId}: ${
-              error instanceof Error ? error.message : 'unknown error'
-            }`,
-          );
-          throw new RemovalError(502, 'torrent_delete_failed');
-        }
-      }
-
+      // Delete the media first: a media failure aborts with the torrent intact
+      // (nothing irreversible has happened yet).
       if (movieDir) {
         try {
           fs.rmSync(movieDir, { recursive: true, force: true });
@@ -91,6 +76,21 @@ export function createRemoval(options: RemovalOptions): Removal {
             }`,
           );
           throw new RemovalError(500, 'delete_failed');
+        }
+      }
+
+      // Delete the torrent; a failure keeps the row so the user can retry the
+      // whole delete (and the torrent stays referenced, not orphaned).
+      if (item.selectedInfoHash) {
+        try {
+          await torrent.delete(item.selectedInfoHash, true);
+        } catch (error) {
+          onWarning(
+            `cannot delete torrent for item ${itemId}: ${
+              error instanceof Error ? error.message : 'unknown error'
+            }`,
+          );
+          throw new RemovalError(502, 'torrent_delete_failed');
         }
       }
 
