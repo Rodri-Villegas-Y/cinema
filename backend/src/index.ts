@@ -95,6 +95,7 @@ const app = buildApp({
   jellyfin,
   hub,
   webDistDir: config.WEB_DIST_DIR,
+  jellyfinTranscodePath: config.JELLYFIN_TRANSCODE_PATH || undefined,
 });
 
 // The pollers are started here, never inside `buildApp`, so tests stay quiet.

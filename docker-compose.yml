@@ -68,6 +68,11 @@ services:
       - TZ=${TZ:-UTC}
     volumes:
       - ${DATA_ROOT:-./data}/jellyfin:/config
+      # HLS segments on a Docker volume (fast Linux storage). On a Windows/
+      # macOS bind mount cold starts took ~16 s instead of ~0.3 s. The image's
+      # /transcode is owned by abc, so the new volume inherits that owner. The
+      # backend points Jellyfin here (JELLYFIN_TRANSCODE_PATH).
+      - jellyfin-transcode:/transcode
       - ${MEDIA_ROOT:-./data/library}/media:/media
     restart: unless-stopped
 
@@ -91,6 +96,8 @@ services:
       - SUBTITLE_LANGUAGES=${SUBTITLE_LANGUAGES:-es}
       - JELLYFIN_URL=${JELLYFIN_URL:-http://jellyfin:8096}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      - JELLYFIN_TRANSCODE_PATH=${JELLYFIN_TRANSCODE_PATH:-/transcode}
+      - JELLYFIN_TRANSCODE_PATH=${JELLYFIN_TRANSCODE_PATH:-/transcode}
       - QBITTORRENT_URL=${QBITTORRENT_URL:-http://qbittorrent:8080}
       - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
       - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-}
@@ -129,3 +136,6 @@ services:
 #   qbittorrent/  qBittorrent config
 #   prowlarr/     Prowlarr config
 #   jellyfin/     Jellyfin config
+
+volumes:
+  jellyfin-transcode:

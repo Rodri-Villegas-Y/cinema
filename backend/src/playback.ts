@@ -56,6 +56,10 @@ export class PlaybackError extends Error {
 export interface PlaybackOptions {
   library: LibraryStore;
   jellyfin: Jellyfin;
+  /** Fast transcode dir inside Jellyfin; applied once before the 1st play. */
+  transcodePath?: string;
+  /** Non-fatal failures (settings could not be applied). */
+  onWarning?: (message: string) => void;
 }
 
 export interface Playback {
@@ -281,8 +285,25 @@ export function createPlayback(options: PlaybackOptions): Playback {
     return found.id;
   }
 
+  // Best effort, once per process: a failure must never block playback.
+  let settingsApplied = false;
+  async function ensureSettings(): Promise<void> {
+    if (settingsApplied || !options.transcodePath) return;
+    try {
+      await jellyfin.ensureStreamingSettings({
+        transcodePath: options.transcodePath,
+      });
+      settingsApplied = true;
+    } catch (error) {
+      options.onWarning?.(
+        `could not apply jellyfin streaming settings: ${String(error)}`,
+      );
+    }
+  }
+
   return {
     async getStream(itemId, capabilities = {}) {
+      await ensureSettings();
       const id = await jellyfinItemId(itemId);
       const source = await jellyfin.playbackInfo(
         id,

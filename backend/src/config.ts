@@ -37,6 +37,12 @@ const EnvSchema = z.object({
   SUBTITLE_LANGUAGES: z.string().default('es'),
   JELLYFIN_URL: z.string().url().default('http://jellyfin:8096'),
   JELLYFIN_API_KEY: z.string().optional(),
+  /**
+   * HLS segment dir inside the Jellyfin container. Must be fast local
+   * storage (a Docker volume), never a Windows/macOS bind mount. Empty =
+   * leave Jellyfin's encoding settings untouched.
+   */
+  JELLYFIN_TRANSCODE_PATH: z.string().default('/transcode'),
   QBITTORRENT_URL: z.string().url().default('http://qbittorrent:8080'),
   QBITTORRENT_USERNAME: z.string().default('admin'),
   QBITTORRENT_PASSWORD: z.string().optional(),

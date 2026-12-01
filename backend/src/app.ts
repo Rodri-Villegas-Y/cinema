@@ -41,6 +41,8 @@ export interface AppOptions {
    * API-only and the UI runs on Vite's dev server.
    */
   webDistDir?: string;
+  /** Fast HLS segment dir inside the Jellyfin container (e.g. /transcode). */
+  jellyfinTranscodePath?: string;
 }
 
 export function buildApp({
@@ -54,6 +56,7 @@ export function buildApp({
   hub = createWsHub(),
   preferH264,
   webDistDir,
+  jellyfinTranscodePath,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
@@ -123,7 +126,12 @@ export function buildApp({
   if (db && jellyfin) {
     app.register(playbackRoutes, {
       prefix: '/api/playback',
-      playback: createPlayback({ library: createLibrary(db), jellyfin }),
+      playback: createPlayback({
+        library: createLibrary(db),
+        jellyfin,
+        transcodePath: jellyfinTranscodePath,
+        onWarning: (message) => console.warn('playback warning:', message),
+      }),
       requireAuth: createRequireAuth(auth),
     });
   }

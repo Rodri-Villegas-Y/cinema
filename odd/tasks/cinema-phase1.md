@@ -208,3 +208,19 @@ commit for native review. Push / PR / merge are the user's decisions.
   mount. Not verified in a real browser: drag/scrub, fullscreen and cursor
   hiding on the Samsung — owed by the user (T16). The page-level Back button
   moved into the auto-hiding overlay.
+- **L21** — User: "antes de pasar a T10 revisa el tema de latencia del seek,
+  efectivametne cuando se pone play a la peli demora queda el spinning como
+  20 segundos". Measured step by step (live): disk X: read 413 MB/s (not
+  the cause); ffmpeg remux alone 64 ms and ~500× realtime (not the cause).
+  Causes: (1) Jellyfin wrote HLS segments to `/config/cache/transcodes` = a
+  Docker Desktop **Windows bind mount**; while ffmpeg wrote the whole ~2 GB
+  film there, each segment took 3–5.5 s → ~16 s before playback;
+  (2) `EnableSegmentDeletion=true` added ~2 s to init and ~1 s per early
+  segment (A/B on two films). Throttling had no latency effect. Fix: named
+  volume `jellyfin-transcode:/transcode` (image dir owned by abc) + backend
+  `ensureStreamingSettings` once before the first play (TranscodingTempPath
+  =/transcode, throttling on, segment deletion off; config
+  `JELLYFIN_TRANSCODE_PATH`). Result (Blade Runner, cold): init 116 ms,
+  segments 7–8 ms, ~1.1 s to first frame incl. first-play settings check;
+  seek 50 %: 2.0 s first segment then 13 ms; seek 90 %: 320 ms. 197 backend
+  tests.

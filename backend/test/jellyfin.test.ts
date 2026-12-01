@@ -129,3 +129,56 @@ describe('findMovieByTmdbId', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('ensureStreamingSettings', () => {
+  const SETTINGS = { transcodePath: '/transcode' };
+
+  it('POSTs the merged encoding config when a setting differs', async () => {
+    const calls: Call[] = [];
+    const current = {
+      TranscodingTempPath: '/config/cache/transcodes',
+      EnableThrottling: false,
+      EnableSegmentDeletion: true,
+      HardwareAccelerationType: 'nvenc',
+    };
+    const fetch: JellyfinFetch = async (url, init) => {
+      calls.push({ url, init });
+      return init?.method === 'POST'
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify(current), { status: 200 });
+    };
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.ensureStreamingSettings(SETTINGS)).resolves.toBe(
+      true,
+    );
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1].url).toBe(
+      'http://jellyfin.test:8096/System/Configuration/encoding',
+    );
+    expect(calls[1].init?.method).toBe('POST');
+    // Unrelated settings are preserved; only the three Cinema needs change.
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      TranscodingTempPath: '/transcode',
+      EnableThrottling: true,
+      // Segment deletion slows the first segments by ~2 s (L21).
+      EnableSegmentDeletion: false,
+      HardwareAccelerationType: 'nvenc',
+    });
+  });
+
+  it('does not POST when the settings already match', async () => {
+    const { calls, fetch } = fakeFetch(200, {
+      TranscodingTempPath: '/transcode',
+      EnableThrottling: true,
+      EnableSegmentDeletion: false,
+    });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(jellyfin.ensureStreamingSettings(SETTINGS)).resolves.toBe(
+      false,
+    );
+    expect(calls).toHaveLength(1);
+  });
+});

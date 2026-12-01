@@ -65,9 +65,26 @@ export class JellyfinUnavailableError extends Error {
   }
 }
 
+/** Encoding settings Cinema needs for fast HLS starts. */
+export interface StreamingSettings {
+  /**
+   * Directory for HLS segments inside the Jellyfin container. It must be on
+   * fast local storage: on a Docker Desktop (Windows/macOS) bind mount, cold
+   * starts took ~16 s instead of ~0.3 s (L21).
+   */
+  transcodePath: string;
+}
+
 export interface Jellyfin {
   /** Base URL without a trailing slash (proxied playlists are rewritten). */
   readonly baseUrl: string;
+  /**
+   * Make Jellyfin's encoding settings match `settings` (idempotent: only
+   * POSTs when something differs). Enables throttling so a remux does not
+   * write the whole film per play, and disables segment deletion: measured
+   * live, it added ~2 s to the first segment and ~1 s to the next ones (L21).
+   */
+  ensureStreamingSettings(settings: StreamingSettings): Promise<boolean>;
   /** Ask Jellyfin to scan its libraries; resolves on 2xx. */
   refreshLibrary(): Promise<void>;
   /**
@@ -162,6 +179,26 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
 
   return {
     baseUrl,
+
+    async ensureStreamingSettings(settings): Promise<boolean> {
+      const res = await request('/System/Configuration/encoding');
+      const current = asRecord(await res.json());
+      const wanted: Record<string, unknown> = {
+        TranscodingTempPath: settings.transcodePath,
+        EnableThrottling: true,
+        EnableSegmentDeletion: false,
+      };
+      const differs = Object.entries(wanted).some(
+        ([key, value]) => current[key] !== value,
+      );
+      if (!differs) return false;
+      await request('/System/Configuration/encoding', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ...current, ...wanted }),
+      });
+      return true;
+    },
 
     async refreshLibrary(): Promise<void> {
       await request('/Library/Refresh', { method: 'POST' });

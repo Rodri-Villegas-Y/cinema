@@ -5,7 +5,8 @@ import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createJellyfin, type JellyfinFetch } from '../src/jellyfin.js';
 import { createLibrary, type LibraryStore } from '../src/library.js';
-import { buildDeviceProfile } from '../src/playback.js';
+import { buildDeviceProfile, createPlayback } from '../src/playback.js';
+import type { Jellyfin } from '../src/jellyfin.js';
 
 const JELLYFIN_BASE = 'http://jellyfin.test:8096';
 const JELLYFIN_KEY = 'jellyfin-secret-key';
@@ -514,5 +515,84 @@ describe('buildDeviceProfile', () => {
     const withoutAc3 = profileText(buildDeviceProfile({ ac3: false }));
     expect(withoutAc3).not.toContain('ac3');
     expect(withoutAc3).toContain('aac');
+  });
+});
+
+describe('createPlayback streaming settings', () => {
+  function stubJellyfin(ensure: () => Promise<boolean>): {
+    jellyfin: Jellyfin;
+    ensureCalls: () => number;
+  } {
+    let calls = 0;
+    const jellyfin = {
+      baseUrl: 'http://jf',
+      ensureStreamingSettings: async () => {
+        calls += 1;
+        return ensure();
+      },
+      refreshLibrary: async () => {},
+      findMovieByTmdbId: async () => ({ id: 'jf1', name: 'Hope', tmdbId: '1' }),
+      playbackInfo: async () => ({
+        transcodingUrl: '/videos/jf1/master.m3u8?PlaySessionId=p',
+        directStreamUrl: '',
+      }),
+      openVideo: async () => new Response(null, { status: 200 }),
+    } as unknown as Jellyfin;
+    return { jellyfin, ensureCalls: () => calls };
+  }
+
+  function libraryWithItem(): { library: LibraryStore; id: number } {
+    const db = new Database(':memory:');
+    migrate(db);
+    const library = createLibrary(db);
+    const item = library.create({ tmdbId: 1, title: 'Hope', year: 2026 });
+    return { library, id: item.id };
+  }
+
+  it('applies the transcode settings once, before the first stream', async () => {
+    const { library, id } = libraryWithItem();
+    const { jellyfin, ensureCalls } = stubJellyfin(async () => true);
+    const playback = createPlayback({
+      library,
+      jellyfin,
+      transcodePath: '/transcode',
+    });
+
+    await playback.getStream(id);
+    await playback.getStream(id);
+
+    expect(ensureCalls()).toBe(1);
+  });
+
+  it('still starts the stream when the settings cannot be applied', async () => {
+    const { library, id } = libraryWithItem();
+    const warnings: string[] = [];
+    const { jellyfin, ensureCalls } = stubJellyfin(async () => {
+      throw new Error('jellyfin down');
+    });
+    const playback = createPlayback({
+      library,
+      jellyfin,
+      transcodePath: '/transcode',
+      onWarning: (message) => warnings.push(message),
+    });
+
+    const stream = await playback.getStream(id);
+
+    expect(stream.streamUrl).toContain(`/api/playback/${id}/stream/`);
+    expect(warnings[0]).toContain('jellyfin down');
+    // A failure is retried on the next play.
+    await playback.getStream(id);
+    expect(ensureCalls()).toBe(2);
+  });
+
+  it('leaves Jellyfin untouched without a transcode path', async () => {
+    const { library, id } = libraryWithItem();
+    const { jellyfin, ensureCalls } = stubJellyfin(async () => true);
+    const playback = createPlayback({ library, jellyfin });
+
+    await playback.getStream(id);
+
+    expect(ensureCalls()).toBe(0);
   });
 });
