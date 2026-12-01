@@ -249,6 +249,51 @@ describe('importDownload', () => {
     expect(fs.existsSync(dest)).toBe(true);
   });
 
+  it('gives the movie folder to the worker uid/gid when running as root (L23)', async () => {
+    const { main } = movieDownload();
+    const chowned: [string, number, number][] = [];
+    const owned = createImports({
+      library,
+      libraryDir: tmp,
+      jellyfin,
+      jellyfinTries: 1,
+      sleep: async () => {},
+      owner: { uid: 1000, gid: 1000 },
+      getuid: () => 0,
+      chown: (target, uid, gid) => chowned.push([target, uid, gid]),
+    });
+    const item = importingItem(path.dirname(main));
+
+    await owned.importDownload(item.id);
+
+    const dest = (library.get(item.id) as LibraryItem).filePath as string;
+    expect(chowned).toEqual([
+      [path.join(tmp, 'media', 'movies'), 1000, 1000],
+      [path.dirname(dest), 1000, 1000],
+    ]);
+  });
+
+  it('leaves folder ownership alone when not running as root', async () => {
+    const { main } = movieDownload();
+    const chowned: unknown[] = [];
+    const owned = createImports({
+      library,
+      libraryDir: tmp,
+      jellyfin,
+      jellyfinTries: 1,
+      sleep: async () => {},
+      owner: { uid: 1000, gid: 1000 },
+      getuid: () => 1000,
+      chown: () => chowned.push(1),
+    });
+    const item = importingItem(path.dirname(main));
+
+    await owned.importDownload(item.id);
+
+    expect(chowned).toHaveLength(0);
+    expect(library.get(item.id)?.mediaState).toBe('ready');
+  });
+
   it('strips filesystem-hostile characters from the target name', async () => {
     const dir = path.join(tmp, 'torrents', 'hostile');
     const source = writeFile(dir, 'feature.mkv', Buffer.alloc(1024, 3));

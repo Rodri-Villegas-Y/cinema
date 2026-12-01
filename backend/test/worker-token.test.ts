@@ -69,3 +69,66 @@ describe('resolveWorkerToken', () => {
     },
   );
 });
+
+describe('worker token file owner (L23)', () => {
+  const owner = { uid: 1000, gid: 1000 };
+
+  it('chowns the token file to the worker uid/gid when running as root', () => {
+    const calls: [string, number, number][] = [];
+    resolveWorkerToken(undefined, dataDir, {
+      owner,
+      getuid: () => 0,
+      chown: (file, uid, gid) => calls.push([file, uid, gid]),
+    });
+
+    expect(calls).toEqual([[workerTokenPath(dataDir), 1000, 1000]]);
+  });
+
+  it('repairs an existing root-owned token file on the next start', () => {
+    const first = resolveWorkerToken(undefined, dataDir);
+    const calls: [string, number, number][] = [];
+    const second = resolveWorkerToken(undefined, dataDir, {
+      owner,
+      getuid: () => 0,
+      chown: (file, uid, gid) => calls.push([file, uid, gid]),
+    });
+
+    expect(second).toBe(first);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not chown when not running as root', () => {
+    const calls: unknown[] = [];
+    resolveWorkerToken(undefined, dataDir, {
+      owner,
+      getuid: () => 1000,
+      chown: () => calls.push(1),
+    });
+
+    expect(calls).toHaveLength(0);
+  });
+
+  it('keeps the token when chown fails', () => {
+    const token = resolveWorkerToken(undefined, dataDir, {
+      owner,
+      getuid: () => 0,
+      chown: () => {
+        throw new Error('EPERM');
+      },
+    });
+
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('writes no file and chowns nothing for an env token', () => {
+    const calls: unknown[] = [];
+    resolveWorkerToken('from-env', dataDir, {
+      owner,
+      getuid: () => 0,
+      chown: () => calls.push(1),
+    });
+
+    expect(calls).toHaveLength(0);
+    expect(fs.existsSync(workerTokenPath(dataDir))).toBe(false);
+  });
+});

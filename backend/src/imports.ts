@@ -54,6 +54,16 @@ export interface ImportsOptions {
   onWarning?: (message: string) => void;
   /** Unexpected failures, already persisted on the item. */
   onError?: (error: unknown) => void;
+  /**
+   * Owner for the movie folders this import creates. The backend runs as
+   * root, but the subtitle worker (uid/gid PUID/PGID) must write `.srt` files
+   * next to the video (L23). Applied only when the process is root.
+   */
+  owner?: { uid: number; gid: number };
+  /** Injectable for tests; defaults to `process.getuid`. */
+  getuid?: () => number;
+  /** Injectable for tests; defaults to `fs.chownSync`. */
+  chown?: (target: string, uid: number, gid: number) => void;
 }
 
 export interface Imports {
@@ -141,11 +151,27 @@ export function createImports(options: ImportsOptions): Imports {
    * (a different device, a Windows host bind mount, a network share) get a
    * copy instead: degraded, but never a failed import.
    */
+  /** Give the movie folder (and `media/movies` above it) to the worker user. */
+  function shareFolder(dir: string): void {
+    if (!options.owner) return;
+    const getuid = options.getuid ?? process.getuid?.bind(process);
+    if (getuid?.() !== 0) return;
+    const chown = options.chown ?? fs.chownSync;
+    for (const target of [mediaRoot, dir]) {
+      try {
+        chown(target, options.owner.uid, options.owner.gid);
+      } catch (error) {
+        warn(`could not chown ${target}: ${String(error)}`);
+      }
+    }
+  }
+
   function linkIntoLibrary(
     source: string,
     dest: { dir: string; file: string },
   ) {
     fs.mkdirSync(dest.dir, { recursive: true });
+    shareFolder(dest.dir);
     try {
       fs.linkSync(source, dest.file);
     } catch (error) {

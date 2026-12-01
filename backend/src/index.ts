@@ -51,7 +51,9 @@ const library = createLibrary(db);
 // The subtitle worker authenticates with a bearer token and never opens the
 // database (contract L22). A generated token is stored in DATA_DIR so a
 // restart reuses it; it is never logged and never leaves the process.
-const workerToken = resolveWorkerToken(config.WORKER_TOKEN, config.DATA_DIR);
+const workerToken = resolveWorkerToken(config.WORKER_TOKEN, config.DATA_DIR, {
+  owner: { uid: config.PUID, gid: config.PGID },
+});
 const subtitleLanguages = parseLanguages(config.SUBTITLE_LANGUAGES);
 // One client for the whole process: the import service announces new files
 // and the playback routes negotiate streams through the same configuration.
@@ -88,6 +90,7 @@ const imports = createImports({
   jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
   onWarning: (message) => console.warn('import warning:', message),
   onError: (error) => console.error('import error:', error),
+  owner: { uid: config.PUID, gid: config.PGID },
 });
 const app = buildApp({
   auth,

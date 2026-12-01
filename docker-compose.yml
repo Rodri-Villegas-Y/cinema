@@ -98,6 +98,9 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL:-http://jellyfin:8096}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
       - JELLYFIN_TRANSCODE_PATH=${JELLYFIN_TRANSCODE_PATH:-/transcode}
+      # Owner of DATA_DIR/worker.token: the worker runs as PUID/PGID.
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
       - QBITTORRENT_URL=${QBITTORRENT_URL:-http://qbittorrent:8080}
       - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
       - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-}

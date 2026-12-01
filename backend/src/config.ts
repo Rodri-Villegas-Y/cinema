@@ -41,6 +41,9 @@ const EnvSchema = z.object({
    * worker reads the same file.
    */
   WORKER_TOKEN: z.string().optional(),
+  /** uid/gid the subtitle worker runs as (owner of DATA_DIR/worker.token). */
+  PUID: z.coerce.number().int().min(0).default(1000),
+  PGID: z.coerce.number().int().min(0).default(1000),
   JELLYFIN_URL: z.string().url().default('http://jellyfin:8096'),
   JELLYFIN_API_KEY: z.string().optional(),
   /**
