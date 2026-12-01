@@ -69,6 +69,12 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
       ],
     });
   }
+  if (parsed.pathname === '/Users') {
+    return json([
+      { Id: 'viewer', Policy: { IsAdministrator: false } },
+      { Id: 'admin-user', Policy: { IsAdministrator: true } },
+    ]);
+  }
   if (parsed.pathname === `/Items/${JF_ITEM_ID}/PlaybackInfo`) {
     return json({ MediaSources: [upstream.playback ?? {}] });
   }
@@ -201,6 +207,21 @@ describe('POST /api/playback/:itemId/start', () => {
       Authorization: `MediaBrowser Token="${JELLYFIN_KEY}"`,
     });
     expect(authHeaders(info)).not.toHaveProperty('X-Emby-Token');
+  });
+
+  it('sends the admin UserId and forces HLS with stream copy (Jellyfin 12)', async () => {
+    await startStream();
+
+    const body = JSON.parse(String(playbackInfoCall().init?.body));
+    expect(body).toMatchObject({
+      UserId: 'admin-user',
+      EnableDirectPlay: false,
+      EnableDirectStream: false,
+      EnableTranscoding: true,
+      AllowVideoStreamCopy: true,
+      AllowAudioStreamCopy: true,
+    });
+    expect(body.DeviceProfile).toBeTruthy();
   });
 
   it('builds a profile that forbids MKV and DTS/TrueHD', async () => {

@@ -143,6 +143,23 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
     return res;
   }
 
+  // Jellyfin 12 rejects PlaybackInfo without a UserId (400). Use the first
+  // administrator (or first user) and cache it for the process lifetime.
+  let userId: string | null = null;
+  async function resolveUserId(): Promise<string> {
+    if (userId) return userId;
+    const res = await request('/Users');
+    const users = await res.json();
+    const list = Array.isArray(users) ? users.map(asRecord) : [];
+    const admin = list.find(
+      (user) => asRecord(user.Policy).IsAdministrator === true,
+    );
+    const chosen = asString((admin ?? list[0] ?? {}).Id);
+    if (!chosen) throw new JellyfinError('jellyfin has no users', 503);
+    userId = chosen;
+    return userId;
+  }
+
   return {
     baseUrl,
 
@@ -185,7 +202,18 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
         {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ DeviceProfile: deviceProfile }),
+          // Always negotiate HLS: direct play would return a progressive URL
+          // the proxy and player do not use. Stream copy keeps compatible
+          // codecs untouched (remux, not transcode).
+          body: JSON.stringify({
+            UserId: await resolveUserId(),
+            DeviceProfile: deviceProfile,
+            EnableDirectPlay: false,
+            EnableDirectStream: false,
+            EnableTranscoding: true,
+            AllowVideoStreamCopy: true,
+            AllowAudioStreamCopy: true,
+          }),
         },
       );
       const body = asRecord(await res.json());
