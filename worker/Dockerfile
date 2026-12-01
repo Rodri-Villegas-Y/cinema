@@ -28,5 +28,10 @@ ARG PGID=1000
 RUN groupadd --gid "${PGID}" worker \
     && useradd --uid "${PUID}" --gid "${PGID}" \
         --no-create-home --home-dir /app --shell /usr/sbin/nologin worker
+# STATE_DIR (download cache, quota counters, API login) is a Docker volume. A
+# new named volume copies this directory's owner, so it must belong to the
+# worker user; otherwise the volume is root-owned and the worker gets EACCES
+# (seen live in T11).
+RUN mkdir -p /state && chown "${PUID}:${PGID}" /state
 USER ${PUID}:${PGID}
 CMD ["python", "-m", "cinema_worker"]

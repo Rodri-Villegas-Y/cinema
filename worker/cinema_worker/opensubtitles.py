@@ -39,6 +39,26 @@ from .state import OpensubtitlesState, StateStore
 
 #: Public API base; `OPENSUBTITLES_BASE_URL` overrides it (tests point it here).
 DEFAULT_BASE_URL = "https://api.opensubtitles.com/api/v1"
+
+
+def normalise_base_url(value: str, fallback: str) -> str:
+    """Turn the `base_url` of a /login answer into a usable API base URL.
+
+    The real API answers with a bare host (`api.opensubtitles.com`, seen
+    live), not a URL; a full URL (what test servers use) is kept as it is.
+    """
+    text = value.strip()
+    if not text:
+        return fallback
+    if "://" not in text:
+        text = "https://" + text
+    parts = urllib.parse.urlsplit(text)
+    if not parts.netloc:
+        return fallback
+    path = parts.path.rstrip("/") or "/api/v1"
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
 #: The API requires a descriptive User-Agent (L24, verified live).
 USER_AGENT = "Cinema v0.1.0"
 #: A token is valid for a day; refresh a minute early.
@@ -193,7 +213,7 @@ class OpensubtitlesClient:
                 self._token = state.token
                 self._token_expires_at = state.token_expires_at
                 if state.base_url:
-                    self._base = state.base_url.rstrip("/")
+                    self._base = normalise_base_url(state.base_url, self._base)
                 return state.token
 
         status, raw, _headers = self._send(
@@ -225,7 +245,7 @@ class OpensubtitlesClient:
         state.login_blocked_until = None
         base_url = payload.get("base_url")
         if isinstance(base_url, str) and base_url.strip():
-            state.base_url = base_url.strip().rstrip("/")
+            state.base_url = normalise_base_url(base_url, self._base)
             self._base = state.base_url
         user = payload.get("user")
         if isinstance(user, Mapping):

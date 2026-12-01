@@ -446,6 +446,66 @@ describe('POST /api/internal/subtitle-jobs/:itemId/result', () => {
     );
   });
 
+  it('prunes a track whose file is no longer reported by a final result (L25)', async () => {
+    const item = pendingItem();
+    const gone = writeSubtitle('gone.es.srt', SRT);
+    await result(item.id, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: gone, source: 'sidecar' }],
+    });
+    expect(library.listTracks(item.id)).toHaveLength(1);
+
+    // The file was deleted from disk: the next final result reports nothing.
+    await result(item.id, { state: 'none', tracks: [] });
+
+    expect(library.listTracks(item.id)).toEqual([]);
+  });
+
+  it('keeps the id and the user offset of a track that is still reported (L25)', async () => {
+    const item = pendingItem();
+    const keep = writeSubtitle('keep.es.srt', SRT);
+    await result(item.id, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: keep, source: 'sidecar' }],
+    });
+    const before = library.listTracks(item.id)[0];
+    library.updateTrackOffset(item.id, before.id, 1500);
+
+    // A later search finds the same file again (now as an opensubtitles one).
+    await result(item.id, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: keep, source: 'opensubtitles' }],
+    });
+
+    const after = library.listTracks(item.id);
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({
+      id: before.id,
+      offsetMs: 1500,
+      source: 'opensubtitles',
+    });
+  });
+
+  it('does not prune on a failed result or on a retry result (L25)', async () => {
+    const item = pendingItem();
+    const keep = writeSubtitle('keep2.es.srt', SRT);
+    await result(item.id, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: keep, source: 'sidecar' }],
+    });
+
+    await result(item.id, { state: 'failed', error: 'boom', tracks: [] });
+    expect(library.listTracks(item.id)).toHaveLength(1);
+
+    await result(item.id, {
+      state: 'none',
+      tracks: [],
+      retryAfterSeconds: 3600,
+    });
+    expect(library.listTracks(item.id)).toHaveLength(1);
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+  });
+
   it('accepts a result with no tracks and state none', async () => {
     const item = pendingItem();
 

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from cinema_worker.config import load_config
 from cinema_worker.opensubtitles import (
+    normalise_base_url,
     AuthenticationFailed,
     OpensubtitlesClient,
     QuotaExceeded,
@@ -312,6 +313,36 @@ class DownloadTest(ClientTestCase):
 
         with self.assertRaises(ApiError):
             self.client().fetch_subtitle(f"{self.fake.url}/no-such-file")
+
+
+
+
+class NormaliseBaseUrlTest(unittest.TestCase):
+    """The live API answers /login with a bare host, not a URL (seen live)."""
+
+    FALLBACK = "https://api.opensubtitles.com/api/v1"
+
+    def test_bare_host_from_the_real_api_becomes_the_https_api_url(self):
+        self.assertEqual(
+            normalise_base_url("api.opensubtitles.com", self.FALLBACK),
+            "https://api.opensubtitles.com/api/v1",
+        )
+
+    def test_host_with_scheme_but_no_path_gets_the_api_path(self):
+        self.assertEqual(
+            normalise_base_url("https://vip-api.opensubtitles.com/", self.FALLBACK),
+            "https://vip-api.opensubtitles.com/api/v1",
+        )
+
+    def test_a_full_url_is_kept(self):
+        self.assertEqual(
+            normalise_base_url("http://127.0.0.1:8123/api/v1/", self.FALLBACK),
+            "http://127.0.0.1:8123/api/v1",
+        )
+
+    def test_blank_or_unusable_values_fall_back(self):
+        self.assertEqual(normalise_base_url("   ", self.FALLBACK), self.FALLBACK)
+        self.assertEqual(normalise_base_url("https://", self.FALLBACK), self.FALLBACK)
 
 
 if __name__ == "__main__":
