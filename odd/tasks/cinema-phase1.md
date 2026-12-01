@@ -655,3 +655,20 @@ commit for native review. Push / PR / merge are the user's decisions.
   --from en --to es`. Parent evaluates quality live: one English subtitle
   from OpenSubtitles (1 quota download) translated and read next to the real
   Spanish one; measures time.
+- **L41** — T13 built (`0c8f712`, 538 host / 542 image tests; image 906 MB =
+  +245 MB, model 82 MB) and evaluated live. Real English subtitle of Blade
+  Runner (OpenSubtitles file 4419119, 1 download, quota now 15): **748 cues
+  translated in 13.6 s on CPU (55 cues/s), 0 kept as source**. Reading ~35
+  spread samples: mostly natural ("Miras hacia abajo y ves una tortuga,
+  Leon", "¿Alguna vez viste a esta chica?"), with model-level slips ("I
+  couldn't pass the medical" → "no pude pasar el médico", "Trade at two" →
+  "Comercio a las dos"). (The real Spanish column was not comparable: other
+  cut, other timing.) **Defect found:** cues with several sentences lose
+  sentences — "A tortoise? What's that?" → "¿Una tortuga?"; "No. Four. Two,
+  two, four." → "Dos, dos, cuatro."; "Stop right where you are! You know the
+  score, pal." → only the 2nd; "Cold! Those are my eyes! Freezing!" → only
+  the 2nd. 109/748 cues have ≥ 2 sentences; 13/501 cues came out < 60 % of the
+  English length; total length ratio 1.02 vs the usual 1.15–1.25. **Fix
+  (T13b):** split each cue (and each dialogue-dash line) into sentences,
+  translate every sentence as its own unit, rejoin; conservative splitter
+  (no split after Mr./Mrs./Dr./St./initials like J.F.).
