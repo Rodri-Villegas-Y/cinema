@@ -250,6 +250,12 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
             EnableTranscoding: true,
             AllowVideoStreamCopy: true,
             AllowAudioStreamCopy: true,
+            // The player renders subtitles itself from /api/subtitles (OFF,
+            // offset, position). Left alone, Jellyfin selects a sidecar .srt
+            // from the user's settings and BURNS it into the picture: a
+            // second subtitle nothing can hide and a forced video transcode.
+            SubtitleStreamIndex: -1,
+            AlwaysBurnInSubtitleWhenTranscoding: false,
           }),
         },
       );

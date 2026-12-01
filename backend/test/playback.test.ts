@@ -225,6 +225,16 @@ describe('POST /api/playback/:itemId/start', () => {
     expect(body.DeviceProfile).toBeTruthy();
   });
 
+  it('never lets Jellyfin select or burn in a subtitle (L26)', async () => {
+    await startStream();
+
+    const body = JSON.parse(String(playbackInfoCall().init?.body));
+    // -1 = no subtitle stream; without it a sidecar .srt gets burned into the
+    // picture (a 2nd subtitle OFF/offset cannot touch + a video transcode).
+    expect(body.SubtitleStreamIndex).toBe(-1);
+    expect(body.AlwaysBurnInSubtitleWhenTranscoding).toBe(false);
+  });
+
   it('builds a profile that forbids MKV and DTS/TrueHD', async () => {
     await startStream();
 
