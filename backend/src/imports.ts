@@ -17,6 +17,7 @@ import path from 'node:path';
 import type { Jellyfin } from './jellyfin.js';
 import type { LibraryItem, LibraryStore } from './library.js';
 import { VIDEO_EXTENSIONS } from './safety.js';
+import type { Events } from './events.js';
 
 const DEFAULT_JELLYFIN_TRIES = 5;
 const DEFAULT_JELLYFIN_RETRY_MS = 2000;
@@ -64,6 +65,8 @@ export interface ImportsOptions {
   getuid?: () => number;
   /** Injectable for tests; defaults to `fs.chownSync`. */
   chown?: (target: string, uid: number, gid: number) => void;
+  /** Per-item activity log (T17); absent → nothing is recorded. */
+  events?: Events;
 }
 
 export interface Imports {
@@ -140,6 +143,7 @@ export function createImports(options: ImportsOptions): Imports {
       }));
   const onWarning = options.onWarning;
   const onError = options.onError;
+  const events = options.events;
 
   function warn(message: string): void {
     onWarning?.(message);
@@ -169,7 +173,7 @@ export function createImports(options: ImportsOptions): Imports {
   function linkIntoLibrary(
     source: string,
     dest: { dir: string; file: string },
-  ) {
+  ): { file: string; mode: 'hardlink' | 'copy' } {
     fs.mkdirSync(dest.dir, { recursive: true });
     shareFolder(dest.dir);
     try {
@@ -177,12 +181,13 @@ export function createImports(options: ImportsOptions): Imports {
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       // A previous run already linked it (crash between link and update).
-      if (code === 'EEXIST') return dest.file;
+      if (code === 'EEXIST') return { file: dest.file, mode: 'hardlink' };
       if (!code || !LINK_LIMITATION_CODES.has(code)) throw error;
       warn(`cannot hardlink (${code}), copying ${source}`);
       fs.copyFileSync(source, dest.file);
+      return { file: dest.file, mode: 'copy' };
     }
-    return dest.file;
+    return { file: dest.file, mode: 'hardlink' };
   }
 
   /**
@@ -213,17 +218,28 @@ export function createImports(options: ImportsOptions): Imports {
     if (!item) return;
     if (item.mediaState !== 'importing' || !item.downloadPath) return;
 
+    events?.add(itemId, 'import', 'Importing');
+
     let dest: string;
     try {
       const main = pickMainVideo(listFiles(item.downloadPath));
       if (!main) {
+        events?.add(itemId, 'import', 'Import failed: no-video', 'error');
         library.update(itemId, { mediaState: 'failed', error: 'no-video' });
         return;
       }
       const target = targetFor(item, mediaRoot, extensionOf(main.path));
-      dest = linkIntoLibrary(main.path, target);
+      const linked = linkIntoLibrary(main.path, target);
+      dest = linked.file;
+      // T17: a basename only — the log is shown in the browser.
+      events?.add(
+        itemId,
+        'import',
+        `Imported as ${path.basename(dest)} (${linked.mode})`,
+      );
     } catch (error) {
       onError?.(error);
+      events?.add(itemId, 'import', 'Import failed: import_failed', 'error');
       library.update(itemId, { mediaState: 'failed', error: 'import_failed' });
       return;
     }
@@ -237,6 +253,7 @@ export function createImports(options: ImportsOptions): Imports {
       subtitleState: 'pending',
       error: null,
     });
+    events?.add(itemId, 'import', 'Ready to play');
     await announce(ready ?? item);
   }
 

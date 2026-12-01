@@ -11,6 +11,7 @@ import { createImports } from './imports.js';
 import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
 import { createRetention, type PurgeEvent } from './retention.js';
+import { createEvents } from './events.js';
 import { createSettings } from './settings.js';
 import { createStorage } from './storage.js';
 import { createCapabilities } from './capabilities.js';
@@ -53,6 +54,9 @@ const indexer = createIndexer({
 });
 const hub = createWsHub();
 const library = createLibrary(db);
+// T17 (L51): the per-item activity log. Every stage writes one line here and
+// the movie page shows them; the same rows are pushed over the WebSocket.
+const events = createEvents({ db, broadcast: hub.broadcast });
 // T15 (L45): the settings store, the capability service (tier from config +
 // a worker-reported whisper device) and the storage service (disk usage +
 // minimum-free-space guard).
@@ -101,6 +105,7 @@ const downloads = createDownloads({
   library,
   indexer,
   torrent,
+  events,
   savePath: config.QBITTORRENT_DOWNLOAD_PATH,
   downloadDir: path.join(libraryDir, 'torrents'),
   broadcast: hub.broadcast,
@@ -114,6 +119,7 @@ const downloads = createDownloads({
 const imports = createImports({
   library,
   libraryDir,
+  events,
   // Without an API key Jellyfin stays unmanaged: the media library still
   // exists, Jellyfin just finds the files on its own next scan.
   jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
@@ -153,6 +159,7 @@ const app = buildApp({
   storage,
   capabilities,
   removal,
+  events,
   webDistDir: config.WEB_DIST_DIR,
   jellyfinTranscodePath: config.JELLYFIN_TRANSCODE_PATH || undefined,
 });

@@ -6,6 +6,7 @@ import {
   availabilityPath,
   genresPath,
   homePath,
+  itemEventsPath,
   libraryItemsPath,
   libraryRequestPath,
   loginPath,
@@ -60,6 +61,7 @@ describe('api paths', () => {
       subtitleUrl(7, 3, -500),
       subtitleOffsetPath(7, 3),
       subtitleRetryPath(7),
+      itemEventsPath(7),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -105,6 +107,10 @@ describe('api paths', () => {
     expect(playbackStartPath(7)).toBe('/api/playback/7/start');
   });
 
+  it('builds the per-item activity log path (T17)', () => {
+    expect(itemEventsPath(7)).toBe('/api/library/7/events');
+  });
+
   it('builds the subtitle endpoints with a cache-busting offset', () => {
     expect(subtitleListPath(7)).toBe('/api/subtitles/7');
     expect(subtitleUrl(7, 3, 0)).toBe('/api/subtitles/7/3.vtt?v=0');
@@ -127,6 +133,14 @@ describe('api client', () => {
     const availability = await api.availability(603);
     expect(availability.available).toBe(true);
     expect(calls[0].url).toBe('/api/library/availability?tmdbId=603');
+  });
+
+  it('reads the activity log of an item bypassing the cache (T17)', async () => {
+    const calls = stubFetch({ events: [] });
+    await expect(api.itemEvents(7)).resolves.toEqual({ events: [] });
+    expect(calls[0].url).toBe('/api/library/7/events');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+    expect(calls[0].init?.cache).toBe('no-store');
   });
 
   it('requests a download with only the tmdb id by default', async () => {

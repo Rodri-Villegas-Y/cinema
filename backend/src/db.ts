@@ -116,6 +116,24 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN original_language TEXT;
     `,
   },
+  {
+    version: 9,
+    name: 'item_events',
+    sql: `
+      -- T17 (L51): the per-item activity log. One short line per transition,
+      -- so a stuck item is distinguishable from a working one in the UI.
+      CREATE TABLE item_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        stage TEXT NOT NULL,
+        level TEXT NOT NULL DEFAULT 'info',
+        message TEXT NOT NULL
+      );
+
+      CREATE INDEX idx_item_events_item ON item_events (item_id, id);
+    `,
+  },
 ];
 
 export type Db = Database.Database;

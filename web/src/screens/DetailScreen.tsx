@@ -17,6 +17,7 @@ import {
 import { watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
+import { ActivityLog } from '../components/ActivityLog';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
 
@@ -271,6 +272,11 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
           onRetrySubtitles={retrySubtitles}
           onOpenLibrary={() => navigate('/library')}
         />
+      )}
+
+      {tracked && (
+        // T17: the per-item activity log, only once the movie is tracked.
+        <ActivityLog item={tracked} />
       )}
 
       <TmdbAttribution />

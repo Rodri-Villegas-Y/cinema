@@ -21,6 +21,7 @@ import type { SettingsStore } from './settings.js';
 import type { Storage } from './storage.js';
 import type { Db } from './db.js';
 import type { Downloads } from './downloads.js';
+import type { Events } from './events.js';
 import type { Indexer } from './indexer.js';
 import type { Jellyfin } from './jellyfin.js';
 import type { QualityProfile } from './quality.js';
@@ -72,6 +73,8 @@ export interface AppOptions {
   capabilities?: Capabilities;
   /** Item removal (T15); present → DELETE /api/library/:itemId. */
   removal?: Removal;
+  /** Per-item activity log (T17); absent → nothing is recorded (no-op). */
+  events?: Events;
 }
 
 export function buildApp({
@@ -93,6 +96,7 @@ export function buildApp({
   storage,
   capabilities,
   removal,
+  events,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
@@ -163,6 +167,7 @@ export function buildApp({
       capabilities,
       removal,
       settings,
+      events,
     });
   }
 
@@ -210,6 +215,7 @@ export function buildApp({
             }
           : (subtitleLanguages ?? []),
         broadcast: hub.broadcast,
+        events,
       }),
       requireWorkerToken: createRequireWorkerToken(workerToken),
       jellyfin,

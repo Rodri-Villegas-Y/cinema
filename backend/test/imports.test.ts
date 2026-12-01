@@ -10,6 +10,7 @@ import {
   type LibraryStore,
 } from '../src/library.js';
 import { createImports, type Imports } from '../src/imports.js';
+import { createEvents, type Events } from '../src/events.js';
 import type { Jellyfin, JellyfinMovie } from '../src/jellyfin.js';
 
 const TMDB_ID = 603;
@@ -42,6 +43,7 @@ let jellyfin: FakeJellyfin;
 let warnings: string[];
 let errors: unknown[];
 let sleeps: number[];
+let itemEvents: Events;
 let imports: Imports;
 
 function build(): void {
@@ -49,10 +51,12 @@ function build(): void {
   warnings = [];
   errors = [];
   sleeps = [];
+  itemEvents = createEvents({ db });
   imports = createImports({
     library,
     libraryDir: tmp,
     jellyfin,
+    events: itemEvents,
     jellyfinTries: 3,
     jellyfinRetryMs: 10,
     sleep: async (ms) => {
@@ -378,5 +382,78 @@ describe('pollImports', () => {
     );
     // One unexpected failure was reported, not thrown out of the poller.
     expect(errors).toHaveLength(1);
+  });
+});
+
+describe('item events (T17)', () => {
+  type Line = [string, string, string];
+
+  function lines(itemId: number): Line[] {
+    return itemEvents
+      .list(itemId)
+      .map((event) => [event.stage, event.level, event.message]);
+  }
+
+  it('records the import, the linked basename and the ready state', async () => {
+    const { main } = movieDownload();
+    const item = importingItem(path.dirname(main));
+    jellyfin.listed = { id: 'jf-1', name: 'Hope', tmdbId: String(TMDB_ID) };
+
+    await imports.importDownload(item.id);
+
+    expect(lines(item.id)).toEqual([
+      ['import', 'info', 'Importing'],
+      ['import', 'info', 'Imported as Hope (2026).mkv (hardlink)'],
+      ['import', 'info', 'Ready to play'],
+    ]);
+  });
+
+  it('records a copy fallback as such', async () => {
+    const { main } = movieDownload();
+    const item = importingItem(path.dirname(main));
+    vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+    });
+
+    await imports.importDownload(item.id);
+
+    expect(lines(item.id)).toContainEqual([
+      'import',
+      'info',
+      'Imported as Hope (2026).mkv (copy)',
+    ]);
+  });
+
+  it('records a failed import with its code and no absolute path', async () => {
+    const dir = path.join(tmp, 'torrents', 'Hope.2026.1080p');
+    writeFile(dir, 'info.txt', Buffer.from('not a video'));
+    const item = importingItem(dir);
+
+    await imports.importDownload(item.id);
+
+    expect(lines(item.id)).toEqual([
+      ['import', 'info', 'Importing'],
+      ['import', 'error', 'Import failed: no-video'],
+    ]);
+    for (const [, , message] of lines(item.id)) {
+      expect(message).not.toContain(tmp);
+      expect(message).not.toContain('/');
+    }
+  });
+
+  it('records an unexpected link failure as an error', async () => {
+    const { main } = movieDownload();
+    const item = importingItem(path.dirname(main));
+    vi.spyOn(fs, 'linkSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+    });
+
+    await imports.importDownload(item.id);
+
+    expect(lines(item.id)).toContainEqual([
+      'import',
+      'error',
+      'Import failed: import_failed',
+    ]);
   });
 });

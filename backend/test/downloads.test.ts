@@ -21,6 +21,7 @@ import {
   type DownloadEvent,
   type Downloads,
 } from '../src/downloads.js';
+import { createEvents, type Events } from '../src/events.js';
 import { QbtError } from '../src/torrent.js';
 import type {
   AddTorrentInput,
@@ -196,6 +197,7 @@ let indexer: FakeIndexer;
 let broadcasts: DownloadEvent[];
 let clock: number;
 let downloads: Downloads;
+let itemEvents: Events;
 let fetchCalls: FetchCall[];
 let fetchHandler: FetchHandler;
 let reported: unknown[];
@@ -206,7 +208,9 @@ function build(): void {
   fetchCalls = [];
   reported = [];
   fetchHandler = () => new Response('not found', { status: 404 });
+  itemEvents = createEvents({ db, now: () => clock });
   downloads = createDownloads({
+    events: itemEvents,
     library,
     indexer,
     torrent,
@@ -760,5 +764,152 @@ describe('toBackendPath', () => {
         '/library/torrents',
       ),
     ).toBe('/library/torrents/Movie.2024/movie.mkv');
+  });
+});
+
+describe('item events (T17)', () => {
+  type Line = [string, string, string];
+
+  function lines(itemId: number): Line[] {
+    return itemEvents
+      .list(itemId)
+      .map((event) => [event.stage, event.level, event.message]);
+  }
+
+  it('records the add, the metadata wait and the start', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [], [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(lines(item.id)).toEqual([
+      ['download', 'info', 'Torrent added (attempt 1 of 3)'],
+      ['download', 'info', 'Waiting for metadata'],
+      ['download', 'info', 'Metadata received: 1 files'],
+      ['download', 'info', 'Download started'],
+    ]);
+  });
+
+  it('records a rejected release and the next attempt as a warning', async () => {
+    const item = searchingItem();
+    indexer.results = [
+      candidate('The.Matrix.1999.1080p.WEB-DL.H.264-GOOD', 'bbb', 50),
+    ];
+    torrent.setFiles('aaa', [RAR_FILE]);
+    torrent.setFiles('bbb', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(lines(item.id)).toEqual([
+      ['download', 'info', 'Torrent added (attempt 1 of 3)'],
+      ['download', 'info', 'Waiting for metadata'],
+      ['download', 'info', 'Metadata received: 1 files'],
+      ['download', 'warn', 'Release rejected: archive-only'],
+      ['download', 'info', 'Torrent added (attempt 2 of 3)'],
+      ['download', 'info', 'Waiting for metadata'],
+      ['download', 'info', 'Metadata received: 1 files'],
+      ['download', 'info', 'Download started'],
+    ]);
+  });
+
+  it('warns that no peers answered before the next release', async () => {
+    const item = searchingItem();
+    indexer.results = [
+      candidate('The.Matrix.1999.1080p.WEB-DL.H.264-GOOD', 'bbb', 50),
+    ];
+    torrent.setInfos('aaa', { state: 'metaDL' });
+    torrent.setFiles('aaa', []);
+    torrent.setFiles('bbb', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(lines(item.id)).toContainEqual([
+      'download',
+      'warn',
+      'No peers answered in 2 s, trying the next release',
+    ]);
+  });
+
+  it('reports a dead swarm as a stalled download', async () => {
+    const item = searchingItem();
+    torrent.setInfos('aaa', { state: 'metaDL' });
+    torrent.setFiles('aaa', []);
+
+    await downloads.startDownload(item.id);
+
+    const last = lines(item.id).slice(-1)[0];
+    expect(last).toEqual([
+      'download',
+      'error',
+      'Download stalled: no metadata after 2 s',
+    ]);
+  });
+
+  it('records the progress milestones once each per session', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+
+    for (const progress of [0.3, 0.31, 0.6, 0.61, 0.8, 0.99]) {
+      torrent.setInfos('aaa', { state: 'downloading', progress });
+      await downloads.pollDownloads();
+    }
+
+    expect(lines(item.id)).toEqual([
+      ['download', 'info', 'Download progress: 25%'],
+      ['download', 'info', 'Download progress: 50%'],
+      ['download', 'info', 'Download progress: 75%'],
+    ]);
+  });
+
+  it('records the qBittorrent queue once while it waits', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'queuedDL', progress: 0 });
+
+    await downloads.pollDownloads();
+    clock += 300_000;
+    await downloads.pollDownloads();
+
+    expect(lines(item.id)).toEqual([
+      ['download', 'info', "Waiting in qBittorrent's queue"],
+    ]);
+  });
+
+  it('records a stalled download with its reason', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'stalledDL', progress: 0 });
+
+    await downloads.pollDownloads();
+
+    expect(lines(item.id)).toContainEqual([
+      'download',
+      'warn',
+      'Download stalled: no peers sending data',
+    ]);
+  });
+
+  it('records a completed download', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'uploading', progress: 1 });
+
+    await downloads.pollDownloads();
+
+    expect(lines(item.id)).toContainEqual([
+      'download',
+      'info',
+      'Download complete',
+    ]);
+  });
+
+  it('never records a magnet url, a hash or an absolute path', async () => {
+    const item = searchingItem({ selectedMagnetUrl: MAGNET_1982 });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    for (const [, , message] of lines(item.id)) {
+      expect(message).not.toContain('magnet:');
+      expect(message).not.toContain('aaa');
+      expect(message).not.toContain(SAVE_PATH);
+      expect(message).not.toContain('http');
+    }
   });
 });

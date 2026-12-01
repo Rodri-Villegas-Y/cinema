@@ -158,6 +158,33 @@ export interface SubtitleTracks {
   tracks: SubtitleTrack[];
 }
 
+/** Stage of the per-item activity log (T17). */
+export const EVENT_STAGES = [
+  'request',
+  'download',
+  'import',
+  'subtitles',
+] as const;
+
+export type EventStage = (typeof EVENT_STAGES)[number];
+
+/** `warn` and `error` get their own colour in the activity log. */
+export type EventLevel = 'info' | 'warn' | 'error';
+
+/** One line of an item's activity log, as GET /api/library/:id/events sends it. */
+export interface ItemEvent {
+  id: number;
+  /** Epoch ms of the transition. */
+  at: number;
+  stage: EventStage;
+  level: EventLevel;
+  message: string;
+}
+
+export interface ItemEvents {
+  events: ItemEvent[];
+}
+
 export const loginPath = '/api/auth/login';
 export const logoutPath = '/api/auth/logout';
 export const mePath = '/api/auth/me';
@@ -245,6 +272,11 @@ export function subtitleOffsetPath(itemId: number, trackId: number): string {
 /** "Search subtitles again": puts the item back in the worker's queue. */
 export function subtitleRetryPath(itemId: number): string {
   return `${subtitlesBasePath}/${itemId}/retry`;
+}
+
+/** The activity log of one library item (T17), oldest → newest. */
+export function itemEventsPath(itemId: number): string {
+  return `/api/library/${itemId}/events`;
 }
 
 /** Delete a library item (media + subtitles + torrent + row), T15. */
@@ -405,6 +437,9 @@ export const api = {
     }),
   retrySubtitles: (itemId: number) =>
     request<void>(subtitleRetryPath(itemId), { method: 'POST' }),
+  // The activity log is polled, so a cached answer would freeze the view.
+  itemEvents: (itemId: number) =>
+    request<ItemEvents>(itemEventsPath(itemId), { cache: 'no-store' }),
   getSettings: () => request<Settings>(settingsPath),
   updateSettings: (body: UpdateSettings) =>
     request<void>(settingsPath, { method: 'PUT', body: JSON.stringify(body) }),

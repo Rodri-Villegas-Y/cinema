@@ -31,6 +31,7 @@ import {
 import type { RequireAuth } from '../auth-plugin.js';
 import type { Downloads } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
+import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
 import type { SettingsStore } from '../settings.js';
 import type { Storage } from '../storage.js';
@@ -56,6 +57,8 @@ export interface LibraryOptions {
   removal?: Removal;
   /** Settings store (T15): the saved quality profile is the request default. */
   settings?: SettingsStore;
+  /** Per-item activity log (T17); absent in API-only tests → no events. */
+  events?: Events;
 }
 
 const AvailabilityQuery = z.object({
@@ -149,6 +152,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const storage = options.storage;
   const removal = options.removal;
   const settings = options.settings;
+  const events = options.events;
 
   app.addHook('preHandler', requireAuth);
 
@@ -195,16 +199,22 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     const profile = body.qualityProfile
       ?? (isQualityProfile(storedProfile) ? storedProfile : defaultProfile);
 
+    // One item per TMDB id: re-requesting re-runs the search on it.
+    const existing = library.findByTmdb(body.tmdbId);
+
     // T15: refuse a new download when the library volume is below the
-    // minimum free space (checked before the indexer search).
+    // minimum free space (checked before the indexer search and before any
+    // upstream call). The event only exists for an item the user already has:
+    // a first request never becomes an item at all.
     if (storage && !(await storage.hasFreeSpace())) {
+      if (existing) {
+        events?.add(existing.id, 'request', 'Not enough free space', 'warn');
+      }
       return reply.status(507).send({ error: 'insufficient_storage' });
     }
 
     const movie = await tmdb.movieDetails(body.tmdbId);
 
-    // One item per TMDB id: re-requesting re-runs the search on it.
-    const existing = library.findByTmdb(body.tmdbId);
     const item = existing
       ? (library.update(existing.id, {
           imdbId: movie.imdbId,
@@ -222,6 +232,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           qualityProfile: profile,
         });
 
+    events?.add(item.id, 'request', existing ? 'Requested again' : 'Requested');
+
     let candidates: IndexerCandidate[];
     try {
       candidates = await indexer.search(searchQueryFor(body.tmdbId, movie));
@@ -238,6 +250,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     });
 
     if (!selected) {
+      events?.add(item.id, 'request', 'No release found', 'warn');
       const notFound =
         library.update(item.id, {
           mediaState: 'no-torrent-found',
@@ -249,13 +262,20 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       return { item: itemDto(notFound) };
     }
 
+    const quality = qualityLabel(selected.release);
+    events?.add(
+      item.id,
+      'request',
+      `Release picked: ${selected.title} (${quality})`,
+    );
+
     const updated =
       library.update(item.id, {
         mediaState: 'searching',
         selectedTitle: selected.title,
         selectedInfoHash: selected.infoHash,
         selectedMagnetUrl: selected.magnetUrl,
-        selectedQuality: qualityLabel(selected.release),
+        selectedQuality: quality,
         error: null,
       }) ?? item;
 
@@ -269,6 +289,24 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     }
 
     return { item: itemDto(updated), selected: candidateDto(selected) };
+  });
+
+  /** The activity log of one item (T17), oldest → newest. */
+  app.get('/:itemId/events', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    if (!events) return reply.status(503).send({ error: 'unavailable' });
+    if (!library.get(itemId)) {
+      return reply.status(404).send({ error: 'not_found' });
+    }
+    return {
+      events: events.list(itemId).map(({ id, at, stage, level, message }) => ({
+        id,
+        at,
+        stage,
+        level,
+        message,
+      })),
+    };
   });
 
   /** T15: manual delete — media + subtitles + torrent + the item row. */

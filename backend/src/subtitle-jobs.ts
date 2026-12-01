@@ -18,6 +18,7 @@ import type {
   TrackSource,
 } from './library.js';
 import { resolveLibraryPath } from './subtitles.js';
+import type { Events } from './events.js';
 import type { WsEvent } from './ws.js';
 
 /** A claim older than this is considered abandoned by its worker. */
@@ -95,6 +96,8 @@ export interface SubtitleJobsOptions {
    * getter so a runtime settings override can take effect at claim time (T15). */
   languages: string[] | (() => string[]);
   broadcast?: (event: WsEvent) => void;
+  /** Per-item activity log (T17); absent → nothing is recorded. */
+  events?: Events;
   now?: () => number;
   /** Injectable for tests; defaults to `fs.realpathSync`. */
   realpath?: (file: string) => string;
@@ -131,6 +134,7 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
   const { library, libraryDir } = options;
   const languages = options.languages;
   const broadcast = options.broadcast;
+  const events = options.events;
   const now = options.now ?? (() => Date.now());
   const realpath = options.realpath ?? fs.realpathSync;
 
@@ -191,6 +195,14 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
         subtitleState: input.state,
         subtitleClaimedAt: timestamp,
       });
+      const detail = input.detail?.trim();
+      events?.add(
+        itemId,
+        'subtitles',
+        detail
+          ? `Subtitles: ${input.state} — ${detail}`
+          : `Subtitles: ${input.state}`,
+      );
       broadcast?.({
         type: 'item.subtitles',
         itemId,
@@ -240,6 +252,43 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
             ? (input.error ?? 'subtitle_failed')
             : null,
       });
+      // T17: one line per finished job, in the item's own words.
+      const detail = input.detail?.trim();
+      if (retryAt !== null && retryAfter !== undefined) {
+        const minutes = Math.max(1, Math.ceil(retryAfter / 60));
+        events?.add(
+          itemId,
+          'subtitles',
+          detail
+            ? `Retrying in ${minutes} min — ${detail}`
+            : `Retrying in ${minutes} min`,
+          'warn',
+        );
+      } else if (input.state === 'ready') {
+        const listed = tracks
+          .map(({ track }) => `${track.language} (${track.source})`)
+          .join(', ');
+        events?.add(
+          itemId,
+          'subtitles',
+          listed ? `Subtitles ready: ${listed}` : 'Subtitles ready',
+        );
+      } else if (input.state === 'none') {
+        events?.add(
+          itemId,
+          'subtitles',
+          detail ? `No subtitles found — ${detail}` : 'No subtitles found',
+          'warn',
+        );
+      } else {
+        events?.add(
+          itemId,
+          'subtitles',
+          `Subtitles failed: ${input.error?.trim() || detail || 'unknown error'}`,
+          'error',
+        );
+      }
+
       broadcast?.({
         type: 'item.subtitles',
         itemId,

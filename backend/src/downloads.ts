@@ -29,6 +29,7 @@ import {
 import { parseRelease } from './release.js';
 import { classifyFiles, type TorrentFile } from './safety.js';
 import { QbtError, type TorrentClient } from './torrent.js';
+import type { Events } from './events.js';
 
 const CATEGORY = 'movies';
 const DEFAULT_MAX_ATTEMPTS = 3;
@@ -122,6 +123,8 @@ export interface DownloadsOptions {
   sleep?: (ms: number) => Promise<void>;
   /** Non-fatal failures (a broadcast or a delete that did not work). */
   onError?: (error: unknown) => void;
+  /** Per-item activity log (T17); absent → nothing is recorded. */
+  events?: Events;
 }
 
 export interface Downloads {
@@ -138,7 +141,14 @@ interface Session {
   /** When progress was last at 0, for the stall timeout. */
   zeroSince: number | null;
   failure: Failure | null;
+  /** Progress percentages already logged (25/50/75, T17). */
+  milestones: Set<number>;
+  /** Whether "waiting in qBittorrent's queue" was already logged. */
+  queued: boolean;
 }
+
+/** Download percentages logged once per session, as the log milestones (T17). */
+const PROGRESS_MILESTONES = [25, 50, 75];
 
 interface CandidateRef {
   key: string;
@@ -245,6 +255,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         setTimeout(resolve, ms);
       }));
   const onError = options.onError;
+  const events = options.events;
 
   /** Live sessions by item id (attempt budget, tried hashes, stall clock). */
   const sessions = new Map<number, Session>();
@@ -268,6 +279,8 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       hash,
       zeroSince: null,
       failure: null,
+      milestones: new Set(),
+      queued: false,
     };
     sessions.set(item.id, session);
     return session;
@@ -299,6 +312,27 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
     library.update(itemId, { mediaState: state, error });
     sessions.delete(itemId);
+
+    // T17: the terminal line says what the state alone cannot. A run that
+    // only rejected releases already logged each rejection.
+    const seconds = Math.round(metadataTimeoutMs / 1000);
+    if (failure === 'metadata_timeout') {
+      events?.add(
+        itemId,
+        'download',
+        `Download stalled: no metadata after ${seconds} s`,
+        'error',
+      );
+    } else if (failure === 'stalled') {
+      events?.add(
+        itemId,
+        'download',
+        'Download stalled: no release left to try',
+        'error',
+      );
+    } else if (!failure) {
+      events?.add(itemId, 'download', 'No release found', 'warn');
+    }
   }
 
   async function nextCandidate(
@@ -459,11 +493,17 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
       session.attempts += 1;
       session.tried.add(candidate.key);
+      events?.add(
+        itemId,
+        'download',
+        `Torrent added (attempt ${session.attempts} of ${maxAttempts})`,
+      );
       const resolved = await resolveSource(candidate);
       if (!resolved) {
         // Nothing downloadable (no magnet, no hash, no url): next candidate.
         failure = 'unsafe';
         reason = 'no-video';
+        events?.add(itemId, 'download', 'Release rejected: no-video', 'warn');
         continue;
       }
 
@@ -482,12 +522,25 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       // this the wait below times out for no reason (T18, L48).
       await torrent.forceStart(hash, true);
 
+      events?.add(itemId, 'download', 'Waiting for metadata');
       const metadata = await waitForMetadata(hash);
       if (!metadata) {
         failure = 'metadata_timeout';
+        events?.add(
+          itemId,
+          'download',
+          `No peers answered in ${Math.round(metadataTimeoutMs / 1000)} s, ` +
+            'trying the next release',
+          'warn',
+        );
         await removeTorrent(hash, true);
         continue;
       }
+      events?.add(
+        itemId,
+        'download',
+        `Metadata received: ${metadata.files.length} files`,
+      );
 
       // Pause before inspecting: the file list is now known and no file data
       // should download before the safety check has passed.
@@ -497,6 +550,12 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       if (!verdict.ok) {
         failure = 'unsafe';
         reason = verdict.reason;
+        events?.add(
+          itemId,
+          'download',
+          `Release rejected: ${verdict.reason}`,
+          'warn',
+        );
         await removeTorrent(hash, true);
         continue;
       }
@@ -516,6 +575,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         selectedQuality: candidate.quality,
         error: null,
       });
+      events?.add(itemId, 'download', 'Download started');
       return;
     }
 
@@ -526,12 +586,14 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     item: LibraryItem,
     session: Session,
     progress: number,
+    reason: string,
   ): Promise<void> {
     const hash = session.hash ?? item.selectedInfoHash;
     if (hash) await removeTorrent(hash, progress <= 0);
     session.hash = null;
     session.failure = 'stalled';
     session.zeroSince = null;
+    events?.add(item.id, 'download', `Download stalled: ${reason}`, 'warn');
     library.update(item.id, { mediaState: 'searching' });
     try {
       await runAttempts(item.id, session);
@@ -555,6 +617,8 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       hash: null,
       zeroSince: null,
       failure: null,
+      milestones: new Set(),
+      queued: false,
     };
     sessions.set(itemId, session);
 
@@ -609,27 +673,46 @@ export function createDownloads(options: DownloadsOptions): Downloads {
             : null,
           error: null,
         });
+        events?.add(item.id, 'download', 'Download complete');
         sessions.delete(item.id);
         continue;
       }
 
       const session = ensureSession(item);
 
+      // T17: a milestone is logged once per session, so a long download
+      // reads as steady progress instead of five seconds of silence.
+      const percent = Math.floor(progress * 100);
+      for (const milestone of PROGRESS_MILESTONES) {
+        if (percent < milestone || session.milestones.has(milestone)) continue;
+        session.milestones.add(milestone);
+        events?.add(item.id, 'download', `Download progress: ${milestone}%`);
+      }
+
       // Waiting in qBittorrent's queue is not a stall: no bytes can flow yet.
       if (info.state === 'queuedDL') {
         session.zeroSince = null;
+        if (!session.queued) {
+          session.queued = true;
+          events?.add(item.id, 'download', "Waiting in qBittorrent's queue");
+        }
         continue;
       }
 
       if (info.state === 'stalledDL') {
-        await stall(item, session, progress);
+        await stall(item, session, progress, 'no peers sending data');
         continue;
       }
 
       if (progress <= 0) {
         if (session.zeroSince === null) session.zeroSince = now();
         else if (now() - session.zeroSince >= stallTimeoutMs) {
-          await stall(item, session, progress);
+          await stall(
+            item,
+            session,
+            progress,
+            `no data received in ${Math.round(stallTimeoutMs / 1000)} s`,
+          );
           continue;
         }
       } else {

@@ -6,6 +6,8 @@ import { buildApp, parseCookies } from '../src/app.js';
 import { createTmdb, type FetchLike } from '../src/tmdb.js';
 import { createIndexer, type IndexerFetch } from '../src/indexer.js';
 import type { Downloads } from '../src/downloads.js';
+import { createEvents, type Events } from '../src/events.js';
+import type { Storage } from '../src/storage.js';
 
 const TMDB_BASE = 'https://tmdb.test/3';
 const PROWLARR_BASE = 'https://prowlarr.test';
@@ -120,6 +122,8 @@ let calls: URL[];
 let headers: Record<string, string>[];
 let respond: Responder;
 let downloadsStarted: number[];
+let itemEvents: Events;
+let hasSpace: boolean;
 let app: ReturnType<typeof buildApp>;
 
 async function buildTestApp(): Promise<void> {
@@ -129,6 +133,7 @@ async function buildTestApp(): Promise<void> {
   headers = [];
   respond = defaultResponder;
   downloadsStarted = [];
+  hasSpace = true;
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
     const url = new URL(input);
@@ -140,6 +145,8 @@ async function buildTestApp(): Promise<void> {
       headers: { 'content-type': 'application/json' },
     });
   };
+
+  itemEvents = createEvents({ db });
 
   app = buildApp({
     auth: createAuth(db, 'secret123'),
@@ -157,6 +164,18 @@ async function buildTestApp(): Promise<void> {
     }),
     defaultProfile: 'auto',
     preferH264: true,
+    events: itemEvents,
+    storage: {
+      diskUsage: async () => ({
+        totalBytes: 0,
+        freeBytes: 0,
+        usedBytes: 0,
+        mediaBytes: 0,
+        torrentsBytes: 0,
+      }),
+      minFreeGb: () => 20,
+      hasFreeSpace: async () => hasSpace,
+    } satisfies Storage,
     downloads: {
       startDownload: async (itemId: number) => {
         downloadsStarted.push(itemId);
@@ -223,7 +242,9 @@ describe('items migration', () => {
     const versions = fresh
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(versions.map((row) => row.version)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
 
     fresh
       .prepare(
@@ -507,5 +528,88 @@ describe('POST /api/library/request', () => {
     expect(stored).toEqual([
       { media_state: 'failed', error: 'indexer_unavailable' },
     ]);
+  });
+});
+
+describe('item events (T17)', () => {
+  type Line = [string, string, string];
+
+  function lines(itemId: number): Line[] {
+    return itemEvents
+      .list(itemId)
+      .map((event) => [event.stage, event.level, event.message]);
+  }
+
+  it('records the request and the release it picked', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = res.json().item.id;
+
+    expect(lines(itemId)).toEqual([
+      ['request', 'info', 'Requested'],
+      [
+        'request',
+        'info',
+        `Release picked: ${WEB_DL_1080.title} (1080p WEB-DL H.264)`,
+      ],
+    ]);
+  });
+
+  it('records a re-request of the same movie', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(lines(first.json().item.id)).toEqual([
+      ['request', 'info', 'Requested'],
+      [
+        'request',
+        'info',
+        `Release picked: ${WEB_DL_1080.title} (1080p WEB-DL H.264)`,
+      ],
+      ['request', 'info', 'Requested again'],
+      [
+        'request',
+        'info',
+        `Release picked: ${WEB_DL_1080.title} (1080p WEB-DL H.264)`,
+      ],
+    ]);
+  });
+
+  it('warns when no release matched', async () => {
+    respond = (url) =>
+      url.pathname === '/api/v1/search'
+        ? { body: [CAM] }
+        : defaultResponder(url);
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(lines(res.json().item.id)).toEqual([
+      ['request', 'info', 'Requested'],
+      ['request', 'warn', 'No release found'],
+    ]);
+  });
+
+  it('warns when the disk is below the free-space guard', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id;
+
+    hasSpace = false;
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(507);
+    expect(lines(itemId).slice(-1)).toEqual([
+      ['request', 'warn', 'Not enough free space'],
+    ]);
+  });
+
+  it('never records a magnet url or an api key', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    const messages = itemEvents.list(res.json().item.id).map((e) => e.message);
+
+    for (const message of messages) {
+      expect(message).not.toContain('magnet:');
+      expect(message).not.toContain(PROWLARR_KEY);
+      expect(message).not.toContain(TMDB_KEY);
+      expect(message).not.toContain('http');
+    }
   });
 });
