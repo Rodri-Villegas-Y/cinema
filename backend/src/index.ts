@@ -11,6 +11,8 @@ import { createImports } from './imports.js';
 import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
 import { createWsHub } from './ws.js';
+import { parseLanguages } from './subtitle-jobs.js';
+import { resolveWorkerToken } from './worker-token.js';
 import { hasBuiltSpa } from './web.js';
 
 // Convenience for local dev (`npm run dev` from backend/): load ../.env if
@@ -46,6 +48,11 @@ const indexer = createIndexer({
 });
 const hub = createWsHub();
 const library = createLibrary(db);
+// The subtitle worker authenticates with a bearer token and never opens the
+// database (contract L22). A generated token is stored in DATA_DIR so a
+// restart reuses it; it is never logged and never leaves the process.
+const workerToken = resolveWorkerToken(config.WORKER_TOKEN, config.DATA_DIR);
+const subtitleLanguages = parseLanguages(config.SUBTITLE_LANGUAGES);
 // One client for the whole process: the import service announces new files
 // and the playback routes negotiate streams through the same configuration.
 const jellyfin = createJellyfin({
@@ -94,6 +101,9 @@ const app = buildApp({
   // `unavailable` instead of pretending the route does not exist.
   jellyfin,
   hub,
+  workerToken: workerToken,
+  libraryDir,
+  subtitleLanguages,
   webDistDir: config.WEB_DIST_DIR,
   jellyfinTranscodePath: config.JELLYFIN_TRANSCODE_PATH || undefined,
 });

@@ -1273,10 +1273,122 @@ button {
   height: 0.5rem;
 }
 
-/* Reserved for T10's subtitles button: space now, nothing rendered. */
+/* --- subtitles --------------------------------------------------------- */
+
+/* The CC button and its menu. Reserved in the control row since T9c. */
 .player__slot {
-  width: 3.4rem;
-  height: 3.4rem;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.player__btn--cc:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* "No subtitles yet" is longer than the labels the other buttons carry. */
+.player__btn--cc:disabled .player__btn-label {
+  max-width: 6.5rem;
+  font-size: 0.6rem;
+  line-height: 1.1;
+  text-align: center;
+}
+
+/* Above the button, inside the stage: never clipped by the overlay edge. */
+.player__ccmenu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 0.55rem);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 15rem;
+  max-height: 22rem;
+  padding: 0.5rem;
+  overflow-y: auto;
+  background: rgba(12, 12, 16, 0.97);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+  box-shadow: 0 1.2rem 2.6rem rgba(0, 0, 0, 0.65);
+  pointer-events: auto;
+}
+
+.player__ccitem {
+  min-height: 3.1rem;
+  padding: 0.45rem 0.8rem;
+  font-size: 1.05rem;
+  text-align: left;
+  color: var(--text);
+  border-radius: 0.6rem;
+  transition: background 140ms ease;
+}
+
+.player__ccitem:hover,
+.player__ccitem:focus-visible {
+  background: rgba(255, 255, 255, 0.16);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.player__ccitem--active {
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* −0.5 s / +0.5 s: the cure for subtitles that do not fit the release. */
+.player__ccoffset {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 0.35rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--line);
+}
+
+.player__ccstep {
+  min-width: 4.6rem;
+  min-height: 2.9rem;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 0.6rem;
+}
+
+.player__ccstep:hover:not(:disabled),
+.player__ccstep:focus-visible {
+  background: rgba(255, 255, 255, 0.24);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.player__ccstep:disabled {
+  opacity: 0.5;
+}
+
+.player__ccvalue {
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+}
+
+/*
+ * Cue text is rendered by the video element, so it needs its own styling:
+ * large (1.7rem = 34 px at this root size), on a semi-opaque plate, with a
+ * shadow for bright scenes. Readable from the couch, not a caption box.
+ */
+.player__video::cue {
+  font-size: 1.7rem;
+  line-height: 1.28;
+  color: #fff;
+  background-color: rgba(0, 0, 0, 0.75);
+  text-shadow: 0 0.1rem 0.35rem rgba(0, 0, 0, 0.95);
+  white-space: pre-line;
 }
 
 .detail__request {

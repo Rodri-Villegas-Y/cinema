@@ -1,0 +1,719 @@
+/**
+ * Internal worker contract (L22) plus the public subtitle endpoints.
+ *
+ * Every case goes through `buildApp` + `app.inject`, so the tests exercise the
+ * real auth hooks, the real migrations and the real conversion pipeline; only
+ * the media files themselves are fixtures in a temporary LIBRARY_DIR.
+ */
+
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { migrate } from '../src/db.js';
+import { createAuth } from '../src/auth.js';
+import { buildApp, parseCookies } from '../src/app.js';
+import { createLibrary, type LibraryStore } from '../src/library.js';
+import { parseLanguages } from '../src/subtitle-jobs.js';
+import type { WsEvent, WsHub } from '../src/ws.js';
+
+const TOKEN = 'worker-secret-token';
+const ADMIN_PASSWORD = 'secret123';
+const TMDB_ID = 603;
+
+const SRT = [
+  '1',
+  '00:00:01,000 --> 00:00:03,000',
+  'Hope is a long way from home.',
+  '',
+  '2',
+  '00:00:04,000 --> 00:00:06,000',
+  'Segunda línea.',
+  '',
+].join('\r\n');
+
+let tmp: string;
+let libraryDir: string;
+let db: Database.Database;
+let library: LibraryStore;
+let events: WsEvent[];
+let hub: WsHub;
+let app: ReturnType<typeof buildApp>;
+
+function buildTestApp(): void {
+  libraryDir = path.join(tmp, 'library');
+  fs.mkdirSync(libraryDir, { recursive: true });
+
+  db = new Database(':memory:');
+  migrate(db);
+  library = createLibrary(db);
+  events = [];
+  hub = {
+    size: 0,
+    add: () => {},
+    remove: () => {},
+    broadcast: (event: WsEvent) => events.push(event),
+  };
+
+  app = buildApp({
+    auth: createAuth(db, ADMIN_PASSWORD),
+    db,
+    hub,
+    workerToken: TOKEN,
+    libraryDir,
+    subtitleLanguages: ['es', 'en'],
+  });
+}
+
+async function ready(): Promise<void> {
+  await app.ready();
+}
+
+/** An imported, playable item waiting for its subtitles. */
+function pendingItem(overrides: Partial<Record<string, unknown>> = {}) {
+  const created = library.create({
+    tmdbId: TMDB_ID,
+    imdbId: 'tt0133093',
+    title: 'Hope',
+    year: 2026,
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    filePath: path.join(libraryDir, 'media', 'movies', 'Hope (2026)', 'm.mp4'),
+    mediaReadyAt: Date.now(),
+    subtitleState: 'pending',
+  });
+  for (const [column, value] of Object.entries(overrides)) {
+    db.prepare(`UPDATE items SET ${column} = ? WHERE id = ?`).run(
+      value as never,
+      created.id,
+    );
+  }
+  return library.get(created.id)!;
+}
+
+function writeSubtitle(name: string, body: string, dir = 'es'): string {
+  const file = path.join(
+    libraryDir,
+    'media',
+    'movies',
+    'Hope (2026)',
+    dir,
+    name,
+  );
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  return file;
+}
+
+function claim(
+  headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` },
+) {
+  return app.inject({
+    method: 'POST',
+    url: '/api/internal/subtitle-jobs/claim',
+    headers,
+  });
+}
+
+function progress(itemId: number, payload: unknown) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/internal/subtitle-jobs/${itemId}/progress`,
+    headers: { authorization: `Bearer ${TOKEN}` },
+    payload: payload as Record<string, unknown>,
+  });
+}
+
+function result(itemId: number, payload: unknown) {
+  return app.inject({
+    method: 'POST',
+    url: `/api/internal/subtitle-jobs/${itemId}/result`,
+    headers: { authorization: `Bearer ${TOKEN}` },
+    payload: payload as Record<string, unknown>,
+  });
+}
+
+async function sessionCookie(): Promise<string> {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/auth/login',
+    payload: { password: ADMIN_PASSWORD },
+  });
+  const raw = String(res.headers['set-cookie'] ?? '');
+  return parseCookies(raw).cinema_session;
+}
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cinema-subtitles-api-'));
+  buildTestApp();
+});
+
+afterEach(async () => {
+  await app.close();
+  db.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// --- migration -----------------------------------------------------------
+
+describe('migration v5', () => {
+  it('adds the subtitles table and the claim timestamp', () => {
+    const fresh = new Database(':memory:');
+    migrate(fresh);
+    migrate(fresh);
+
+    const versions = fresh
+      .prepare('SELECT version FROM schema_migrations ORDER BY version')
+      .all() as { version: number }[];
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5]);
+
+    fresh
+      .prepare(
+        'INSERT INTO items (tmdb_id, title, created_at, updated_at) ' +
+          'VALUES (1, ?, 0, 0)',
+      )
+      .run('Hope');
+    expect(
+      fresh.prepare('SELECT subtitle_claimed_at FROM items').get(),
+    ).toMatchObject({ subtitle_claimed_at: null });
+
+    fresh
+      .prepare(
+        'INSERT INTO subtitles ' +
+          '(item_id, language, path, source, created_at) VALUES (1, ?, ?, ?, 0)',
+      )
+      .run('es', '/library/a.srt', 'sidecar');
+    expect(fresh.prepare('SELECT * FROM subtitles').get()).toMatchObject({
+      item_id: 1,
+      language: 'es',
+      source: 'sidecar',
+      auto_generated: 0,
+      offset_ms: 0,
+    });
+
+    fresh.close();
+  });
+});
+
+// --- token auth ----------------------------------------------------------
+
+describe('internal auth', () => {
+  it('rejects a missing, a wrong and a session-cookie request', async () => {
+    const cookie = await sessionCookie();
+    expect(cookie).toBeTruthy();
+
+    const responses = await Promise.all([
+      claim({}),
+      claim({ authorization: `Bearer wrong-token` }),
+      claim({ cookie: `cinema_session=${cookie}` }),
+      claim({ authorization: `Bearer ${TOKEN}extra` }),
+    ]);
+
+    for (const res of responses) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'unauthorized' });
+    }
+  });
+
+  it('accepts the bearer token', async () => {
+    const res = await claim();
+    expect(res.statusCode).toBe(204);
+  });
+});
+
+// --- claim ---------------------------------------------------------------
+
+describe('parseLanguages', () => {
+  it('splits SUBTITLE_LANGUAGES on commas and drops blanks/duplicates', () => {
+    expect(parseLanguages('es')).toEqual(['es']);
+    expect(parseLanguages('es, en ,es')).toEqual(['es', 'en']);
+    expect(parseLanguages('')).toEqual([]);
+    expect(parseLanguages(undefined)).toEqual([]);
+  });
+});
+
+describe('POST /api/internal/subtitle-jobs/claim', () => {
+  it('claims the oldest ready+pending item and marks it searching', async () => {
+    const item = pendingItem();
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      job: {
+        itemId: item.id,
+        tmdbId: TMDB_ID,
+        imdbId: 'tt0133093',
+        title: 'Hope',
+        year: 2026,
+        filePath: item.filePath,
+        languages: ['es', 'en'],
+      },
+    });
+
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('searching');
+    expect(stored.subtitleClaimedAt).toEqual(expect.any(Number));
+  });
+
+  it('answers 204 and claims nothing when the queue is empty', async () => {
+    pendingItem({ media_state: 'importing' });
+    pendingItem({ subtitle_state: 'ready' });
+    pendingItem({ subtitle_state: 'none' });
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(204);
+    expect(res.body).toBe('');
+  });
+
+  it('hands each item to exactly one claim', async () => {
+    const first = pendingItem();
+    const second = pendingItem({ tmdb_id: 604 });
+
+    const responses = await Promise.all([claim(), claim()]);
+    const claimed = responses.map((res) =>
+      res.statusCode === 200 ? (res.json().job.itemId as number) : null,
+    );
+
+    expect(claimed.sort()).toEqual([first.id, second.id].sort());
+    expect((await claim()).statusCode).toBe(204);
+  });
+
+  it('puts a claim older than 30 minutes back in the queue', async () => {
+    const stale = pendingItem({
+      subtitle_state: 'searching',
+      subtitle_claimed_at: Date.now() - 31 * 60 * 1000,
+      updated_at: 1,
+    });
+    const fresh = pendingItem({ tmdb_id: 604 });
+
+    const res = await claim();
+
+    expect(res.statusCode).toBe(200);
+    // The requeued stale item is the oldest one, so it goes first.
+    expect(res.json().job.itemId).toBe(stale.id);
+    expect(library.get(stale.id)!.subtitleState).toBe('searching');
+    expect((await claim()).json().job.itemId).toBe(fresh.id);
+  });
+
+  it('leaves a claim younger than 30 minutes alone', async () => {
+    const recent = pendingItem({
+      subtitle_state: 'syncing',
+      subtitle_claimed_at: Date.now() - 5 * 60 * 1000,
+    });
+    const queued = pendingItem({ tmdb_id: 604 });
+
+    const res = await claim();
+
+    expect(res.json().job.itemId).toBe(queued.id);
+    expect(library.get(recent.id)!.subtitleState).toBe('syncing');
+  });
+});
+
+// --- progress ------------------------------------------------------------
+
+describe('POST /api/internal/subtitle-jobs/:itemId/progress', () => {
+  it('stores the stage and broadcasts item.subtitles', async () => {
+    const item = pendingItem();
+    await claim();
+
+    const res = await progress(item.id, {
+      state: 'syncing',
+      detail: 'alass 0.9',
+    });
+
+    expect(res.statusCode).toBe(204);
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('syncing');
+    expect(stored.subtitleClaimedAt).toEqual(expect.any(Number));
+    expect(events).toEqual([
+      {
+        type: 'item.subtitles',
+        itemId: item.id,
+        state: 'syncing',
+        detail: 'alass 0.9',
+      },
+    ]);
+  });
+
+  it('rejects an unknown state and a terminal state', async () => {
+    const item = pendingItem();
+
+    for (const state of ['bogus', 'ready', 'none', '']) {
+      const res = await progress(item.id, { state });
+      expect(res.statusCode, state).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+    expect(events).toEqual([]);
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await progress(999, { state: 'searching' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+  });
+});
+
+// --- result --------------------------------------------------------------
+
+describe('POST /api/internal/subtitle-jobs/:itemId/result', () => {
+  it('stores the tracks and marks the item ready', async () => {
+    const item = pendingItem();
+    await claim();
+    const es = writeSubtitle('Hope.2026.es.srt', SRT);
+    const ko = writeSubtitle('Hope.2026.ko.srt', SRT, 'ko');
+
+    const res = await result(item.id, {
+      state: 'ready',
+      tracks: [
+        { language: 'es', path: es, source: 'opensubtitles' },
+        { language: 'ko', path: ko, source: 'generated', autoGenerated: true },
+      ],
+    });
+
+    expect(res.statusCode).toBe(204);
+    const stored = library.get(item.id)!;
+    expect(stored.subtitleState).toBe('ready');
+    expect(stored.subtitleClaimedAt).toBeNull();
+
+    const tracks = library.listTracks(item.id);
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0]).toMatchObject({
+      language: 'es',
+      path: es,
+      source: 'opensubtitles',
+      autoGenerated: false,
+      offsetMs: 0,
+    });
+    expect(tracks[1]).toMatchObject({
+      language: 'ko',
+      autoGenerated: true,
+      source: 'generated',
+    });
+  });
+
+  it('replaces the previous tracks of the same source only', async () => {
+    const item = pendingItem();
+    const first = writeSubtitle('a.es.srt', SRT);
+    const second = writeSubtitle('b.es.srt', SRT);
+    const sidecar = writeSubtitle('c.es.srt', SRT);
+
+    await result(item.id, {
+      state: 'ready',
+      tracks: [
+        { language: 'es', path: first, source: 'opensubtitles' },
+        { language: 'es', path: second, source: 'opensubtitles' },
+      ],
+    });
+    await result(item.id, {
+      state: 'ready',
+      tracks: [
+        { language: 'es', path: sidecar, source: 'sidecar' },
+        { language: 'es', path: second, source: 'opensubtitles' },
+      ],
+    });
+
+    const tracks = library.listTracks(item.id);
+    expect(tracks.map((track) => track.path).sort()).toEqual(
+      [sidecar, second].sort(),
+    );
+  });
+
+  it('accepts a result with no tracks and state none', async () => {
+    const item = pendingItem();
+
+    const res = await result(item.id, { state: 'none', tracks: [] });
+
+    expect(res.statusCode).toBe(204);
+    expect(library.get(item.id)!.subtitleState).toBe('none');
+    expect(library.listTracks(item.id)).toEqual([]);
+  });
+
+  it('refuses a track path outside LIBRARY_DIR', async () => {
+    const item = pendingItem();
+    writeSubtitle('inside.srt', SRT);
+    const outside = path.join(tmp, 'outside', 'evil.srt');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, SRT);
+
+    for (const bad of [
+      outside,
+      path.join(libraryDir, '..', 'outside', 'evil.srt'),
+      '/etc/passwd',
+    ]) {
+      const res = await result(item.id, {
+        state: 'ready',
+        tracks: [{ language: 'es', path: bad, source: 'opensubtitles' }],
+      });
+      expect(res.statusCode, bad).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_path' });
+    }
+
+    expect(library.listTracks(item.id)).toEqual([]);
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+  });
+
+  it('rejects an invalid state, a bad source and a malformed body', async () => {
+    const item = pendingItem();
+    const track = writeSubtitle('ok.es.srt', SRT);
+
+    const bodies: unknown[] = [
+      { state: 'searching', tracks: [] },
+      { state: 'ready', tracks: [{ language: 'es', path: track }] },
+      {
+        state: 'ready',
+        tracks: [{ language: '', path: track, source: 'sidecar' }],
+      },
+      { state: 'ready', tracks: [{ language: 'es', path: '', source: 'x' }] },
+      { state: 'ready' },
+    ];
+    for (const payload of bodies) {
+      const res = await result(item.id, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect(library.get(item.id)!.subtitleState).toBe('pending');
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await result(999, { state: 'none', tracks: [] });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+// --- public API ----------------------------------------------------------
+
+describe('GET /api/subtitles/:itemId', () => {
+  it('requires a session cookie', async () => {
+    const item = pendingItem();
+
+    const responses = await Promise.all([
+      app.inject({ method: 'GET', url: `/api/subtitles/${item.id}` }),
+      app.inject({
+        method: 'GET',
+        url: `/api/subtitles/${item.id}`,
+        headers: { authorization: `Bearer ${TOKEN}` },
+      }),
+    ]);
+
+    for (const res of responses) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'unauthorized' });
+    }
+  });
+
+  it('lists the tracks with their labels and stored offsets', async () => {
+    const item = pendingItem();
+    const es = writeSubtitle('Hope.2026.es.srt', SRT);
+    const ko = writeSubtitle('Hope.2026.ko.srt', SRT, 'ko');
+    await result(item.id, {
+      state: 'ready',
+      tracks: [
+        { language: 'es', path: es, source: 'sidecar' },
+        { language: 'ko', path: ko, source: 'generated', autoGenerated: true },
+      ],
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/${item.id}`,
+      headers: { cookie: `cinema_session=${await sessionCookie()}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    const { tracks } = res.json();
+    expect(tracks).toHaveLength(2);
+    expect(tracks[0]).toEqual({
+      id: expect.any(Number),
+      language: 'es',
+      label: 'Español',
+      source: 'sidecar',
+      autoGenerated: false,
+      offsetMs: 0,
+    });
+    expect(tracks[1]).toMatchObject({
+      language: 'ko',
+      label: '한국어',
+      autoGenerated: true,
+    });
+    // The absolute path stays on the server.
+    expect(JSON.stringify(tracks)).not.toContain(libraryDir);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/subtitles/999',
+      headers: { cookie: `cinema_session=${await sessionCookie()}` },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('GET /api/subtitles/:itemId/:trackId.vtt', () => {
+  let item: { id: number };
+  let trackId: number;
+  let cookie: string;
+
+  beforeEach(async () => {
+    const created = pendingItem();
+    item = created;
+    const file = writeSubtitle('Hope.2026.es.srt', SRT);
+    await result(created.id, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: file, source: 'sidecar' }],
+    });
+    trackId = library.listTracks(created.id)[0].id;
+    cookie = await sessionCookie();
+  });
+
+  it('serves converted WebVTT without caching', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/${item.id}/${trackId}.vtt`,
+      headers: { cookie: `cinema_session=${cookie}` },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('text/vtt; charset=utf-8');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.body.startsWith('WEBVTT\n\n')).toBe(true);
+    expect(res.body).toContain('00:00:01.000 --> 00:00:03.000');
+    expect(res.body).toContain('Hope is a long way from home.');
+    expect(res.body).not.toContain('\r');
+  });
+
+  it('applies the stored offset to every cue', async () => {
+    await app.inject({
+      method: 'PUT',
+      url: `/api/subtitles/${item.id}/${trackId}/offset`,
+      headers: { cookie: `cinema_session=${cookie}` },
+      payload: { offsetMs: 1500 },
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/${item.id}/${trackId}.vtt?v=1500`,
+      headers: { cookie: `cinema_session=${cookie}` },
+    });
+
+    expect(res.body).toContain('00:00:02.500 --> 00:00:04.500');
+    expect(res.body).toContain('00:00:05.500 --> 00:00:07.500');
+  });
+
+  it('requires a session and answers 404 for unknown ids', async () => {
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/subtitles/${item.id}/${trackId}.vtt`,
+        })
+      ).statusCode,
+    ).toBe(401);
+
+    const unknownTrack = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/${item.id}/9999.vtt`,
+      headers: { cookie: `cinema_session=${cookie}` },
+    });
+    expect(unknownTrack.statusCode).toBe(404);
+
+    const unknownItem = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/999/${trackId}.vtt`,
+      headers: { cookie: `cinema_session=${cookie}` },
+    });
+    expect(unknownItem.statusCode).toBe(404);
+  });
+
+  it('never serves a track whose path escaped the library root', async () => {
+    const outside = path.join(tmp, 'outside', 'evil.srt');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, SRT);
+    // Simulate a database row written by an older/buggy path: the reader must
+    // still refuse to leave LIBRARY_DIR.
+    db.prepare('UPDATE subtitles SET path = ? WHERE item_id = ?').run(
+      outside,
+      item.id,
+    );
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/subtitles/${item.id}/${trackId}.vtt`,
+      headers: { cookie: `cinema_session=${cookie}` },
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.body).not.toContain('Hope is a long way from home');
+  });
+});
+
+describe('PUT /api/subtitles/:itemId/:trackId/offset', () => {
+  let itemId: number;
+  let trackId: number;
+  let cookie: string;
+
+  beforeEach(async () => {
+    const item = pendingItem();
+    itemId = item.id;
+    const file = writeSubtitle('Hope.2026.es.srt', SRT);
+    await result(itemId, {
+      state: 'ready',
+      tracks: [{ language: 'es', path: file, source: 'sidecar' }],
+    });
+    trackId = library.listTracks(itemId)[0].id;
+    cookie = await sessionCookie();
+  });
+
+  function put(payload: unknown) {
+    return app.inject({
+      method: 'PUT',
+      url: `/api/subtitles/${itemId}/${trackId}/offset`,
+      headers: { cookie: `cinema_session=${cookie}` },
+      payload: payload as Record<string, unknown>,
+    });
+  }
+
+  it('stores an offset and answers with the stored value', async () => {
+    const res = await put({ offsetMs: -500 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ offsetMs: -500 });
+    expect(library.getTrack(itemId, trackId)!.offsetMs).toBe(-500);
+  });
+
+  it('clamps to ±600000 ms', async () => {
+    expect((await put({ offsetMs: 10_000_000 })).json()).toEqual({
+      offsetMs: 600_000,
+    });
+    expect((await put({ offsetMs: -10_000_000 })).json()).toEqual({
+      offsetMs: -600_000,
+    });
+  });
+
+  it('rejects a non-integer offset and an unknown track', async () => {
+    expect((await put({ offsetMs: 1.5 })).statusCode).toBe(400);
+    expect((await put({ offsetMs: 'abc' })).statusCode).toBe(400);
+    expect((await put({})).statusCode).toBe(400);
+
+    const unknown = await app.inject({
+      method: 'PUT',
+      url: `/api/subtitles/${itemId}/9999/offset`,
+      headers: { cookie: `cinema_session=${cookie}` },
+      payload: { offsetMs: 500 },
+    });
+    expect(unknown.statusCode).toBe(404);
+  });
+
+  it('requires a session cookie', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: `/api/subtitles/${itemId}/${trackId}/offset`,
+      payload: { offsetMs: 500 },
+    });
+    expect(res.statusCode).toBe(401);
+  });
+});

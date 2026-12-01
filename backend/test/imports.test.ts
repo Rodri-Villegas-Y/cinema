@@ -138,7 +138,8 @@ describe('importDownload', () => {
 
     const stored = library.get(item.id) as LibraryItem;
     expect(stored.mediaState).toBe('ready');
-    expect(stored.subtitleState).toBe('searching');
+    // A fresh import queues the subtitle job; the worker picks it up (T10).
+    expect(stored.subtitleState).toBe('pending');
     expect(stored.filePath).toBe(dest);
     expect(stored.mediaReadyAt).toEqual(expect.any(Number));
     expect(stored.error).toBeNull();

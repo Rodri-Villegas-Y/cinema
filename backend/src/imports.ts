@@ -208,7 +208,7 @@ export function createImports(options: ImportsOptions): Imports {
       filePath: dest,
       mediaState: 'ready',
       mediaReadyAt: Date.now(),
-      subtitleState: 'searching',
+      subtitleState: 'pending',
       error: null,
     });
     await announce(ready ?? item);

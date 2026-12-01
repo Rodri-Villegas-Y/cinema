@@ -62,6 +62,28 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN selected_magnet_url TEXT;
     `,
   },
+  {
+    version: 5,
+    name: 'subtitles',
+    sql: `
+      CREATE TABLE subtitles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+        language TEXT NOT NULL,
+        path TEXT NOT NULL,
+        source TEXT NOT NULL,
+        auto_generated INTEGER NOT NULL DEFAULT 0,
+        offset_ms INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX idx_subtitles_item ON subtitles (item_id);
+
+      -- Contract L22: the worker leases an item through this timestamp so a
+      -- crashed worker does not strand the job.
+      ALTER TABLE items ADD COLUMN subtitle_claimed_at INTEGER;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

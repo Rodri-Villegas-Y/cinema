@@ -6,7 +6,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ApiError, api } from '../lib/api';
+import { ApiError, api, subtitleUrl, type SubtitleTrack } from '../lib/api';
 import { LoadingNotice } from '../components/Status';
 import {
   FullscreenExitIcon,
@@ -34,7 +34,16 @@ import {
   type TimeRange,
 } from '../lib/seek';
 import { formatDuration, formatTime } from '../lib/time-format';
+import {
+  chooseTrack,
+  readSubtitleLanguage,
+  saveSubtitleLanguage,
+  shiftOffset,
+  subtitleModes,
+  subtitleStore,
+} from '../lib/subtitles';
 import { navigate } from '../lib/use-route';
+import { SubtitleMenu } from '../components/SubtitleMenu';
 import {
   audioStore,
   readAudioPrefs,
@@ -159,6 +168,14 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [lastActivityMs, setLastActivityMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  // Subtitles (T10): the track list comes from the backend, the choice is
+  // local and remembered, and the offset lives on the server.
+  const [subtitles, setSubtitles] = useState<SubtitleTrack[]>([]);
+  const [subtitlesLoaded, setSubtitlesLoaded] = useState(false);
+  const [subtitleTrackId, setSubtitleTrackId] = useState<number | null>(null);
+  const [subtitleMenuOpen, setSubtitleMenuOpen] = useState(false);
+  const [offsetBusy, setOffsetBusy] = useState(false);
+
   const hasDuration = Number.isFinite(duration) && duration > 0;
   /** Playing *and* able to hide: paused, buffering and errors keep controls. */
   const hideable = playing && status.state === 'ready' && !waiting;
@@ -166,9 +183,12 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     playing: hideable,
     lastActivityMs,
     nowMs,
-    pointerOverControls,
+    pointerOverControls: pointerOverControls || subtitleMenuOpen,
     hideAfterMs: CONTROLS_HIDE_AFTER_MS,
   });
+
+  const selectedTrack =
+    subtitles.find((track) => track.id === subtitleTrackId) ?? null;
 
   /** Any pointer movement or click brings the overlay back. */
   const markActivity = useCallback(() => {
@@ -332,6 +352,98 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     }
     saveAudioPrefs(audioStore(), audio);
   }, [audio]);
+
+  // --- subtitles ---------------------------------------------------------
+
+  // One fetch per item: an item without tracks (or an older backend) keeps the
+  // disabled button, it never blocks playback.
+  useEffect(() => {
+    let alive = true;
+    api.listSubtitles(itemId).then(
+      ({ tracks }) => {
+        if (!alive) return;
+        setSubtitles(tracks);
+        setSubtitlesLoaded(true);
+        const picked = chooseTrack(
+          tracks,
+          readSubtitleLanguage(subtitleStore()),
+        );
+        setSubtitleTrackId(picked ? picked.id : null);
+      },
+      () => {
+        if (!alive) return;
+        setSubtitles([]);
+        setSubtitlesLoaded(true);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [itemId]);
+
+  // Remember the language — but only once the list has landed, otherwise the
+  // first render would erase the previous session's choice.
+  useEffect(() => {
+    if (!subtitlesLoaded) return;
+    const track = subtitles.find((entry) => entry.id === subtitleTrackId);
+    saveSubtitleLanguage(subtitleStore(), track ? track.language : null);
+  }, [subtitles, subtitleTrackId, subtitlesLoaded]);
+
+  /** Exactly the selected `<track>` is `showing`; everything else is off. */
+  const applySubtitleModes = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const ids = selectedTrack ? [selectedTrack.id] : [];
+    const modes = subtitleModes(ids, selectedTrack ? selectedTrack.id : null);
+    const list = video.textTracks;
+    for (let index = 0; index < list.length; index += 1) {
+      list[index].mode = modes[index] ?? 'disabled';
+    }
+  }, [selectedTrack]);
+
+  // Runs on selection, on offset change (a new `<track>` element) and when the
+  // stream starts, because hls.js attaching media resets the tracks.
+  useEffect(() => {
+    applySubtitleModes();
+  }, [applySubtitleModes, status.state]);
+
+  const selectSubtitle = useCallback(
+    (trackId: number | null) => {
+      setSubtitleTrackId(trackId);
+      setSubtitleMenuOpen(false);
+      markActivity();
+    },
+    [markActivity],
+  );
+
+  /**
+   * The offset is stored on the backend, which applies it when serving the
+   * file; the changed `?v=` then makes the browser reload the cues.
+   */
+  const shiftSubtitleOffset = useCallback(
+    (deltaMs: number) => {
+      if (!selectedTrack || offsetBusy) return;
+      const next = shiftOffset(selectedTrack.offsetMs, deltaMs);
+      if (next === selectedTrack.offsetMs) return;
+      const trackId = selectedTrack.id;
+      setOffsetBusy(true);
+      markActivity();
+      api.setSubtitleOffset(itemId, trackId, next).then(
+        (stored) => {
+          setOffsetBusy(false);
+          setSubtitles((list) =>
+            list.map((entry) =>
+              entry.id === trackId
+                ? { ...entry, offsetMs: stored.offsetMs }
+                : entry,
+            ),
+          );
+        },
+        () => setOffsetBusy(false),
+      );
+    },
+    [itemId, markActivity, offsetBusy, selectedTrack],
+  );
 
   // Keep the icon honest when fullscreen is left with the TV's own gesture.
   useEffect(() => {
@@ -515,7 +627,25 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             setPlaying(false);
             setWaiting(false);
           }}
-        />
+        >
+          {selectedTrack && (
+            <track
+              // A new key + src force the browser to reload the cues once the
+              // backend applied the new offset.
+              key={`${selectedTrack.id}:${selectedTrack.offsetMs}`}
+              kind="subtitles"
+              default
+              srcLang={selectedTrack.language}
+              label={selectedTrack.label}
+              src={subtitleUrl(
+                itemId,
+                selectedTrack.id,
+                selectedTrack.offsetMs,
+              )}
+              onLoad={applySubtitleModes}
+            />
+          )}
+        </video>
 
         {(status.state === 'starting' ||
           (waiting && status.state === 'ready')) && (
@@ -665,8 +795,19 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
                 </div>
               </div>
 
-              {/* T10 puts the subtitles button in this slot (nothing yet). */}
-              <div className="player__slot" aria-hidden="true" />
+              {/* Subtitles: the CC button and its menu (T10). */}
+              <SubtitleMenu
+                tracks={subtitles}
+                selectedTrackId={subtitleTrackId}
+                open={subtitleMenuOpen}
+                offsetBusy={offsetBusy}
+                onToggle={() => {
+                  setSubtitleMenuOpen((open) => !open);
+                  markActivity();
+                }}
+                onSelect={selectSubtitle}
+                onShiftOffset={shiftSubtitleOffset}
+              />
 
               <button
                 type="button"

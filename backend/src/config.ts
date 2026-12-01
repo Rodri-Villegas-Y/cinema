@@ -35,6 +35,12 @@ const EnvSchema = z.object({
   TMDB_API_KEY: z.string().optional(),
   TMDB_API_BASE_URL: z.string().url().default('https://api.themoviedb.org/3'),
   SUBTITLE_LANGUAGES: z.string().default('es'),
+  /**
+   * Shared secret for the internal worker API (contract L22). Empty → the
+   * backend generates one once in `DATA_DIR/worker.token` (mode 600) and the
+   * worker reads the same file.
+   */
+  WORKER_TOKEN: z.string().optional(),
   JELLYFIN_URL: z.string().url().default('http://jellyfin:8096'),
   JELLYFIN_API_KEY: z.string().optional(),
   /**

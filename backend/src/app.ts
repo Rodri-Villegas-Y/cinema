@@ -4,10 +4,14 @@ import websocket from '@fastify/websocket';
 import { SESSION_COOKIE, type Auth } from './auth.js';
 import { createRequireAuth } from './auth-plugin.js';
 import { catalogRoutes } from './routes/catalog.js';
+import { internalRoutes } from './routes/internal.js';
 import { libraryRoutes } from './routes/library.js';
 import { playbackRoutes } from './routes/playback.js';
+import { subtitleRoutes } from './routes/subtitles.js';
 import { createLibrary } from './library.js';
 import { createPlayback } from './playback.js';
+import { createSubtitleJobs } from './subtitle-jobs.js';
+import { createRequireWorkerToken } from './worker-auth.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
 import type { Db } from './db.js';
@@ -43,6 +47,18 @@ export interface AppOptions {
   webDistDir?: string;
   /** Fast HLS segment dir inside the Jellyfin container (e.g. /transcode). */
   jellyfinTranscodePath?: string;
+  /**
+   * Shared secret for `/api/internal/*` (contract L22). Present → the worker
+   * API is registered. Never logged, never returned to a client.
+   */
+  workerToken?: string;
+  /**
+   * Media root (`LIBRARY_DIR`): subtitle track paths must resolve inside it.
+   * Subtitle routes exist only when one is given.
+   */
+  libraryDir?: string;
+  /** Target subtitle languages for a claimed job (SUBTITLE_LANGUAGES). */
+  subtitleLanguages?: string[];
 }
 
 export function buildApp({
@@ -57,8 +73,15 @@ export function buildApp({
   preferH264,
   webDistDir,
   jellyfinTranscodePath,
+  workerToken,
+  libraryDir,
+  subtitleLanguages,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
+
+  // One store for the whole process: the item rows, their subtitle tracks and
+  // the worker's claim lease all live behind it.
+  const library = db ? createLibrary(db) : undefined;
 
   app.register(cookie);
   app.register(websocket);
@@ -109,12 +132,12 @@ export function buildApp({
   }
 
   // --- library (private: availability + requests) --------------------------
-  if (db && indexer && tmdb) {
+  if (library && indexer && tmdb) {
     app.register(libraryRoutes, {
       prefix: '/api/library',
       tmdb,
       indexer,
-      library: createLibrary(db),
+      library,
       requireAuth: createRequireAuth(auth),
       defaultProfile,
       preferH264,
@@ -123,15 +146,39 @@ export function buildApp({
   }
 
   // --- playback (private: PlaybackInfo negotiation + HLS proxy) -----------
-  if (db && jellyfin) {
+  if (library && jellyfin) {
     app.register(playbackRoutes, {
       prefix: '/api/playback',
       playback: createPlayback({
-        library: createLibrary(db),
+        library,
         jellyfin,
         transcodePath: jellyfinTranscodePath,
         onWarning: (message) => console.warn('playback warning:', message),
       }),
+      requireAuth: createRequireAuth(auth),
+    });
+  }
+
+  // --- internal worker API (bearer token, never a session cookie) ---------
+  if (library && workerToken) {
+    app.register(internalRoutes, {
+      prefix: '/api/internal',
+      jobs: createSubtitleJobs({
+        library,
+        libraryDir: libraryDir ?? '',
+        languages: subtitleLanguages ?? [],
+        broadcast: hub.broadcast,
+      }),
+      requireWorkerToken: createRequireWorkerToken(workerToken),
+    });
+  }
+
+  // --- subtitles (private: track list, WebVTT file, offset) ---------------
+  if (library && libraryDir) {
+    app.register(subtitleRoutes, {
+      prefix: '/api/subtitles',
+      library,
+      libraryDir,
       requireAuth: createRequireAuth(auth),
     });
   }

@@ -152,3 +152,33 @@ export function FullscreenExitIcon({ className }: IconProps) {
     </svg>
   );
 }
+
+/** Subtitles: the closed-caption mark, drawn (no font dependency). */
+export function SubtitlesIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={iconClass(className)}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect
+        x="2.6"
+        y="5"
+        width="18.8"
+        height="14"
+        rx="2.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <path
+        d="M11 10.2a2.6 2.6 0 0 0-4.4 1.9 2.6 2.6 0 0 0 4.4 1.9M18.4 10.2a2.6 2.6 0 0 0-4.4 1.9 2.6 2.6 0 0 0 4.4 1.9"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

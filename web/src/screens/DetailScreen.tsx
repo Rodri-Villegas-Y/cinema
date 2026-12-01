@@ -10,6 +10,7 @@ import {
   findLibraryItem,
   mediaStateLabel,
   readyLibraryItem,
+  subtitleStateLabel,
 } from '../lib/library';
 import { watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
@@ -116,10 +117,11 @@ function MovieDetail({
         <p className={`hint ${hint.tone}`} role="status">
           {hint.text}
         </p>
-        {tracked && !playable && (
+        {tracked && (
           <p className="hint hint--muted" role="status">
             In library — {mediaStateLabel(tracked.mediaState)}
-            {tracked.error ? ` (${tracked.error})` : ''}
+            {tracked.error ? ` (${tracked.error})` : ''} ·{' '}
+            {subtitleStateLabel(tracked.subtitleState)}
           </p>
         )}
 

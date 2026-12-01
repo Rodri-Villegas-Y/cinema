@@ -15,6 +15,9 @@ import {
   moviePath,
   playbackStartPath,
   searchPath,
+  subtitleListPath,
+  subtitleOffsetPath,
+  subtitleUrl,
 } from '../src/lib/api';
 import { onSessionExpired } from '../src/lib/session';
 
@@ -52,6 +55,9 @@ describe('api paths', () => {
       moviePath(603),
       playbackStartPath(7),
       availabilityPath(603),
+      subtitleListPath(7),
+      subtitleUrl(7, 3, -500),
+      subtitleOffsetPath(7, 3),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -95,6 +101,14 @@ describe('api paths', () => {
     expect(libraryRequestPath).toBe('/api/library/request');
     expect(availabilityPath(603)).toBe('/api/library/availability?tmdbId=603');
     expect(playbackStartPath(7)).toBe('/api/playback/7/start');
+  });
+
+  it('builds the subtitle endpoints with a cache-busting offset', () => {
+    expect(subtitleListPath(7)).toBe('/api/subtitles/7');
+    expect(subtitleUrl(7, 3, 0)).toBe('/api/subtitles/7/3.vtt?v=0');
+    expect(subtitleUrl(7, 3, -500)).toBe('/api/subtitles/7/3.vtt?v=-500');
+    expect(subtitleUrl(7, 3, 1500)).toBe('/api/subtitles/7/3.vtt?v=1500');
+    expect(subtitleOffsetPath(7, 3)).toBe('/api/subtitles/7/3/offset');
   });
 });
 
@@ -140,6 +154,22 @@ describe('api client', () => {
     expect(failure).toBeInstanceOf(ApiError);
     expect(failure.status).toBe(404);
     expect(failure.code).toBe('not_found');
+  });
+
+  it('lists the subtitle tracks of an item', async () => {
+    const calls = stubFetch({ tracks: [] });
+    await expect(api.listSubtitles(7)).resolves.toEqual({ tracks: [] });
+    expect(calls[0].url).toBe('/api/subtitles/7');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
+
+  it('stores a track offset with a PUT', async () => {
+    const calls = stubFetch({ offsetMs: -500 });
+    const stored = await api.setSubtitleOffset(7, 3, -500);
+    expect(stored).toEqual({ offsetMs: -500 });
+    expect(calls[0].url).toBe('/api/subtitles/7/3/offset');
+    expect(calls[0].init?.method).toBe('PUT');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ offsetMs: -500 });
   });
 });
 
