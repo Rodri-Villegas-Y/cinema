@@ -1,0 +1,185 @@
+"""Worker entry point: `python -m cinema_worker`.
+
+The loop is deliberately boring:
+
+    claim → (idle: sleep `WORKER_POLL_SECONDS`) → run stages → post result
+
+Transient problems (backend not up yet, token file not created yet, a `401`
+after the backend rotated the token) back off exponentially up to 60 s and
+keep going. A job that fails is reported as `failed` and the loop continues.
+`SIGTERM`/`SIGINT` finish the job in flight and exit `0`.
+"""
+
+from __future__ import annotations
+
+import logging
+import signal
+import sys
+import threading
+from typing import Any, Mapping, Sequence
+
+from . import __version__
+from .client import WorkerClient, WorkerClientError
+from .config import Config, load_config
+from .pipeline import JobResult, Pipeline
+from .sidecar import SidecarStage
+
+#: First retry delay after a transient failure, doubling up to the cap.
+DEFAULT_BACKOFF_INITIAL = 1.0
+#: Never wait longer than this between attempts.
+DEFAULT_BACKOFF_MAX = 60.0
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+
+
+def configure_logging(level: int = logging.INFO) -> None:
+    """Structured, line-oriented logs on stdout (Docker collects them)."""
+    logging.basicConfig(
+        stream=sys.stdout,
+        level=level,
+        format=LOG_FORMAT,
+        datefmt="%Y-%m-%dT%H:%M:%S%z",
+    )
+
+
+def build_pipeline(config: Config, client: WorkerClient) -> Pipeline:
+    """T10 has one stage; T11–T14 append search / sync / translate / generate."""
+    return Pipeline(
+        [SidecarStage(config.library_dir, config.languages)],
+        languages=config.languages,
+        reporter=client.progress,
+    )
+
+
+def install_signal_handlers(stop: threading.Event) -> None:
+    """First SIGTERM/SIGINT stops the loop; the job in flight still finishes."""
+
+    def handler(signum, _frame):
+        logging.getLogger("cinema_worker").info(
+            "received signal=%s, finishing the current job then exiting", signum
+        )
+        stop.set()
+
+    for name in ("SIGTERM", "SIGINT"):
+        signum = getattr(signal, name, None)
+        if signum is None:
+            continue
+        try:
+            signal.signal(signum, handler)
+        except (ValueError, OSError):  # not the main thread (tests)
+            logging.getLogger("cinema_worker").debug(
+                "cannot install handler for %s in this thread", name
+            )
+
+
+def run_loop(
+    config: Config,
+    stop: threading.Event,
+    *,
+    client: WorkerClient | None = None,
+    pipeline: Pipeline | None = None,
+    backoff_initial: float = DEFAULT_BACKOFF_INITIAL,
+    backoff_max: float = DEFAULT_BACKOFF_MAX,
+    logger: logging.Logger | None = None,
+) -> None:
+    """Poll for jobs until `stop` is set. Never raises for a worker error."""
+    log = logger or logging.getLogger("cinema_worker")
+    client = client or WorkerClient(config, logger=log)
+    pipeline = pipeline or build_pipeline(config, client)
+
+    backoff = backoff_initial
+    while not stop.is_set():
+        try:
+            job = client.claim()
+        except WorkerClientError as exc:
+            log.warning("cannot claim a subtitle job (%s): %s", type(exc).__name__, exc)
+            if stop.wait(backoff):
+                break
+            backoff = min(backoff * 2, backoff_max)
+            continue
+
+        if backoff != backoff_initial:
+            backoff = backoff_initial
+
+        if job is None:
+            # Idle: nothing to do, wait for the next poll.
+            if stop.wait(config.poll_seconds):
+                break
+            continue
+
+        _process_job(job, client=client, pipeline=pipeline, logger=log)
+
+    log.info("subtitle worker stopped")
+
+
+def _process_job(
+    job: Mapping[str, Any],
+    *,
+    client: WorkerClient,
+    pipeline: Pipeline,
+    logger: logging.Logger,
+) -> None:
+    """Run one job and report its result, whatever happens inside."""
+    item_id = job.get("itemId")
+    logger.info(
+        "claimed job item_id=%s title=%r file_path=%r languages=%s",
+        item_id,
+        job.get("title"),
+        job.get("filePath"),
+        job.get("languages"),
+    )
+
+    try:
+        outcome = pipeline.run(job)
+    except Exception as exc:  # pragma: no cover - pipeline catches stage errors
+        logger.exception("unexpected pipeline error for item_id=%s", item_id)
+        outcome = JobResult("failed", (), f"unexpected error: {exc}")
+
+    logger.info(
+        "job finished item_id=%s state=%s tracks=%d",
+        item_id,
+        outcome.state,
+        len(outcome.tracks),
+    )
+    if not isinstance(item_id, int):
+        logger.error("job has no usable itemId: %r", job)
+        return
+
+    try:
+        client.result(
+            item_id,
+            state=outcome.state,
+            tracks=[track.to_payload() for track in outcome.tracks],
+            error=outcome.error,
+        )
+    except WorkerClientError as exc:
+        # The backend recycles a claim that is older than 30 minutes, so a
+        # lost result is retried later rather than crashing the worker.
+        logger.error("cannot report result for item_id=%s: %s", item_id, exc)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    configure_logging()
+    log = logging.getLogger("cinema_worker")
+    config = load_config()
+
+    stop = threading.Event()
+    install_signal_handlers(stop)
+
+    log.info(
+        "subtitle worker starting version=%s backend_url=%s library_dir=%s "
+        "languages=%s poll_seconds=%s token_source=%s",
+        __version__,
+        config.backend_url,
+        config.library_dir,
+        ",".join(config.languages),
+        config.poll_seconds,
+        config.token_source,
+    )
+
+    run_loop(config, stop, logger=log)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

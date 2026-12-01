@@ -1,9 +1,10 @@
 name: cinema
 
-# Phase 1 infrastructure services. The Cinema backend is in T3 and the
-# subtitle worker is added in T10. Only localhost ports are published here
-# for one-time setup; the backend becomes the only LAN-facing port — except
-# qBittorrent's peer port, which must stay reachable from the swarm.
+# Phase 1 infrastructure services. The Cinema backend talks to the Python
+# subtitle worker over an internal HTTP API (contract L22); the worker is
+# added in T10. Only localhost ports are published here for one-time setup;
+# the backend becomes the only LAN-facing port — except qBittorrent's peer
+# port, which must stay reachable from the swarm.
 #
 # NOTE: this base file runs qBittorrent DIRECTLY (no VPN). For torrent
 # anonymity, run with the VPN override:
@@ -97,7 +98,6 @@ services:
       - JELLYFIN_URL=${JELLYFIN_URL:-http://jellyfin:8096}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
       - JELLYFIN_TRANSCODE_PATH=${JELLYFIN_TRANSCODE_PATH:-/transcode}
-      - JELLYFIN_TRANSCODE_PATH=${JELLYFIN_TRANSCODE_PATH:-/transcode}
       - QBITTORRENT_URL=${QBITTORRENT_URL:-http://qbittorrent:8080}
       - QBITTORRENT_USERNAME=${QBITTORRENT_USERNAME:-admin}
       - QBITTORRENT_PASSWORD=${QBITTORRENT_PASSWORD:-}
@@ -127,11 +127,43 @@ services:
       start_period: 10s
     restart: unless-stopped
 
+  # Subtitle worker: Python, polls the backend's internal API for jobs (no
+  # shared database, no published port). It reads the video tree read-only in
+  # T10 and writes `.srt` files next to the media from T11 on, so the media
+  # mount is read-write on purpose.
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        - PUID=${PUID:-1000}
+        - PGID=${PGID:-1000}
+    container_name: cinema-worker
+    environment:
+      - BACKEND_URL=http://backend:8080
+      # Empty = the worker reads the token file the backend generates there.
+      - WORKER_TOKEN=${WORKER_TOKEN:-}
+      - WORKER_TOKEN_FILE=/data/worker.token
+      - SUBTITLE_LANGUAGES=${SUBTITLE_LANGUAGES:-es}
+      - WORKER_POLL_SECONDS=${WORKER_POLL_SECONDS:-10}
+      - LIBRARY_DIR=/library
+      - TZ=${TZ:-UTC}
+    volumes:
+      # Read-only: the token file is the backend's, the worker only reads it.
+      - ${DATA_ROOT:-./data}:/data:ro
+      # Same tree the backend sees as /library, so track paths match exactly.
+      - ${MEDIA_ROOT:-./data/library}:/library
+    depends_on:
+      - backend
+    # No ports: nothing outside the compose network talks to the worker.
+    restart: unless-stopped
+
 # Host path layout (MEDIA_ROOT is ONE filesystem so hardlinks work across it):
 #   torrents/     qBittorrent download target (backend: /library/torrents)
 #   media/        Jellyfin library root (backend: /library/media/movies/…)
 # DATA_ROOT keeps configuration and state only:
 #   cinema.db     backend database
+#   worker.token  backend↔worker shared secret (mode 600, read by the worker)
 #   gluetun/      VPN config/state (only when using docker-compose.vpn.yml)
 #   qbittorrent/  qBittorrent config
 #   prowlarr/     Prowlarr config
