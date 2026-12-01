@@ -177,3 +177,13 @@ commit for native review. Push / PR / merge are the user's decisions.
   tt0083658, 20 trackers, ~19 MB/s, `downloading` → `ready`, hardlinked to
   `X:\Cinema\media\movies\Blade Runner (1982) [tmdbid-78]\Blade Runner
   (1982).mp4` (no copy fallback). Playback pending Jellyfin setup.
+- **L18** — Live playback (Jellyfin 12.4.0). Jellyfin 12 accepts only the
+  `Authorization: MediaBrowser Token=` header (X-Emby-Token and `?api_key=`
+  → 401) (`58c2430`); PlaybackInfo needs a `UserId` (400 without) and
+  returns a direct-play source for compatible MP4, so the backend now sends
+  the admin UserId + EnableDirectPlay/DirectStream=false +
+  AllowVideo/AudioStreamCopy=true to always get HLS remux (`b28f2a4`).
+  Verified through the proxy: start 200, streamUrl without host/key, master
+  200 (avc1.640029 + mp4a, 1920×800, ~4.4 Mbps = source bitrate → stream
+  copy), variant 200 (no key leak), fMP4 segment 200 (512 KB). On-TV play
+  still to confirm by the user.
