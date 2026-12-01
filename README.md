@@ -5,7 +5,8 @@ watching movies via torrents — with automatic subtitle synchronization,
 translation and generation. Built to run on a home PC and be opened from a
 Smart TV's browser (no TV app installation).
 
-> **Status:** early development. Phase 1 (movies, web client) is in progress.
+> **Status:** Phase 1 (movies, web client) is feature-complete; the final
+> on-TV acceptance run is in `docs/INSTALL.md` §10.
 > See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
 > [`odd/tasks/cinema-phase1.md`](odd/tasks/cinema-phase1.md).
 
@@ -21,9 +22,9 @@ networks entirely — use at your own risk.
 
 - **Catalog** from TMDB: new digital releases, genres, origin country (e.g.
   Korean thriller), search — a "what exists" browse experience.
-- **On-demand download** through qBittorrent, with a VPN kill-switch by
-  default. Torrent availability is checked per item, never for whole lists
-  (indexers rate-limit).
+- **On-demand download** through qBittorrent, with an optional VPN
+  kill-switch (gluetun override). Torrent availability is checked per item,
+  never for whole lists (indexers rate-limit).
 - **Quality profiles** (Auto / Max / Minimal / Manual) that pick the right
   release for your hardware: codec, resolution, audio, size and seeders.
 - **Playback** through Jellyfin, which remuxes or transcodes to HLS based on
@@ -46,7 +47,7 @@ TV browser ──HTTP──▶ Cinema Backend ──▶ Jellyfin (playback)
 ```
 
 Only the backend port is published to the LAN. Torrent traffic leaves only
-through the VPN tunnel (gluetun kill-switch).
+through the VPN tunnel when you run the VPN override.
 
 ## Tech stack
 
@@ -64,30 +65,31 @@ backend/   Node orchestrator (catalog, download, import, playback proxy, subs)
 web/       React SPA (pointer-first UI for TV remotes)
 worker/    Python subtitle pipeline
 shared/    API types shared between backend and web
-docs/      ARCHITECTURE.md (source of truth for the design)
+docs/      ARCHITECTURE.md (design), INSTALL.md (install + operations guide)
 odd/       task plan and log
-tools/     dev tools (tv-probe: Smart TV browser capability probe)
+tools/     lan-proxy (Windows LAN access), windows/ service installer, tv-probe
 ```
 
 ## Getting started
 
-> Full install guide lands with `T16`. Until then, this is the short path.
+Full guide: **[`docs/INSTALL.md`](docs/INSTALL.md)** (Linux, Windows + Docker
+Desktop, VPN, GPU/CPU tiers, opening it on the TV, acceptance checklist).
 
-1. `cp env.example .env` and fill in the values (TMDB key, VPN credentials,
-   etc.). See `env.example` for every variable and where to get it.
-2. `docker compose up` — brings up gluetun, qBittorrent, Prowlarr, Jellyfin,
-   the subtitle worker and the Cinema backend.
-3. Open `http://<your-server-ip>:8082` in the TV's browser (the port is
-   `APP_PORT` in your env file; 8080 is already used by other services).
+```bash
+cp env.example .env          # set ADMIN_PASSWORD, TMDB_API_KEY, MEDIA_ROOT
+docker compose up -d --build
+# one-time: Jellyfin library + API key, Prowlarr indexers, qBittorrent password
+# with the VPN kill-switch:
+docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+```
 
-Requirements: Docker with Docker Compose, a free TMDB API key, and a VPN
-subscription (recommended). A GPU is optional — the stack degrades to
-CPU-only automatically (see the hardware capability tiers in
-`docs/ARCHITECTURE.md`).
+Open `http://<your-server-ip>:8082` in the TV's browser (`APP_PORT`). On
+Windows + Docker Desktop the port may answer only on localhost — the guide
+explains `tools/lan-proxy.mjs` and how to run it automatically.
 
-> **Windows/WSL2 note:** keep `DATA_DIR` inside the WSL2 filesystem, not on a
-> bind-mounted `C:\` path — large-file I/O is slow there, file-change events
-> do not propagate, and hardlinks fail across mounts.
+Requirements: Docker Compose v2.24+, a free TMDB API key, and a VPN
+subscription (recommended). A GPU is optional — the stack runs CPU-only (see
+the hardware capability tiers in `docs/ARCHITECTURE.md`).
 
 ## Attribution
 

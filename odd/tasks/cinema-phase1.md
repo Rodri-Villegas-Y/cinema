@@ -67,7 +67,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | done | `d7a6aba`, `a76acea`, `7fa2e4a`, `c2d350c` |
 | T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | done | `7ca4e5d`, `81eef6e`, `9faa576`, `ea57a02`, `f418abe` |
-| T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
+| T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier, **LAN access on Windows + Docker Desktop: why published ports answer only on localhost, `tools/lan-proxy.mjs`, running it as an automatic service (Scheduled Task at logon or NSSM) and the firewall rule for its port — user request L35**), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | partial — docs/installer done; on-TV acceptance + live VPN kill-switch test owed by user | (this commit) |
 
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
@@ -798,3 +798,20 @@ commit for native review. Push / PR / merge are the user's decisions.
   decision (2026-12-01): the operation is inherently non-atomic across three
   systems and the validator does not converge. Delivery remains the user's
   decision under ordinary policy.
+- **L47** — T16 executed (docs only, no source change). New
+  `docs/INSTALL.md` (requirements, config, first run, VPN, CPU/GPU tiers,
+  LAN access, operations, acceptance checklist, troubleshooting) and
+  `tools/windows/install-lan-proxy.ps1` (Scheduled Task at logon + restart on
+  failure + Private/Domain firewall rule, `-Uninstall`; NSSM alternative in
+  the guide). README "Getting started" now points to the guide. **Docs fixed
+  to match reality:** the base compose runs qBittorrent WITHOUT a VPN (the
+  kill-switch is the `docker-compose.vpn.yml` override, which needs Compose
+  v2.24+ for `!reset`); README/env.example had claimed gluetun by default, and
+  the README's "keep data inside WSL2" note contradicted the tested setup
+  (hardlinks verified on a Windows `X:` bind mount, L17). Verified:
+  `docker compose config` for base, +vpn and +vpn+gpu; the PowerShell script
+  parses (not executed: it needs admin and changes the firewall). **Owed by
+  the user (cannot be done from here):** the acceptance checklist
+  (`docs/INSTALL.md` §10) on the Samsung TV, the live VPN kill-switch test
+  (needs VPN credentials, deferred since L8), running the installer script,
+  and the image build of the worker with faster-whisper (T14).
