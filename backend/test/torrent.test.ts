@@ -34,6 +34,14 @@ function loginOk(sid = 'sess-1'): Response {
   });
 }
 
+function loginOkV5(sid = 'v5-sess-1'): Response {
+  // 204 must have a null body.
+  return new Response(null, {
+    status: 204,
+    headers: { 'set-cookie': `QBT_SID_8080=${sid}; HttpOnly; Path=/` },
+  });
+}
+
 function asForm(body: unknown): URLSearchParams {
   return body instanceof URLSearchParams
     ? body
@@ -108,6 +116,21 @@ describe('qBittorrent client auth', () => {
     );
     expect(infoCalls).toHaveLength(2);
     expect(infoCalls[0].headers.cookie).toBe('SID=sess-1');
+  });
+
+  it('accepts qBittorrent 5.x login (204 + QBT_SID_<port> cookie)', async () => {
+    const { calls, fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOkV5();
+      return json([], { status: 200 });
+    });
+    const c = client(fetchImpl);
+    await c.info();
+
+    const infoCalls = calls.filter(
+      (call) => call.url.pathname === '/api/v2/torrents/info',
+    );
+    expect(infoCalls).toHaveLength(1);
+    expect(infoCalls[0].headers.cookie).toBe('QBT_SID_8080=v5-sess-1');
   });
 
   it('re-logs in and retries once after a 403', async () => {

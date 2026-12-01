@@ -83,11 +83,18 @@ function hashFromMagnet(source: string | undefined): string | null {
   return match ? match[1].toLowerCase() : null;
 }
 
-function sessionId(res: Response): string | null {
+interface SessionCookie {
+  name: string;
+  value: string;
+}
+
+function parseSessionCookie(res: Response): SessionCookie | null {
   const header = res.headers.get('set-cookie');
   if (!header) return null;
-  const match = /(?:^|[,\s])SID=([^;,\s]+)/.exec(header);
-  return match ? match[1] : null;
+  // qBittorrent 5.x sets `QBT_SID_<port>=...`; 4.x set `SID=...`. Capture
+  // whatever name the server uses.
+  const match = /^\s*([^=;\s]+)=([^;]*)/.exec(header);
+  return match ? { name: match[1], value: match[2] } : null;
 }
 
 function joinHashes(hashes: string | string[]): string {
@@ -109,23 +116,28 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
   const doFetch: TorrentFetch =
     options.fetch ?? ((url, init) => globalThis.fetch(url, init));
 
-  let sid: string | null = null;
+  let sessionCookie: SessionCookie | null = null;
   let loggedIn = false;
 
   async function login(): Promise<void> {
     const res = await doFetch(`${baseUrl}/api/v2/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        referer: baseUrl,
+      },
       body: new URLSearchParams({ username, password }),
     });
     const body = (await res.text()).trim();
-    if (res.status !== 200 || body !== 'Ok.') {
+    // qBittorrent 4.x replies 200 "Ok."; 5.x replies 204 No Content.
+    const ok = res.status === 204 || (res.status === 200 && body === 'Ok.');
+    if (!ok) {
       throw new QbtError(
         `qBittorrent login failed (${res.status})`,
         res.status,
       );
     }
-    sid = sessionId(res);
+    sessionCookie = parseSessionCookie(res);
     loggedIn = true;
   }
 
@@ -133,7 +145,10 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
     const headers: Record<string, string> = {
       ...((init?.headers ?? {}) as Record<string, string>),
     };
-    if (sid) headers.cookie = `SID=${sid}`;
+    headers.referer = baseUrl;
+    if (sessionCookie) {
+      headers.cookie = `${sessionCookie.name}=${sessionCookie.value}`;
+    }
     return { ...init, headers };
   }
 
@@ -143,7 +158,7 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
     if (res.status === 403) {
       // Session expired or qBittorrent restarted: log in once and retry.
       loggedIn = false;
-      sid = null;
+      sessionCookie = null;
       await login();
       res = await doFetch(`${baseUrl}${path}`, requestInit(init));
     }
