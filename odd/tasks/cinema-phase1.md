@@ -63,7 +63,7 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T12 | Sync & validate: alass → ffsubsync fallback; own VAD speech-overlap score; threshold reject → next candidate | S5 | worker candidate (parallel with T11) | none | pending | — |
 | T13 | Translation: pluggable engine, local free default (NLLB or Ollama), optional external API; batched context-aware cue translation preserving timings | S5 | inline | none | pending | — |
 | T14 | Generation: faster-whisper with VAD, model chosen by capability (`large-v3` int8 on ≥6 GB VRAM), source-language transcription → translate; "auto-generated" flag; GPU yield while a transcode session is active | S5, S8 | inline | item 4 | pending | — |
-| T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | in progress | — |
+| T15a | Torrent retention, configurable in `.env` (user decision L29): `TORRENT_AFTER_IMPORT=keep|ratio|remove`, `TORRENT_SEED_RATIO`, `TORRENT_SEED_MAX_HOURS`, `TORRENT_RETENTION_DRY_RUN`; periodic sweep purges finished torrents of `ready` items (media file verified first) | S3, S8 | worker (context backstop) | item 1 (deletes files: guarded + dry-run) | done | `42f87e7` |
 | T15 | Storage service + settings UI: disk usage, minimum free space guard, delete item (media + subtitles + torrent), quality profile and subtitle language settings, capability tier display/override | S6, S8 | inline | item 1 | pending | — |
 | T16 | Release readiness: install guide (Linux reference, Windows WSL2 caveats, CPU-only tier), end-to-end acceptance on the TV with the S2/S3 flow (Korean thriller → request → download → subtitles → play) | S1–S8 | inline | none | pending | — |
 
@@ -436,3 +436,15 @@ commit for native review. Push / PR / merge are the user's decisions.
   the media path is inside the torrent's download path; one item failing
   never aborts the sweep. Removing the torrent frees no disk space (same
   data) — it only stops sharing.
+- **L30** — T15a executed (`42f87e7`, worker): 300 backend tests (+26),
+  tsc, compose valid. **Live, dry run only:** with `remove`+dry-run the
+  backend logged `would purge` for all 4 seeding torrents (Street Fighter
+  ratio 0.13/7.3 h, Blade Runner 0.06/7.2 h, The Eyes 0.00/1.6 h, Breeder
+  0.01/0.5 h) and deleted nothing (torrents/ still 4 folders, media files
+  unchanged). The REAL purge (qBittorrent delete with files over the Docker
+  Desktop X: bind mount, media hardlink surviving) is covered only by unit
+  tests: it deletes the user's seeds, so it waits for the user to switch
+  `TORRENT_AFTER_IMPORT=remove` in `.env`. Gotchas: env vars exported in the
+  WSL shell do NOT reach `cmd.exe`/docker — use `cmd.exe /c "set X=1&& docker
+  compose …"`. The default mode is now `ratio` (1.0 / 48 h) and is ACTIVE
+  on the running stack (before: seed forever).
