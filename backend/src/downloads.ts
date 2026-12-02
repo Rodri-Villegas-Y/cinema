@@ -28,7 +28,7 @@ import {
 } from './quality.js';
 import { parseRelease } from './release.js';
 import { classifyFiles, type TorrentFile } from './safety.js';
-import { QbtError, type TorrentClient } from './torrent.js';
+import { QbtError, type QbtTorrentInfo, type TorrentClient } from './torrent.js';
 import type { Events } from './events.js';
 
 const CATEGORY = 'movies';
@@ -82,6 +82,29 @@ export interface DownloadEvent {
 
 export type Broadcast = (event: DownloadEvent) => void;
 
+/**
+ * Latest download measurement of one item (S2).
+ *
+ * It lives **in memory only**: it is ephemeral polling data (a restart
+ * re-polls qBittorrent within seconds), no screen reads it once the download
+ * ends, and writing it to SQLite every poll tick would mean one write per
+ * item every 5 s for a value that is never historical. `GET
+ * /api/library/items` joins it into the item payload so the progress bar does
+ * not depend on the WebSocket channel.
+ */
+export interface ItemProgress {
+  /** 0..1. */
+  fraction: number;
+  downloadedBytes: number;
+  /** 0 when qBittorrent does not know the size yet (still fetching metadata). */
+  totalBytes: number;
+  /** Seconds; `null` while qBittorrent has no estimate. */
+  etaSeconds: number | null;
+}
+
+/** qBittorrent reports "infinite" eta as this many seconds. */
+const QBT_INFINITE_ETA = 8_640_000;
+
 /** Subset of `fetch` needed to resolve a Prowlarr proxy url. */
 export type DownloadsFetch = (
   url: string,
@@ -130,6 +153,8 @@ export interface DownloadsOptions {
 export interface Downloads {
   startDownload(itemId: number): Promise<void>;
   pollDownloads(): Promise<void>;
+  /** Latest measurement of a downloading item, `null` when there is none. */
+  progressFor(itemId: number): ItemProgress | null;
 }
 
 type Failure = 'unsafe' | 'metadata_timeout' | 'stalled';
@@ -260,6 +285,31 @@ export function createDownloads(options: DownloadsOptions): Downloads {
   /** Live sessions by item id (attempt budget, tried hashes, stall clock). */
   const sessions = new Map<number, Session>();
 
+  /** Latest measurement per item, read by the library route (S2). */
+  const progress = new Map<number, ItemProgress>();
+
+  /** A download that ended (or restarted) must not keep a stale bar (S2). */
+  function clearProgress(itemId: number): void {
+    progress.delete(itemId);
+  }
+
+  /** qBittorrent's measurement, normalised for the UI. */
+  function measure(fraction: number, info: QbtTorrentInfo): ItemProgress {
+    const totalBytes =
+      info.size > 0 ? info.size : info.completed + info.amount_left;
+    // `completed` is the honest number; an older/queued torrent may report 0
+    // while progress already moved, so the fraction is the fallback.
+    const downloadedBytes =
+      info.completed > 0
+        ? info.completed
+        : Math.round(fraction * totalBytes);
+    const etaSeconds =
+      info.eta > 0 && info.eta < QBT_INFINITE_ETA
+        ? Math.round(info.eta)
+        : null;
+    return { fraction, downloadedBytes, totalBytes, etaSeconds };
+  }
+
   function report(error: unknown): void {
     onError?.(error);
   }
@@ -312,6 +362,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
     library.update(itemId, { mediaState: state, error });
     sessions.delete(itemId);
+    clearProgress(itemId);
 
     // T17: the terminal line says what the state alone cannot. A run that
     // only rejected releases already logged each rejection.
@@ -585,14 +636,15 @@ export function createDownloads(options: DownloadsOptions): Downloads {
   async function stall(
     item: LibraryItem,
     session: Session,
-    progress: number,
+    fraction: number,
     reason: string,
   ): Promise<void> {
     const hash = session.hash ?? item.selectedInfoHash;
-    if (hash) await removeTorrent(hash, progress <= 0);
+    if (hash) await removeTorrent(hash, fraction <= 0);
     session.hash = null;
     session.failure = 'stalled';
     session.zeroSince = null;
+    clearProgress(item.id);
     events?.add(item.id, 'download', `Download stalled: ${reason}`, 'warn');
     library.update(item.id, { mediaState: 'searching' });
     try {
@@ -611,6 +663,8 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     const item = library.get(itemId);
     if (!item || item.mediaState !== 'searching') return;
 
+    // A new attempt starts from zero: the previous bar is history (S2).
+    clearProgress(itemId);
     const session: Session = {
       attempts: 0,
       tried: new Set(),
@@ -626,6 +680,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       await runAttempts(itemId, session);
     } catch (error) {
       sessions.delete(itemId);
+      clearProgress(itemId);
       library.update(itemId, {
         mediaState: 'failed',
         error: errorCode(error),
@@ -656,15 +711,18 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       const info = byHash.get(hash.toLowerCase());
       if (!info) continue;
 
-      const progress = Math.max(0, Math.min(1, info.progress));
+      const fraction = Math.max(0, Math.min(1, info.progress));
       broadcast?.({
         type: 'item.progress',
         itemId: item.id,
-        progress,
+        progress: fraction,
         state: info.state,
       });
+      // The same measurement, kept readable over REST so a 5 s poll of the
+      // library is enough to draw the bar (S2).
+      progress.set(item.id, measure(fraction, info));
 
-      if (progress >= 1 || COMPLETE_STATES.has(info.state)) {
+      if (fraction >= 1 || COMPLETE_STATES.has(info.state)) {
         const qbtPath = info.content_path || info.save_path || null;
         library.update(item.id, {
           mediaState: 'importing',
@@ -675,6 +733,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         });
         events?.add(item.id, 'download', 'Download complete');
         sessions.delete(item.id);
+        clearProgress(item.id);
         continue;
       }
 
@@ -682,7 +741,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
       // T17: a milestone is logged once per session, so a long download
       // reads as steady progress instead of five seconds of silence.
-      const percent = Math.floor(progress * 100);
+      const percent = Math.floor(fraction * 100);
       for (const milestone of PROGRESS_MILESTONES) {
         if (percent < milestone || session.milestones.has(milestone)) continue;
         session.milestones.add(milestone);
@@ -700,17 +759,17 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       }
 
       if (info.state === 'stalledDL') {
-        await stall(item, session, progress, 'no peers sending data');
+        await stall(item, session, fraction, 'no peers sending data');
         continue;
       }
 
-      if (progress <= 0) {
+      if (fraction <= 0) {
         if (session.zeroSince === null) session.zeroSince = now();
         else if (now() - session.zeroSince >= stallTimeoutMs) {
           await stall(
             item,
             session,
-            progress,
+            fraction,
             `no data received in ${Math.round(stallTimeoutMs / 1000)} s`,
           );
           continue;
@@ -721,5 +780,9 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
-  return { startDownload, pollDownloads };
+  return {
+    startDownload,
+    pollDownloads,
+    progressFor: (itemId) => progress.get(itemId) ?? null,
+  };
 }

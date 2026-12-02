@@ -24,6 +24,7 @@ import { navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
+import { DownloadProgressBar } from '../components/DownloadProgress';
 import { MainCast } from '../components/MainCast';
 import { Synopsis } from '../components/Synopsis';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
@@ -167,11 +168,16 @@ function MovieDetail({
           {hint.text}
         </p>
         {tracked && (
-          <p className="hint hint--muted" role="status">
-            In library — {mediaStateLabel(tracked.mediaState)}
-            {tracked.error ? ` — ${errorLabel(tracked.error)}` : ''} ·{' '}
-            {subtitleStateLabel(tracked.subtitleState)}
-          </p>
+          <div className="detail__tracked" role="status">
+            <p className="hint hint--muted">
+              In library — {mediaStateLabel(tracked.mediaState)}
+              {tracked.error ? ` — ${errorLabel(tracked.error)}` : ''} ·{' '}
+              {subtitleStateLabel(tracked.subtitleState)}
+            </p>
+            {tracked.progress && (
+              <DownloadProgressBar progress={tracked.progress} />
+            )}
+          </div>
         )}
 
         <div className="detail__actions">
@@ -240,7 +246,11 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   // Bumping the version re-runs the library request, which is how the screen
   // picks up the subtitle state the retry just changed.
   const [libraryVersion, setLibraryVersion] = useState(0);
-  const live = useLiveVersion(['item.changed', 'item.subtitles']);
+  const live = useLiveVersion([
+    'item.changed',
+    'item.subtitles',
+    'item.progress',
+  ]);
   const libraryState = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
     `library:items:${libraryVersion}`,

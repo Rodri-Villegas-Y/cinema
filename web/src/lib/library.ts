@@ -6,7 +6,12 @@
  * subtitle job is doing (see docs/ARCHITECTURE.md).
  */
 
-import type { LibraryItem, MediaState, SubtitleState } from './api';
+import type {
+  DownloadProgress,
+  LibraryItem,
+  MediaState,
+  SubtitleState,
+} from './api';
 import { movieHref } from './routes';
 
 const MEDIA_STATE_LABELS: Record<MediaState, string> = {
@@ -39,6 +44,151 @@ export function mediaStateLabel(state: MediaState): string {
 
 export function subtitleStateLabel(state: SubtitleState): string {
   return SUBTITLE_STATE_LABELS[state] ?? state;
+}
+
+/**
+ * How a pill looks: colour is never the only signal (S3), so every badge also
+ * carries a text label and an icon.
+ */
+export type BadgeTone = 'ready' | 'busy' | 'warn' | 'error' | 'muted';
+
+/** One status pill of a library card (S3: media and subtitles are separate). */
+export interface StateBadge {
+  /** Which state machine the pill reports. */
+  kind: 'media' | 'subtitles';
+  label: string;
+  /** Short glyph rendered inside the pill. */
+  icon: string;
+  tone: BadgeTone;
+}
+
+const MEDIA_STATE_TONES: Record<MediaState, BadgeTone> = {
+  requested: 'busy',
+  searching: 'busy',
+  downloading: 'busy',
+  importing: 'busy',
+  ready: 'ready',
+  'no-torrent-found': 'warn',
+  stalled: 'warn',
+  rejected: 'error',
+  failed: 'error',
+};
+
+const MEDIA_STATE_ICONS: Record<MediaState, string> = {
+  requested: '…',
+  searching: '…',
+  downloading: '↓',
+  importing: '⇩',
+  ready: '▶',
+  'no-torrent-found': '⚠',
+  stalled: '⚠',
+  rejected: '⊘',
+  failed: '✕',
+};
+
+const SUBTITLE_STATE_TONES: Record<SubtitleState, BadgeTone> = {
+  pending: 'busy',
+  searching: 'busy',
+  syncing: 'busy',
+  translating: 'busy',
+  generating: 'busy',
+  ready: 'ready',
+  none: 'muted',
+  failed: 'error',
+};
+
+const SUBTITLE_STATE_ICONS: Record<SubtitleState, string> = {
+  pending: 'CC',
+  searching: 'CC',
+  syncing: 'CC',
+  translating: 'CC',
+  generating: '✦',
+  ready: 'CC',
+  none: 'CC',
+  failed: '✕',
+};
+
+/** Media pill of an item: label + icon + tone, never colour alone (S3). */
+export function mediaBadge(state: MediaState): StateBadge {
+  return {
+    kind: 'media',
+    label: mediaStateLabel(state),
+    icon: MEDIA_STATE_ICONS[state] ?? '·',
+    tone: MEDIA_STATE_TONES[state] ?? 'muted',
+  };
+}
+
+/** Subtitle pill of an item: the second, independent pill of the card (S3). */
+export function subtitleBadge(state: SubtitleState): StateBadge {
+  return {
+    kind: 'subtitles',
+    label: subtitleStateLabel(state),
+    icon: SUBTITLE_STATE_ICONS[state] ?? '·',
+    tone: SUBTITLE_STATE_TONES[state] ?? 'muted',
+  };
+}
+
+const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+/** The unit a byte count reads best in (binary, like qBittorrent counts). */
+function unitIndex(bytes: number): number {
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < SIZE_UNITS.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return index;
+}
+
+function decimals(index: number): number {
+  // Raw bytes are counted, everything else gets one decimal.
+  return index === 0 ? 0 : 1;
+}
+
+function inUnit(bytes: number, index: number): string {
+  return (bytes / 1024 ** index).toFixed(decimals(index));
+}
+
+/** `1.4 GB`: binary units, since qBittorrent counts in 1024s (S2). */
+export function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const index = unitIndex(bytes);
+  return `${inUnit(bytes, index)} ${SIZE_UNITS[index]}`;
+}
+
+/** Percent 0..100, rounded for display (S2). */
+export function progressPercent(progress: DownloadProgress): number {
+  if (!Number.isFinite(progress.fraction)) return 0;
+  return Math.max(0, Math.min(100, Math.round(progress.fraction * 100)));
+}
+
+/** `62% · 1.4 of 2.3 GB` — or just the percent while the size is unknown. */
+export function progressLabel(progress: DownloadProgress): string {
+  const percent = progressPercent(progress);
+  const { downloadedBytes, totalBytes } = progress;
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+    return downloadedBytes > 0
+      ? `${percent}% · ${formatSize(downloadedBytes)}`
+      : `${percent}%`;
+  }
+  // One unit for both numbers: `1.4 of 2.3 GB`, not `1.4 GB of 2.3 GB`.
+  const index = unitIndex(totalBytes);
+  return (
+    `${percent}% · ${inUnit(downloadedBytes, index)} of ` +
+    `${inUnit(totalBytes, index)} ${SIZE_UNITS[index]}`
+  );
+}
+
+/** `~6 min left`; `null` when qBittorrent has no estimate (S2). */
+export function etaLabel(seconds: number | null | undefined): string | null {
+  if (seconds === null || seconds === undefined) return null;
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes < 60) return `~${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest === 0 ? `~${hours} h left` : `~${hours} h ${rest} min left`;
 }
 
 /** Playable now: only the media state decides, subtitles never block. */

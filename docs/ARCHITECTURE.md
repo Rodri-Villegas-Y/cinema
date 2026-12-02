@@ -135,7 +135,25 @@ Screens:
     (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
     (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
 - **Library** — items with independent media and subtitle status, play
-  button as soon as the media is ready.
+  button as soon as the media is ready. Each card shows the movie's TMDB
+  poster (S5) with a text placeholder when TMDB has none, and the two state
+  machines as **separate pills** — media (`Ready`, `Downloading`, `Download
+  stalled`, `No release found`…) and subtitles (`Subtitles ready`,
+  `Generating subtitles`…) — each with an icon, so a state is never conveyed
+  by colour alone (S3). A downloading item also shows a progress bar with
+  percent, downloaded/total size and the time left when qBittorrent knows it
+  (S2).
+  - `GET /api/library/items` → `{ items }`, each item carrying the stored
+    fields plus `posterPath` (the TMDB `poster_path`, persisted at request
+    time; items created before that column are backfilled lazily on this
+    list, best effort — a TMDB failure only leaves the placeholder) and
+    `progress: { fraction, downloadedBytes, totalBytes, etaSeconds } | null`,
+    which is only non-null while the media state is `downloading`.
+  - The progress snapshot is **in memory** in the download orchestrator: it
+    is ephemeral polling data, no screen reads it after the download ends,
+    and a DB write per poll tick would buy nothing. It is the same
+    measurement the `/ws` `item.progress` event carries, so the 5 s library
+    poll draws the bar even when the WebSocket channel misses events.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
   stream proxied by the backend; subtitle tracks loaded as WebVTT from the
   backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
@@ -167,7 +185,8 @@ The orchestrator and the **only** component the client talks to.
     archives. New releases attract fakes.
   - **stall handling:** no progress / no seeders within a timeout → try the
     next candidate (bounded), then `stalled`.
-  - progress events to the frontend over WebSocket.
+  - progress is broadcast to the frontend over the WebSocket channel and
+    kept as the latest per-item snapshot the library API serves (S2).
 - **Import service** — on completion: pick the main video (largest video
   file, ignore `sample`, extras), **hardlink** it into
   `media/movies/<Title> (<Year>) [tmdbid-<id>]/<Title> (<Year>).<ext>`

@@ -49,6 +49,9 @@ function defaultInfo(hash: string): QbtTorrentInfo {
     state: 'pausedDL',
     progress: 0,
     size: 4 * GB,
+    completed: 0,
+    amount_left: 4 * GB,
+    eta: 0,
     save_path: SAVE_PATH,
     content_path: `${SAVE_PATH}/The.Matrix.1999.1080p`,
     category: 'movies',
@@ -547,6 +550,92 @@ describe('pollDownloads', () => {
     await downloads.pollDownloads();
 
     expect(library.get(item.id)?.mediaState).toBe('importing');
+  });
+});
+
+describe('download progress snapshot (S2)', () => {
+  const SIZE = 2_300_000_000;
+  const DONE = 1_400_000_000;
+
+  it('keeps the latest measurement readable over REST', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      state: 'downloading',
+      progress: 0.62,
+      size: SIZE,
+      completed: DONE,
+      amount_left: SIZE - DONE,
+      eta: 360,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(downloads.progressFor(item.id)).toEqual({
+      fraction: 0.62,
+      downloadedBytes: DONE,
+      totalBytes: SIZE,
+      etaSeconds: 360,
+    });
+  });
+
+  it('derives the downloaded bytes when qBittorrent reports none', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      state: 'downloading',
+      progress: 0.5,
+      size: 1000,
+      completed: 0,
+      amount_left: 0,
+      eta: 0,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(downloads.progressFor(item.id)).toEqual({
+      fraction: 0.5,
+      downloadedBytes: 500,
+      totalBytes: 1000,
+      etaSeconds: null,
+    });
+  });
+
+  it('treats qBittorrent\'s infinity eta as an unknown estimate', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      state: 'downloading',
+      progress: 0.1,
+      eta: 8640000,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(downloads.progressFor(item.id)?.etaSeconds).toBeNull();
+  });
+
+  it('has no snapshot for an item it never polled', () => {
+    expect(downloads.progressFor(4242)).toBeNull();
+  });
+
+  it('drops the snapshot once the download completes', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      state: 'uploading',
+      progress: 1,
+      content_path: `${SAVE_PATH}/movie.mkv`,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(downloads.progressFor(item.id)).toBeNull();
+  });
+
+  it('drops the snapshot when the download stalls', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'stalledDL', progress: 0.3 });
+
+    await downloads.pollDownloads();
+
+    expect(downloads.progressFor(item.id)).toBeNull();
   });
 });
 

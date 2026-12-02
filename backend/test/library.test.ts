@@ -6,7 +6,7 @@ import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createTmdb, type FetchLike } from '../src/tmdb.js';
 import { createIndexer, type IndexerFetch } from '../src/indexer.js';
-import type { Downloads } from '../src/downloads.js';
+import type { Downloads, ItemProgress } from '../src/downloads.js';
 import { createEvents, type Events } from '../src/events.js';
 import type { Storage } from '../src/storage.js';
 
@@ -123,6 +123,7 @@ let calls: URL[];
 let headers: Record<string, string>[];
 let respond: Responder;
 let downloadsStarted: number[];
+let itemProgress: Map<number, ItemProgress>;
 let itemEvents: Events;
 let hasSpace: boolean;
 let app: ReturnType<typeof buildApp>;
@@ -134,6 +135,7 @@ async function buildTestApp(): Promise<void> {
   headers = [];
   respond = defaultResponder;
   downloadsStarted = [];
+  itemProgress = new Map();
   hasSpace = true;
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
@@ -182,6 +184,7 @@ async function buildTestApp(): Promise<void> {
         downloadsStarted.push(itemId);
       },
       pollDownloads: async () => {},
+      progressFor: (itemId: number) => itemProgress.get(itemId) ?? null,
     } satisfies Downloads,
   });
   await app.ready();
@@ -244,7 +247,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
     ]);
 
     fresh
@@ -263,6 +266,7 @@ describe('items migration', () => {
       selected_title: null,
       download_path: null,
       subtitle_retry_at: null,
+      poster_path: null,
     });
 
     fresh.close();
@@ -656,5 +660,147 @@ describe('item events (T17)', () => {
       expect(message).not.toContain(TMDB_KEY);
       expect(message).not.toContain('http');
     }
+  });
+});
+
+describe('library posters (S5)', () => {
+  /** An item stored before the `poster_path` migration: no poster at all. */
+  function legacyItem(tmdbId = 603): number {
+    const result = db
+      .prepare(
+        'INSERT INTO items (tmdb_id, title, year, media_state, ' +
+          'subtitle_state, created_at, updated_at) ' +
+          "VALUES (?, 'The Matrix', 1999, 'ready', 'ready', 0, 0)",
+      )
+      .run(tmdbId);
+    return Number(result.lastInsertRowid);
+  }
+
+  function storedPoster(itemId: number): string | null {
+    const row = db
+      .prepare('SELECT poster_path FROM items WHERE id = ?')
+      .get(itemId) as { poster_path: string | null } | undefined;
+    return row?.poster_path ?? null;
+  }
+
+  it('stores the TMDB poster when the movie is requested', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.posterPath).toBe('/matrix.jpg');
+
+    const stored = db
+      .prepare('SELECT poster_path FROM items WHERE tmdb_id = ?')
+      .all(603);
+    expect(stored).toEqual([{ poster_path: '/matrix.jpg' }]);
+  });
+
+  it('lists the poster of every item', async () => {
+    await authedPost('/api/library/request', { tmdbId: 603 });
+
+    const res = await authedGet('/api/library/items');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].posterPath).toBe('/matrix.jpg');
+  });
+
+  it('backfills a legacy item without a poster from TMDB', async () => {
+    const itemId = legacyItem();
+    expect(storedPoster(itemId)).toBeNull();
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].posterPath).toBe('/matrix.jpg');
+    // Persisted: the next list does not need another upstream call.
+    expect(storedPoster(itemId)).toBe('/matrix.jpg');
+
+    const callsAfterFirst = calls.length;
+    await authedGet('/api/library/items');
+    expect(calls.length).toBe(callsAfterFirst);
+  });
+
+  it('still lists the library when a backfill lookup fails', async () => {
+    legacyItem();
+    respond = (url) =>
+      url.pathname === '/3/movie/603'
+        ? { status: 500, body: { status_message: 'boom' } }
+        : defaultResponder(url);
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items).toHaveLength(1);
+    expect(res.json().items[0]).toMatchObject({
+      tmdbId: 603,
+      title: 'The Matrix',
+      posterPath: null,
+    });
+  });
+});
+
+describe('download progress over REST (S2)', () => {
+  type ItemPayload = Record<string, unknown>;
+
+  function items(response: {
+    json: () => { items: ItemPayload[] };
+  }): ItemPayload[] {
+    return response.json().items;
+  }
+
+  it('exposes the latest progress of a downloading item', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id;
+    createLibrary(db).update(itemId, { mediaState: 'downloading' });
+    itemProgress.set(itemId, {
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(items(res)[0].progress).toEqual({
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+  });
+
+  it('reports null progress for items that are not downloading', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id;
+    itemProgress.set(itemId, {
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+
+    // The request left the item in `searching`.
+    const searching = await authedGet('/api/library/items');
+    expect(items(searching)[0].progress).toBeNull();
+
+    createLibrary(db).update(itemId, { mediaState: 'ready' });
+    const ready = await authedGet('/api/library/items');
+    expect(items(ready)[0].progress).toBeNull();
+  });
+
+  it('reports null progress when the downloader has no measurement yet', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    createLibrary(db).update(first.json().item.id, {
+      mediaState: 'downloading',
+    });
+
+    const res = await authedGet('/api/library/items');
+
+    expect(items(res)[0].progress).toBeNull();
+  });
+
+  it('never sends a magnet url with the item payload', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    const payload = JSON.stringify(res.json());
+    expect(payload).not.toContain('magnet:');
   });
 });

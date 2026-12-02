@@ -52,6 +52,16 @@ networks entirely — use at your own risk.
 - **Minimum free space guard**: new downloads are refused when the disk is
   nearly full.
 
+**Library** (`/library`)
+- Each card shows the movie's **poster** (stored from TMDB when the movie is
+  requested) with a placeholder when there is none.
+- The media and subtitle states are **separate pills** (`Ready` +
+  `Subtitles ready`, `Download stalled` + `Subtitles queued`…), each one with
+  an icon and a label, never colour alone.
+- A downloading movie shows a **progress bar** with percent, downloaded/total
+  size and the estimated time left; the data is readable over REST
+  (`GET /api/library/items`), so it works without the WebSocket channel.
+
 **Watch**
 - Browser-compatible files (MP4 H.264/AAC…) are **played directly** with HTTP
   Range — instant seeking, no transcoding. Anything else goes through

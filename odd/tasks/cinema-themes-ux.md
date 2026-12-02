@@ -61,8 +61,8 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 | T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | done | — |
 | T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | done | — |
 | T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | done | — |
-| T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | pending | — |
-| T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | pending | — |
+| T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | done | — |
+| T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | done | — |
 | T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | pending | — |
 | T8 | S8 | Download again → per decision | pending | — |
 | T9 | S19 | Watched mark + eye badge → per decision | pending | — |
@@ -193,3 +193,38 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   `test/library.test.ts` (`playerBackHref`). Docs: README *Detail*/*Watch*
   features and the ARCHITECTURE Detail/Player bullets (new payload fields and
   the credits endpoint).
+- **L8** — T5 + T6 execution (S5, S3, S2), no commit yet. Backend: migration
+  10 `item_poster_path` (`ALTER TABLE items ADD COLUMN poster_path TEXT`),
+  `LibraryItem.posterPath`, populated on `POST /api/library/request` from the
+  `movieDetails` call the route already makes (also on a re-request), and
+  `progress: { fraction, downloadedBytes, totalBytes, etaSeconds } | null` in
+  `GET /api/library/items`, non-null only while `mediaState === 'downloading'`.
+  **Poster backfill choice**: lazy, on the list — an item with a NULL
+  `posterPath` is filled from `tmdb.movieDetails` inside the list handler,
+  best effort (`catch` → the card keeps its placeholder, the list never
+  fails) and persisted, so it is a one-off per row. Reason: no second job, no
+  migration that calls TMDB, and the TMDB client already caches.
+  **Progress storage choice**: in memory in the download orchestrator
+  (`Downloads.progressFor(itemId)`, a `Map<number, ItemProgress>`), because it
+  is ephemeral polling data (a restart re-polls qBittorrent within seconds),
+  no screen reads it after the download ends, and a DB write per 5 s poll tick
+  per item buys nothing. `qBittorrent /torrents/info` now also maps
+  `completed`, `amount_left` and `eta` (8640000 = infinite → `etaSeconds:
+  null`); the snapshot is written on every poll and cleared on completion,
+  stall, terminal failure and a new attempt. Web: `mediaBadge`/`subtitleBadge`
+  in `web/src/lib/library.ts` (label + icon + tone; the label maps stay the
+  single source), `formatSize`/`progressPercent`/`progressLabel`/`etaLabel`
+  (`62% · 1.4 of 2.3 GB`, `~6 min left`), the new
+  `web/src/components/DownloadProgress.tsx` (`role="progressbar"` +
+  `aria-valuenow`), `LibraryCard` restructured per the approved
+  `01-library-biomech.html` layout (poster on top, title/year, two pills,
+  progress, actions) with classic styles only, and the same bar in Detail's
+  library area; both screens now also refetch on the pushed
+  `item.progress` event (the 5 s poll remains the fallback). Tests: backend `library.test.ts` (poster stored + listed +
+  lazy backfill + backfill failure, progress over REST, null when not
+  downloading, migration list 1..10), `downloads.test.ts` (snapshot values,
+  derived bytes, infinite eta, cleared on completion/stall), `torrent.test.ts`
+  (new mapped fields), `events.test.ts`/`subtitles-api.test.ts` (version
+  list); web `test/library.test.ts` (badge selection per state, progress text
+  and eta). Docs: ARCHITECTURE Library bullet + torrent-progress line, README
+  *Library* features.

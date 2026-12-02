@@ -29,7 +29,7 @@ import {
   type LibraryStore,
 } from '../library.js';
 import type { RequireAuth } from '../auth-plugin.js';
-import type { Downloads } from '../downloads.js';
+import type { Downloads, ItemProgress } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
@@ -129,7 +129,10 @@ function searchQueryFor(
 }
 
 /** Item shape sent to the UI (already camelCase from the store). */
-function itemDto(item: LibraryItem): LibraryItem {
+function itemDto(
+  item: LibraryItem,
+  progress: ItemProgress | null = null,
+): LibraryItem & { progress: ItemProgress | null } {
   return {
     ...item,
     mediaState: MEDIA_STATES.includes(item.mediaState)
@@ -138,6 +141,7 @@ function itemDto(item: LibraryItem): LibraryItem {
     subtitleState: SUBTITLE_STATES.includes(item.subtitleState)
       ? item.subtitleState
       : 'none',
+    progress,
   };
 }
 
@@ -153,6 +157,32 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const removal = options.removal;
   const settings = options.settings;
   const events = options.events;
+  const downloads = options.downloads;
+
+  /** The progress bar only exists while the item is actually downloading. */
+  function progressOf(item: LibraryItem): ItemProgress | null {
+    if (item.mediaState !== 'downloading') return null;
+    return downloads?.progressFor(item.id) ?? null;
+  }
+
+  /**
+   * S5: items stored before the `poster_path` migration (or requested when
+   * TMDB had no poster yet) have none. Filling them on the list is the
+   * simplest robust option: no extra job and no TMDB call from a migration,
+   * the stored path makes it a one-off, and a TMDB failure only means the card
+   * shows its placeholder until the next list.
+   */
+  async function backfillPoster(item: LibraryItem): Promise<LibraryItem> {
+    if (item.posterPath) return item;
+    try {
+      const movie = await tmdb.movieDetails(item.tmdbId);
+      if (!movie.posterPath) return item;
+      return library.update(item.id, { posterPath: movie.posterPath }) ?? item;
+    } catch {
+      // Best effort: the library list must never fail because TMDB is down.
+      return item;
+    }
+  }
 
   app.addHook('preHandler', requireAuth);
 
@@ -190,7 +220,12 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     };
   });
 
-  app.get('/items', async () => ({ items: library.list().map(itemDto) }));
+  app.get('/items', async () => {
+    const items = await Promise.all(library.list().map(backfillPoster));
+    return {
+      items: items.map((item) => itemDto(item, progressOf(item))),
+    };
+  });
 
   app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
@@ -217,7 +252,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         'request',
         `Request ignored: already ${existing.mediaState}`,
       );
-      return { item: itemDto(existing) };
+      return { item: itemDto(existing, progressOf(existing)) };
     }
 
     // T15: refuse a new download when the library volume is below the
@@ -237,6 +272,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       ? (library.update(existing.id, {
           imdbId: movie.imdbId,
           originalLanguage: movie.originalLanguage || null,
+          posterPath: movie.posterPath,
           mediaState: 'searching',
           qualityProfile: profile,
           error: null,
@@ -247,6 +283,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           originalLanguage: movie.originalLanguage || null,
           title: movie.title,
           year: movie.year,
+          posterPath: movie.posterPath,
           qualityProfile: profile,
         });
 

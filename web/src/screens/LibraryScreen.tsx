@@ -14,8 +14,14 @@ export function LibraryScreen() {
   // Bumping the key reloads the list after a delete (useAsync reloads on the
   // key, never on the fresh closure).
   const [version, setVersion] = useState(0);
-  // Pushed changes refetch silently: no F5 needed (L53).
-  const live = useLiveVersion(['item.changed', 'item.subtitles']);
+  // Pushed changes refetch silently: no F5 needed (L53). `item.progress` is
+  // pushed by the download poller, so the bar also moves without the 5 s poll
+  // when the socket is up (S2).
+  const live = useLiveVersion([
+    'item.changed',
+    'item.subtitles',
+    'item.progress',
+  ]);
   const state = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
     `library:items:${version}`,

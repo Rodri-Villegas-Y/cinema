@@ -979,7 +979,9 @@ button {
 /* --- badges and hints -------------------------------------------------- */
 
 .badge {
-  display: inline-block;
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
   padding: 0.2rem 0.65rem;
   color: var(--muted);
   font-size: 0.8rem;
@@ -988,6 +990,16 @@ button {
   background: #1a1a25;
   border: 1px solid var(--line);
   border-radius: 999px;
+}
+
+/* The icon keeps a pill readable without relying on its colour (S3). */
+.badge__icon {
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.badge--muted {
+  color: var(--muted);
 }
 
 .badge--ready {
@@ -1045,7 +1057,7 @@ button {
 
 .libgrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: 0.9rem;
 }
 
@@ -1053,11 +1065,43 @@ button {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  padding: 0.9rem 1rem 1rem;
+  padding: 0.7rem 0.8rem 0.9rem;
   background: var(--bg-soft);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+/* S5: the poster is the card's hero, a big click target like a Browse card. */
+.libcard__poster {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0a0a11;
+}
+
+.libcard__poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.libcard__poster:hover,
+.libcard__poster:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.libcard__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  flex: 1;
 }
 
 .libcard__title {
@@ -1112,6 +1156,45 @@ button {
   color: var(--muted);
   font-size: 0.8rem;
   text-align: right;
+}
+
+/* --- download progress (S2) -------------------------------------------- */
+
+.prog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.prog__bar {
+  position: relative;
+  height: 0.6rem;
+  overflow: hidden;
+  background: #0a0a11;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.prog__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #7c5cff);
+  transition: width 0.3s ease;
+}
+
+.prog__meta {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.detail__tracked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 28rem;
 }
 
 /* --- player ------------------------------------------------------------ */

@@ -15,7 +15,17 @@ export interface QbtTorrentInfo {
   state: string;
   /** 0..1. */
   progress: number;
+  /** Total size of the torrent, in bytes. */
   size: number;
+  /** Bytes already downloaded (qBittorrent's `completed`). */
+  completed: number;
+  /** Bytes still to download (qBittorrent's `amount_left`). */
+  amount_left: number;
+  /**
+   * Estimated seconds left. qBittorrent answers `8640000` for "infinite"
+   * (no peers, no estimate), so callers treat that as unknown (S2).
+   */
+  eta: number;
   save_path: string;
   content_path: string;
   category: string;
@@ -256,6 +266,9 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
         state: asText(raw.state),
         progress: asNumber(raw.progress),
         size: asNumber(raw.size),
+        completed: asNumber(raw.completed),
+        amount_left: asNumber(raw.amount_left),
+        eta: asNumber(raw.eta),
         save_path: asText(raw.save_path),
         content_path: asText(raw.content_path),
         category: asText(raw.category),

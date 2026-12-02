@@ -121,6 +121,17 @@ export type SubtitleState =
   | 'none'
   | 'failed';
 
+/** Latest download measurement, sent only while the item downloads (S2). */
+export interface DownloadProgress {
+  /** 0..1. */
+  fraction: number;
+  downloadedBytes: number;
+  /** 0 while qBittorrent still fetches the metadata. */
+  totalBytes: number;
+  /** Seconds left; `null` when qBittorrent has no estimate. */
+  etaSeconds: number | null;
+}
+
 /** One row of the library, as GET /api/library/items returns it. */
 export interface LibraryItem {
   id: number;
@@ -129,6 +140,8 @@ export interface LibraryItem {
   mediaType: string;
   title: string;
   year: number | null;
+  /** TMDB `poster_path`; stored when the movie was requested (S5). */
+  posterPath: string | null;
   mediaState: MediaState;
   subtitleState: SubtitleState;
   qualityProfile: string;
@@ -139,6 +152,8 @@ export interface LibraryItem {
   filePath: string | null;
   mediaReadyAt: number | null;
   error: string | null;
+  /** Only while `mediaState` is `downloading`, otherwise `null` (S2). */
+  progress: DownloadProgress | null;
   createdAt: number;
   updatedAt: number;
 }

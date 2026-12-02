@@ -134,6 +134,17 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_item_events_item ON item_events (item_id, id);
     `,
   },
+  {
+    version: 10,
+    name: 'item_poster_path',
+    sql: `
+      -- T5 (S5): the TMDB poster of the item, stored when the movie is
+      -- requested so the Library grid renders artwork without an upstream
+      -- call. Rows created before this migration keep NULL and are
+      -- backfilled lazily by GET /api/library/items.
+      ALTER TABLE items ADD COLUMN poster_path TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

@@ -80,6 +80,8 @@ export interface LibraryItem {
   mediaType: string;
   title: string;
   year: number | null;
+  /** TMDB `poster_path` (`/abc.jpg`); `null` when TMDB has none (S5). */
+  posterPath: string | null;
   mediaState: MediaState;
   subtitleState: SubtitleState;
   qualityProfile: string;
@@ -111,12 +113,14 @@ export interface CreateItemInput {
   mediaType?: string;
   title: string;
   year?: number | null;
+  posterPath?: string | null;
   qualityProfile?: string;
 }
 
 export interface UpdateItemInput {
   imdbId?: string | null;
   originalLanguage?: string | null;
+  posterPath?: string | null;
   mediaState?: MediaState;
   subtitleState?: SubtitleState;
   qualityProfile?: string;
@@ -187,6 +191,7 @@ interface ItemRow {
   media_type: string;
   title: string;
   year: number | null;
+  poster_path: string | null;
   media_state: string;
   subtitle_state: string;
   quality_profile: string;
@@ -208,6 +213,7 @@ interface ItemRow {
 const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   imdbId: 'imdb_id',
   originalLanguage: 'original_language',
+  posterPath: 'poster_path',
   mediaState: 'media_state',
   subtitleState: 'subtitle_state',
   qualityProfile: 'quality_profile',
@@ -232,6 +238,7 @@ function mapRow(row: ItemRow): LibraryItem {
     mediaType: row.media_type,
     title: row.title,
     year: row.year,
+    posterPath: row.poster_path,
     mediaState: row.media_state as MediaState,
     subtitleState: row.subtitle_state as SubtitleState,
     qualityProfile: row.quality_profile,
@@ -364,9 +371,9 @@ export function createLibrary(
         .prepare(
           'INSERT INTO items (' +
             'tmdb_id, imdb_id, original_language, media_type, title, year, ' +
-            'media_state, subtitle_state, quality_profile, created_at, ' +
-            'updated_at' +
-            ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'poster_path, media_state, subtitle_state, quality_profile, ' +
+            'created_at, updated_at' +
+            ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         )
         .run(
           input.tmdbId,
@@ -375,6 +382,7 @@ export function createLibrary(
           input.mediaType ?? 'movie',
           input.title,
           input.year ?? null,
+          input.posterPath ?? null,
           'requested',
           'pending',
           input.qualityProfile ?? 'auto',
