@@ -40,7 +40,19 @@ export function registerWebApp(
   const root = path.resolve(distDir);
   if (!hasBuiltSpa(root)) return false;
 
-  app.register(fastifyStatic, { root });
+  app.register(fastifyStatic, {
+    root,
+    // The hashed `assets/*` files are immutable, but the HTML shell must never
+    // be cached: a TV browser otherwise keeps serving the old index.html (and
+    // its old bundle) after a redeploy (L55).
+    setHeaders: (reply, filePath) => {
+      if (path.basename(filePath) === 'index.html') {
+        reply.header('Cache-Control', 'no-store');
+      } else if (path.basename(path.dirname(filePath)) === 'assets') {
+        reply.header('Cache-Control', 'public, max-age=31536000, immutable');
+      }
+    },
+  });
 
   app.setNotFoundHandler((req, reply) => {
     const pathname = (req.raw.url ?? req.url ?? '/').split('?')[0];
@@ -48,7 +60,10 @@ export function registerWebApp(
     if (!isRead || isReserved(pathname)) {
       return reply.status(404).send({ error: 'not_found' });
     }
-    return reply.type('text/html').sendFile('index.html');
+    return reply
+      .header('Cache-Control', 'no-store')
+      .type('text/html')
+      .sendFile('index.html');
   });
 
   return true;

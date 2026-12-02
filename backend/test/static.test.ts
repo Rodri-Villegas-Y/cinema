@@ -64,6 +64,23 @@ describe('static web app', () => {
     expect(res.body).toContain('console.log("cinema")');
   });
 
+  it('never caches the HTML shell but caches hashed assets forever', async () => {
+    const index = await app.inject({ method: 'GET', url: '/' });
+    expect(index.headers['cache-control']).toBe('no-store');
+
+    const asset = await app.inject({
+      method: 'GET',
+      url: '/assets/app-abc123.js',
+    });
+    expect(asset.headers['cache-control']).toBe(
+      'public, max-age=31536000, immutable',
+    );
+
+    // The history fallback (e.g. /movie/603) is the same HTML shell.
+    const route = await app.inject({ method: 'GET', url: '/movie/603' });
+    expect(route.headers['cache-control']).toBe('no-store');
+  });
+
   it('falls back to index.html for client-side routes', async () => {
     for (const url of ['/browse', '/movie/123', '/library/deep/link']) {
       const res = await app.inject({ method: 'GET', url });
