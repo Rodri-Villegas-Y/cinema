@@ -324,6 +324,38 @@ describe('partial removal (S7)', () => {
     ]);
   });
 
+  it('stops an in-flight download when archiving an item that has no video yet', async () => {
+    const { library, removal, item, ids, files } = readyItem();
+    // A re-added item that is downloading again: kept AI track, no video yet.
+    fs.rmSync(files.video);
+    library.update(item.id, {
+      mediaState: 'downloading',
+      mediaReadyAt: null,
+      filePath: null,
+    });
+
+    const result = await removal.remove(item.id, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(result).toEqual({
+      archived: true,
+      deletedVideo: false,
+      deletedTrackIds: [ids.downloaded],
+      keptTrackIds: [ids.ai],
+    });
+    // The torrent cannot be left behind: archived items are never polled.
+    expect(fake.deletes).toEqual([{ hashes: 'deadbeef', deleteFiles: true }]);
+    expect(fs.existsSync(files.ai)).toBe(true);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'not-downloaded',
+      selectedInfoHash: null,
+      downloadPath: null,
+    });
+  });
+
   it('keeps the video when only subtitles are deleted and never touches the torrent', async () => {
     const { library, removal, item, files } = readyItem();
 

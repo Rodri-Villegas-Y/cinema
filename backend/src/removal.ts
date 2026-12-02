@@ -252,8 +252,13 @@ export function createRemoval(options: RemovalOptions): Removal {
       return removeEverything(itemId);
     }
 
-    // The torrent only stops when its video goes away.
-    if (deleteVideo && item.selectedInfoHash) {
+    // The media is dropped when its video goes away, or when there is no
+    // video on disk yet (an in-flight download): archived items are never
+    // polled, so a torrent left behind would never be imported nor purged.
+    const dropsMedia = deleteVideo || !videoPath;
+
+    // The torrent only stops when the media is dropped.
+    if (dropsMedia && item.selectedInfoHash) {
       try {
         await torrent.delete(item.selectedInfoHash, true);
       } catch (error) {
@@ -281,7 +286,7 @@ export function createRemoval(options: RemovalOptions): Removal {
 
     if (deleteVideo && videoPath) unlink(videoPath, 'the video');
     for (const file of subtitlePaths.values()) unlink(file, 'a subtitle file');
-    if (deleteVideo) dropEmptyMovieDir(movieDir);
+    if (dropsMedia) dropEmptyMovieDir(movieDir);
 
     library.deleteTracks(
       itemId,
@@ -295,7 +300,7 @@ export function createRemoval(options: RemovalOptions): Removal {
     // are what a later add/request reuses (S6/S7).
     library.update(itemId, {
       archivedAt: Date.now(),
-      ...(deleteVideo
+      ...(dropsMedia
         ? {
             filePath: null,
             mediaState: 'not-downloaded' as const,

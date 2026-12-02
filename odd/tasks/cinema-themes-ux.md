@@ -284,3 +284,9 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   label, badge, `needsDownload`). Docs: README *Browse*/*Detail*/*Library* and
   the ARCHITECTURE Browse/Detail/Library/Storage bullets, the state machine
   and both endpoints.
+- **L11** — Independent verify of T7 (risk item 1): S6, S7 and data safety
+  MET; no blocker. Advisory fixed: archiving an item with no video on disk
+  (an in-flight download) now stops its torrent and resets the media fields,
+  since archived items are never polled (`backend/src/removal.ts`, test
+  "stops an in-flight download when archiving an item that has no video
+  yet").
