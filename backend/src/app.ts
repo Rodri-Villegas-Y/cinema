@@ -248,7 +248,15 @@ export function buildApp({
   // polling on the client, so a missed upgrade is never fatal (L53).
   app.get('/ws', { websocket: true }, (socket, req) => {
     const s = socket as { on?: unknown; close?: unknown };
-    if (typeof s.on !== 'function') return; // not a hijacked upgrade: no-op
+    if (typeof s.on !== 'function') {
+      // Not a hijacked upgrade (L54): the plugin hands this handler
+      // `(request, reply)`, so `req` is the reply. A plain GET /ws is a 404,
+      // never a hanging connection.
+      (req as unknown as { code: (c: number) => { send: (b: unknown) => void } })
+        .code(404)
+        .send({ error: 'not_found' });
+      return;
+    }
     const headers = (req as { headers?: { cookie?: string } }).headers;
     const cookies = parseCookies(headers?.cookie);
     const token = cookies[SESSION_COOKIE];
