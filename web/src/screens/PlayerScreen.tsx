@@ -24,6 +24,7 @@ import {
   controlsVisible,
 } from '../lib/controls-visibility';
 import { paintCues } from '../lib/cues';
+import { playerBackHref } from '../lib/library';
 import {
   choosePlayerMode,
   deliveryShift,
@@ -513,6 +514,30 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     saveAudioPrefs(audioStore(), audio);
   }, [audio]);
 
+  // --- navigation -------------------------------------------------------
+
+  /**
+   * S18: Back returns to the detail page of the movie being played. The player
+   * only holds the library item id and the item is where that id and the TMDB
+   * id meet, so the library list is read once per item. A failed lookup keeps
+   * the `/library` fallback and never touches playback.
+   */
+  const [backHref, setBackHref] = useState('/library');
+  useEffect(() => {
+    let alive = true;
+    api.libraryItems().then(
+      ({ items }) => {
+        if (alive) setBackHref(playerBackHref(items, itemId));
+      },
+      () => {
+        // Keep the fallback; the Back button still works.
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [itemId]);
+
   // --- subtitles ---------------------------------------------------------
 
   // One fetch per item: an item without tracks (or an older backend) keeps the
@@ -970,9 +995,9 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             <button
               type="button"
               className="player__back"
-              onClick={() => navigate('/library')}
+              onClick={() => navigate(backHref)}
             >
-              ‹ Library
+              ‹ Back
             </button>
           </div>
 

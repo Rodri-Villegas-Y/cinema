@@ -59,8 +59,8 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 | --- | --- | --- | --- | --- |
 | T1 | S1 | inline — design artifact `design/cinema-themes/` for validation | done | (this commit) |
 | T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | done | — |
-| T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | pending | — |
-| T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | pending | — |
+| T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | done | — |
+| T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | done | — |
 | T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | pending | — |
 | T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | pending | — |
 | T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | pending | — |
@@ -160,3 +160,36 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   Thriller" in its acceptance checklist — outside this task's edit surface and
   still reachable by typing `KR` + picking Thriller, so it was left for a
   follow-up.
+- **L7** — T3 + T4 execution (S9, S10, S11, S14, S15, S18), no commit yet.
+  Backend: `Tmdb.movieDetails` now calls `/movie/{id}` with
+  `append_to_response=credits` (one request) and maps `TmdbMovieDetails` =
+  the list row **plus** `originalTitle`, `runtime` (`null` when TMDB sends
+  `null`/`0` — a zero-minute film does not exist), `cast`
+  (`{id,name,character,profilePath,order}`, sorted by `order`, capped at
+  `MAIN_CAST_LIMIT = 10`, rows without id/name dropped) and `directors`
+  (`{id,name}` of crew rows whose `job === 'Director'`, deduped by id). Every
+  list field and every existing detail field is unchanged, so `/api/library/*`
+  (which also calls `movieDetails`) keeps working. Web: pure rules live in
+  `web/src/lib/movie-details.ts` (`formatRuntime` → `2 h 12 min` / `58 min` /
+  `2 h`, `originalTitleLine` → `Título original: …` only when the titles
+  differ ignoring case and padding, `topCast`, `castInitials`,
+  `movieCastHref`/`movieDirectorHref`, `synopsisOverflows`) and
+  `playerBackHref` in `web/src/lib/library.ts` (`/movie/{tmdbId}`, `/library`
+  when the item is gone). S9: the "‹ Browse" button and the redundant
+  history-`Back` button of the action row are gone (top menu covers both; the
+  approved `04-detail.html` has neither). S15: `Synopsis` clamps to 3 lines
+  via `-webkit-line-clamp` and shows the toggle only when `scrollHeight`
+  really exceeds the clamped box, so a short synopsis has no button at all.
+  S14: `MainCast` renders the top 10 as buttons (remote-friendly, the app
+  never reloads) → `/browse?cast=<id>:<name>`; directors render as inline
+  `linkbtn`s under the synopsis facts → `/browse?director=<id>:<name>`;
+  profile photos via `profileUrl` (`w185`) with initials as the fallback.
+  S18: the player reads `api.libraryItems()` once per item and navigates to
+  `/movie/{tmdbId}`; the Library button is gone (the top menu has it).
+  Tests: backend `catalog.test.ts` "movie details (T3)" (single call with
+  `append_to_response=credits`, billing order + cap, crew-job director
+  extraction with dedupe, malformed-row drops, missing runtime/credits) and
+  the extended exact-payload assertion; web `test/movie-details.test.ts` +
+  `test/library.test.ts` (`playerBackHref`). Docs: README *Detail*/*Watch*
+  features and the ARCHITECTURE Detail/Player bullets (new payload fields and
+  the credits endpoint).

@@ -666,10 +666,6 @@ button {
 
 /* --- detail ------------------------------------------------------------ */
 
-.detail__back {
-  margin-bottom: 0.8rem;
-}
-
 .detail {
   display: flex;
   gap: 1.6rem;
@@ -705,6 +701,13 @@ button {
   line-height: 1.15;
 }
 
+/* S10: the original title, one muted line under the title. */
+.detail__original {
+  margin: -0.4rem 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
@@ -735,6 +738,109 @@ button {
   font-size: 1rem;
   line-height: 1.5;
   color: #dcdce6;
+}
+
+/* S15: collapsed to three lines; the ellipse is the browser's line clamp. */
+.detail__overview--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.detail__synopsis {
+  margin: 0 0 1.3rem;
+}
+
+.detail__synopsis .detail__overview {
+  margin-bottom: 0;
+}
+
+/* S14: the director credit, its names opening Browse filtered by person. */
+.detail__credit {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.detail__credit .linkbtn {
+  padding: 0.1rem 0.2rem;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* --- main cast (S14) --------------------------------------------------- */
+
+.cast {
+  margin-top: 1.8rem;
+}
+
+.cast__heading {
+  margin: 0 0 0.8rem;
+  font-size: 1.2rem;
+}
+
+.cast__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: 0.8rem;
+}
+
+.cast__person {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.7rem 0.5rem;
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+}
+
+.cast__person:hover,
+.cast__person:focus-visible {
+  background: var(--bg-hover);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.cast__avatar {
+  display: grid;
+  place-items: center;
+  width: 5rem;
+  height: 5rem;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.cast__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cast__initials {
+  color: var(--muted);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.cast__name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.cast__role {
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
 }
 
 .detail__actions {

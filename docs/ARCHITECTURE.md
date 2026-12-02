@@ -122,12 +122,25 @@ Screens:
   **Phase 1 lists movies only**; series appear in phase 1.5.
 - **Detail** — metadata + "Available to download". Availability is checked
   **only here, on demand**, never for every card in a list: indexers
-  rate-limit and ban aggressive clients.
+  rate-limit and ban aggressive clients. The screen shows the original title
+  when it differs from the displayed one, the runtime, the top billed cast
+  (10, lead first; each one opens `/browse?cast=<id>:<name>`) and the crew
+  members with job `Director` (→ `/browse?director=<id>:<name>`), plus the
+  synopsis collapsed to three lines behind a *Show more* toggle. There is no
+  "‹ Browse" button: the top menu and the browser Back already go back to the
+  filtered page (S9).
+  - `GET /api/catalog/movie/{tmdbId}` → TMDB `/movie/{id}` with
+    `append_to_response=credits`, so cast and directors arrive in the same
+    request. The payload is the list row plus `originalTitle`, `runtime`
+    (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
+    (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
 - **Library** — items with independent media and subtitle status, play
   button as soon as the media is ready.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
   stream proxied by the backend; subtitle tracks loaded as WebVTT from the
-  backend; offset correction (±0.5 s steps) persisted per file.
+  backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
+  the library item once to resolve its TMDB id and returns to
+  `/movie/{tmdbId}` (there is no Library button, the top menu has Library).
 
 ### 2. Cinema Backend (own code — Node.js)
 

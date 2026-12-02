@@ -36,6 +36,37 @@ export interface MoviePage {
   results: Movie[];
 }
 
+/** One billed cast member of a movie's credits, lead first (S14). */
+export interface CastMember {
+  id: number;
+  name: string;
+  /** Role played; `""` when TMDB has none. */
+  character: string;
+  profilePath: string | null;
+  /** TMDB billing order, ascending. */
+  order: number;
+}
+
+/** A crew member with job `Director` (S14). */
+export interface MovieDirector {
+  id: number;
+  name: string;
+}
+
+/**
+ * The `/api/catalog/movie/{id}` payload: the list fields plus the ones only
+ * the detail screen shows (S10, S11, S14).
+ */
+export interface MovieDetails extends Movie {
+  /** Title in the movie's own language; `""` when TMDB has none. */
+  originalTitle: string;
+  /** Minutes; `null` when TMDB has no runtime. */
+  runtime: number | null;
+  /** Top-billed cast only, already capped at 10 in billing order. */
+  cast: CastMember[];
+  directors: MovieDirector[];
+}
+
 export interface HomeFeed {
   newOnDigital: Movie[];
   trending: Movie[];
@@ -439,7 +470,7 @@ export const api = {
   movies: (query: MovieListQuery) => request<MoviePage>(movieListPath(query)),
   search: (term: string) => request<MoviePage>(searchPath(term)),
   searchPeople: (term: string) => request<PeopleResults>(peoplePath(term)),
-  movie: (tmdbId: number) => request<Movie>(moviePath(tmdbId)),
+  movie: (tmdbId: number) => request<MovieDetails>(moviePath(tmdbId)),
   libraryItems: () => request<{ items: LibraryItem[] }>(libraryItemsPath),
   availability: (tmdbId: number) =>
     request<Availability>(availabilityPath(tmdbId)),

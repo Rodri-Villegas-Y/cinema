@@ -5,6 +5,7 @@ import {
   findLibraryItem,
   isPlayable,
   mediaStateLabel,
+  playerBackHref,
   readyLibraryItem,
   subtitleStateLabel,
 } from '../src/lib/library';
@@ -101,6 +102,21 @@ describe('readyLibraryItem', () => {
       readyLibraryItem([item({ id: 1, tmdbId: 603, mediaState: 'ready' })], 603)
         ?.id,
     ).toBe(1);
+  });
+});
+
+describe('playerBackHref (S18)', () => {
+  it('returns to the detail page of the movie being played', () => {
+    const items = [
+      item({ id: 7, tmdbId: 496 }),
+      item({ id: 9, tmdbId: 603 }),
+    ];
+    expect(playerBackHref(items, 9)).toBe('/movie/603');
+  });
+
+  it('falls back to the library when the item is gone', () => {
+    expect(playerBackHref([item({ id: 7, tmdbId: 496 })], 9)).toBe('/library');
+    expect(playerBackHref([], 9)).toBe('/library');
   });
 });
 

@@ -7,6 +7,7 @@
  */
 
 import type { LibraryItem, MediaState, SubtitleState } from './api';
+import { movieHref } from './routes';
 
 const MEDIA_STATE_LABELS: Record<MediaState, string> = {
   requested: 'Requested',
@@ -76,6 +77,20 @@ export function canRetrySubtitles(
   return Boolean(
     item && RETRYABLE_SUBTITLE_STATES.includes(item.subtitleState),
   );
+}
+
+/**
+ * Where the player's Back button goes (S18): the detail page of the movie
+ * being played. The player only knows the library item id; the item is the
+ * one place where that id and the TMDB id meet. `/library` is the fallback
+ * for an item that is no longer listed (deleted while playing).
+ */
+export function playerBackHref(
+  items: readonly LibraryItem[],
+  itemId: number,
+): string {
+  const item = items.find((entry) => entry.id === itemId) ?? null;
+  return item ? movieHref(item.tmdbId) : '/library';
 }
 
 const ERROR_LABELS: Record<string, string> = {

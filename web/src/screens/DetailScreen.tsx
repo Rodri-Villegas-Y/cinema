@@ -3,7 +3,7 @@ import {
   api,
   type Availability,
   type LibraryItem,
-  type Movie,
+  type MovieDetails,
 } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
@@ -14,11 +14,18 @@ import {
   readyLibraryItem,
   subtitleStateLabel,
 } from '../lib/library';
+import {
+  formatRuntime,
+  movieDirectorHref,
+  originalTitleLine,
+} from '../lib/movie-details';
 import { watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
+import { MainCast } from '../components/MainCast';
+import { Synopsis } from '../components/Synopsis';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
 
@@ -56,7 +63,7 @@ function availabilityHint(state: AsyncState<Availability>): AvailabilityHint {
 }
 
 interface MovieDetailProps {
-  movie: Movie;
+  movie: MovieDetails;
   /** The library entry for this movie, whatever its state. */
   tracked: LibraryItem | null;
   /** The same entry only when it can be watched now. */
@@ -88,6 +95,11 @@ function MovieDetail({
     movie.genres.length > 0
       ? movie.genres.map((genre) => genre.name).join(', ')
       : '—';
+  // S10: only a genuinely different original title gets its own line.
+  const originalTitle = originalTitleLine(movie.title, movie.originalTitle);
+  // S11: `null` when TMDB has no runtime, so the fact is simply not there.
+  const runtime = formatRuntime(movie.runtime);
+  const directors = movie.directors ?? [];
   const hint = availabilityHint(availability);
   const busy = request.state === 'busy';
   const retrying = retry.state === 'busy';
@@ -103,11 +115,18 @@ function MovieDetail({
       </div>
       <div className="detail__info">
         <h1 className="detail__title">{movie.title}</h1>
+        {originalTitle && <p className="detail__original">{originalTitle}</p>}
         <dl className="facts">
           <div className="facts__item">
             <dt>Year</dt>
             <dd>{movie.year ?? '—'}</dd>
           </div>
+          {runtime && (
+            <div className="facts__item">
+              <dt>Runtime</dt>
+              <dd>{runtime}</dd>
+            </div>
+          )}
           <div className="facts__item">
             <dt>Release date</dt>
             <dd>{movie.releaseDate ?? '—'}</dd>
@@ -125,9 +144,24 @@ function MovieDetail({
             <dd>{genres}</dd>
           </div>
         </dl>
-        <p className="detail__overview">
-          {movie.overview || 'No overview available.'}
-        </p>
+        {directors.length > 0 && (
+          <p className="detail__credit">
+            {directors.length > 1 ? 'Directors' : 'Director'}:{' '}
+            {directors.map((person, index) => (
+              <span key={person.id}>
+                {index > 0 && ', '}
+                <button
+                  type="button"
+                  className="linkbtn"
+                  onClick={() => navigate(movieDirectorHref(person))}
+                >
+                  {person.name}
+                </button>
+              </span>
+            ))}
+          </p>
+        )}
+        <Synopsis text={movie.overview || 'No overview available.'} />
 
         <p className={`hint ${hint.tone}`} role="status">
           {hint.text}
@@ -170,13 +204,6 @@ function MovieDetail({
               {retrying ? 'Searching…' : 'Search subtitles again'}
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn--ghost"
-            onClick={() => window.history.back()}
-          >
-            Back
-          </button>
         </div>
 
         {request.state === 'done' && (
@@ -202,7 +229,7 @@ function MovieDetail({
 }
 
 export function DetailScreen({ tmdbId }: { tmdbId: number }) {
-  const movieState = useAsync<Movie>(
+  const movieState = useAsync<MovieDetails>(
     () => api.movie(tmdbId),
     `movie:${tmdbId}`,
   );
@@ -250,31 +277,26 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
 
   return (
     <div className="page">
-      <button
-        type="button"
-        className="btn btn--ghost detail__back"
-        onClick={() => navigate('/browse')}
-      >
-        ‹ Browse
-      </button>
-
       {movieState.status === 'loading' && <LoadingNotice />}
       {movieState.status === 'error' && (
         <ErrorNotice error={movieState.error} />
       )}
       {movieState.status === 'ready' && (
-        <MovieDetail
-          movie={movieState.data}
-          tracked={tracked}
-          playable={playable}
-          availability={availabilityState}
-          request={request}
-          retry={retry}
-          retryable={canRetrySubtitles(tracked)}
-          onDownload={download}
-          onRetrySubtitles={retrySubtitles}
-          onOpenLibrary={() => navigate('/library')}
-        />
+        <>
+          <MovieDetail
+            movie={movieState.data}
+            tracked={tracked}
+            playable={playable}
+            availability={availabilityState}
+            request={request}
+            retry={retry}
+            retryable={canRetrySubtitles(tracked)}
+            onDownload={download}
+            onRetrySubtitles={retrySubtitles}
+            onOpenLibrary={() => navigate('/library')}
+          />
+          <MainCast cast={movieState.data.cast} />
+        </>
       )}
 
       {tracked && (

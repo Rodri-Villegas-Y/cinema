@@ -30,6 +30,14 @@ networks entirely — use at your own risk.
 - Pointer-first UI built for TV remotes that move a cursor (no key events
   needed): large hit targets, edge-scrolling rows, on-screen keyboard.
 
+**Detail** (`/movie/{id}`)
+- Title with the original title underneath when TMDB has a different one,
+  runtime (`2 h 12 min`), year, release date, rating and genres.
+- Collapsed synopsis: three lines with a *Show more* / *Show less* toggle, and
+  no toggle at all when the text already fits.
+- **Main cast** — the top billed people, each one opening Browse filtered by
+  that actor/actress; the director(s) link to Browse filtered by director.
+
 **Download**
 - Availability is checked **per movie, on demand** through Prowlarr (never for
   whole lists — indexers rate-limit).
@@ -49,6 +57,7 @@ networks entirely — use at your own risk.
   Range — instant seeking, no transcoding. Anything else goes through
   Jellyfin as HLS (remux, or transcode only when the codec is unsupported).
 - Player with auto-hiding controls, seek bar, ±10/30 s, volume, fullscreen.
+  *Back* returns to the movie's detail page.
 
 **Subtitles** — the differentiator. For every movie, in order, stopping as
 soon as the wanted language is covered:

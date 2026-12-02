@@ -42,6 +42,40 @@ export interface TmdbPage {
   results: TmdbMovie[];
 }
 
+/** One billed cast member of a movie's credits (S14). */
+export interface TmdbCastMember {
+  id: number;
+  name: string;
+  /** Role played; `""` when TMDB has none (some documentary appearances). */
+  character: string;
+  profilePath: string | null;
+  /** TMDB billing order, ascending; the lowest is the lead. */
+  order: number;
+}
+
+/** A crew member with job `Director` (S14). */
+export interface TmdbDirector {
+  id: number;
+  name: string;
+}
+
+/**
+ * The detail payload: everything a list row carries plus the fields the
+ * `/movie/{id}` screen shows and no list can afford (S10, S11, S14).
+ */
+export interface TmdbMovieDetails extends TmdbMovie {
+  /** The title in the movie's own language; `""` when TMDB has none. */
+  originalTitle: string;
+  /** Minutes; `null` when TMDB has no runtime. */
+  runtime: number | null;
+  /** Top-billed cast only, already ordered and capped at `MAIN_CAST_LIMIT`. */
+  cast: TmdbCastMember[];
+  directors: TmdbDirector[];
+}
+
+/** How many billed cast members the detail screen gets (S14). */
+export const MAIN_CAST_LIMIT = 10;
+
 export interface DiscoverQuery {
   genreId?: number;
   originCountry?: string;
@@ -73,7 +107,11 @@ export interface Tmdb {
   search(query: string): Promise<TmdbPage>;
   /** `/search/person`: the actor/director filters pick ids from here. */
   searchPeople(query: string): Promise<TmdbPerson[]>;
-  movieDetails(tmdbId: number): Promise<TmdbMovie>;
+  /**
+   * `/movie/{id}` with `append_to_response=credits`: one upstream call, so a
+   * details page stays inside TMDB's rate limit.
+   */
+  movieDetails(tmdbId: number): Promise<TmdbMovieDetails>;
 }
 
 export type FetchLike = (url: string) => Promise<Response>;
@@ -117,6 +155,30 @@ interface RawMovie {
   release_date?: string;
   original_language?: string;
   adult?: boolean;
+}
+
+interface RawCastMember {
+  id?: number;
+  name?: string;
+  character?: string;
+  profile_path?: string | null;
+  order?: number;
+}
+
+interface RawCrewMember {
+  id?: number;
+  name?: string;
+  job?: string;
+}
+
+/** Rest of `/movie/{id}` and the `credits` block it was asked to append. */
+interface RawMovieDetails extends RawMovie {
+  original_title?: string;
+  runtime?: number | null;
+  credits?: {
+    cast?: RawCastMember[];
+    crew?: RawCrewMember[];
+  };
 }
 
 interface RawPage {
@@ -176,6 +238,65 @@ function mapPage(raw: RawPage): TmdbPage {
     totalPages: raw.total_pages ?? 1,
     totalResults: raw.total_results ?? 0,
     results: (raw.results ?? []).map(mapMovie),
+  };
+}
+
+/**
+ * The billed cast, lead first and capped (S14). TMDB sends the rows in
+ * billing order already, but the order is part of the contract we depend on,
+ * so it is sorted here instead of trusted. A row without an id or a name is
+ * skipped rather than rendered as a blank person.
+ */
+function mapCast(raw: RawCastMember[] | undefined): TmdbCastMember[] {
+  const cast: TmdbCastMember[] = [];
+  for (const member of raw ?? []) {
+    if (typeof member.id !== 'number' || typeof member.name !== 'string') {
+      continue;
+    }
+    cast.push({
+      id: member.id,
+      name: member.name,
+      character: member.character ?? '',
+      profilePath: member.profile_path ?? null,
+      // A row TMDB forgot to bill keeps its position in the list.
+      order:
+        typeof member.order === 'number' ? member.order : cast.length,
+    });
+  }
+  // `Array.prototype.sort` is stable, so equal orders keep TMDB's order.
+  cast.sort((a, b) => a.order - b.order);
+  return cast.slice(0, MAIN_CAST_LIMIT);
+}
+
+/** The crew members with job `Director`, once each, in credit order. */
+function mapDirectors(raw: RawCrewMember[] | undefined): TmdbDirector[] {
+  const directors: TmdbDirector[] = [];
+  const seen = new Set<number>();
+  for (const member of raw ?? []) {
+    if (member.job !== 'Director') continue;
+    if (typeof member.id !== 'number' || typeof member.name !== 'string') {
+      continue;
+    }
+    if (seen.has(member.id)) continue;
+    seen.add(member.id);
+    directors.push({ id: member.id, name: member.name });
+  }
+  return directors;
+}
+
+function mapMovieDetails(raw: RawMovieDetails): TmdbMovieDetails {
+  // TMDB reports an unknown runtime as 0 (or null): a zero-minute film does
+  // not exist, so both mean "no runtime" and the UI hides it (S11).
+  const runtime =
+    typeof raw.runtime === 'number' && Number.isFinite(raw.runtime) && raw.runtime > 0
+      ? Math.round(raw.runtime)
+      : null;
+  return {
+    ...mapMovie(raw),
+    originalTitle: raw.original_title ?? '',
+    runtime,
+    cast: mapCast(raw.credits?.cast),
+    directors: mapDirectors(raw.credits?.crew),
   };
 }
 
@@ -293,7 +414,12 @@ export function createTmdb(options: TmdbOptions): Tmdb {
     },
 
     async movieDetails(tmdbId: number) {
-      return mapMovie(await get<RawMovie>(`/movie/${tmdbId}`));
+      // Credits in the same response: the detail screen needs cast and
+      // directors, and a second call would double the rate-limit cost (S14).
+      const raw = await get<RawMovieDetails>(`/movie/${tmdbId}`, {
+        append_to_response: 'credits',
+      });
+      return mapMovieDetails(raw);
     },
   };
 }
