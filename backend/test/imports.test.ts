@@ -578,6 +578,39 @@ describe('importUpgrade (S8)', () => {
     expect(fs.existsSync(video)).toBe(false);
   });
 
+  it('keeps the old video when the swap cannot be recorded', async () => {
+    const { item, dir, video } = playedItem('Hope.2026.1080p.mp4');
+    // A failing update must not leave the item pointing at a deleted file.
+    vi.spyOn(library, 'update').mockImplementationOnce(() => {
+      throw new Error('database is locked');
+    });
+    await upgradeImports().importUpgrade(item.id);
+    expect(fs.readFileSync(video)).toEqual(Buffer.alloc(2048, 5));
+    // No second video left behind, and the item keeps its own torrent.
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith('.mp4'))).toEqual([]);
+    expect(library.get(item.id)).toMatchObject({
+      filePath: video,
+      selectedInfoHash: 'old-hash',
+      upgradeState: null,
+    });
+    expect(torrentDeletes).toEqual([{ hashes: 'new-hash', deleteFiles: true }]);
+  });
+
+  it('drops the old file only after the new path is stored', async () => {
+    const { item, dir, video } = playedItem('Hope.2026.1080p.mp4');
+    const dest = path.join(dir, 'Hope (2026).mp4');
+    let oldFileAtUpdate: boolean | null = null;
+    const real = library.update;
+    vi.spyOn(library, 'update').mockImplementation((id, patch) => {
+      if (patch.filePath) oldFileAtUpdate = fs.existsSync(video);
+      return real(id, patch);
+    });
+    await upgradeImports().importUpgrade(item.id);
+    expect(oldFileAtUpdate).toBe(true);
+    expect(fs.existsSync(video)).toBe(false);
+    expect(library.get(item.id)?.filePath).toBe(dest);
+  });
+
   it('keeps the old version playable when the new download has no video', async () => {
     const { item, video } = playedItem();
     const dir = path.join(tmp, 'torrents', 'Hope.2026.1080p.WEB-DL-broken');

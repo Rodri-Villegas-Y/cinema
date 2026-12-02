@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Jellyfin } from './jellyfin.js';
-import type { LibraryItem, LibraryStore } from './library.js';
+import type { LibraryItem, LibraryStore, UpdateItemInput } from './library.js';
 import { VIDEO_EXTENSIONS } from './safety.js';
 import { createMovieFolderGuard } from './media-folder.js';
 import { resolveLibraryPath } from './subtitles.js';
@@ -406,11 +406,6 @@ export function createImports(options: ImportsOptions): Imports {
       created = staging;
       fs.renameSync(staging, dest);
       created = dest;
-
-      if (dest !== oldFile) {
-        // Only now is the new video in place: drop the old file.
-        fs.rmSync(oldFile, { force: true });
-      }
     } catch (error) {
       onError?.(error);
       // A half-done swap must not leave a second video in the movie folder:
@@ -432,7 +427,7 @@ export function createImports(options: ImportsOptions): Imports {
 
     // The new release becomes the item's own release; the tracks stay and the
     // subtitle job re-validates them against the new timing (S8).
-    const swapped = library.update(itemId, {
+    const swap: UpdateItemInput = {
       filePath: path.join(storedDir, path.basename(dest)),
       downloadPath: item.upgradeDownloadPath,
       mediaState: 'ready',
@@ -444,7 +439,33 @@ export function createImports(options: ImportsOptions): Imports {
       selectedQuality: item.upgradeQuality,
       error: null,
       ...idleUpgradeFields(),
-    });
+    };
+    // Record the new path before the old file goes: a failure would orphan it.
+    let swapped: LibraryItem | null;
+    try {
+      swapped = library.update(itemId, swap);
+    } catch (error) {
+      onError?.(error);
+      // The old file (the item's own path) was never touched: drop the new one.
+      try {
+        if (dest !== oldFile) fs.rmSync(dest, { force: true });
+      } catch {
+        /* best effort: the item's own video is still on disk */
+      }
+      await giveUpUpgrade(item, 'import_failed', `cannot upgrade item ${itemId}`);
+      return;
+    }
+
+    // Only now, with the new path stored, may the old video go (a failure
+    // here is reported and does not undo the upgrade).
+    if (dest !== oldFile) {
+      try {
+        fs.rmSync(oldFile, { force: true });
+      } catch (error) {
+        onError?.(error);
+      }
+    }
+
     events?.add(
       itemId,
       'import',

@@ -133,6 +133,8 @@ let itemProgress: Map<number, ItemProgress>;
 let upgradeProgress: Map<number, ItemProgress>;
 let itemEvents: Events;
 let hasSpace: boolean;
+/** Held to keep an indexer search in flight (concurrent upgrade test). */
+let searchHold: Promise<void> | null = null;
 let app: ReturnType<typeof buildApp>;
 let tmp: string;
 let libraryDir: string;
@@ -156,12 +158,14 @@ async function buildTestApp(): Promise<void> {
   itemProgress = new Map();
   upgradeProgress = new Map();
   hasSpace = true;
+  searchHold = null;
   torrentDeletes = [];
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
     const url = new URL(input);
     calls.push(url);
     headers.push({ ...(init?.headers ?? {}) });
+    if (searchHold && url.pathname === '/api/v1/search') await searchHold;
     const { status = 200, body = {} } = respond(url);
     return new Response(JSON.stringify(body), {
       status,
@@ -1441,6 +1445,44 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
       reason: 'upgrade_in_progress',
     });
     expect(upgradesStarted).toEqual([]);
+  });
+
+  it('claims the run before searching and always releases it', async () => {
+    const { item, video } = readyItem720();
+    let release!: () => void;
+    searchHold = new Promise<void>((done) => (release = done));
+    const url = `/api/library/${item.id}/upgrade`;
+    const tick = () => new Promise((next) => setTimeout(next, 2));
+
+    const first = authedPost(url, {});
+    while (searchCalls().length === 0) await tick();
+    const second = authedPost(url, {});
+    // A claimed run never searches a second time: give it the chance to.
+    for (let n = 0; n < 50 && searchCalls().length < 2; n += 1) await tick();
+    release();
+    const answers = (await Promise.all([first, second])).map((r) => r.json());
+
+    // The second request neither searches nor starts a competing upgrade.
+    expect(answers.map((b) => b.upgraded)).toEqual([true, false]);
+    expect(answers[1].reason).toBe('upgrade_in_progress');
+    expect(upgradesStarted).toEqual([item.id]);
+
+    const clear = () =>
+      library.update(item.id, { upgradeState: null, upgradeInfoHash: null });
+    // A run that ended releases the claim: a retry is not blocked.
+    clear();
+    expect((await authedPost(url, {})).json().upgraded).toBe(true);
+    // And so does a failure thrown under it (TMDB knows no movie 999).
+    const ghost = library.create({ tmdbId: 999, title: 'Ghost', year: 2000 });
+    library.update(ghost.id, { mediaState: 'ready', filePath: video });
+    const failed = await authedPost(`/api/library/${ghost.id}/upgrade`, {});
+    expect(failed.statusCode).toBe(502);
+    respond = (target) =>
+      target.pathname === '/3/movie/999'
+        ? { body: { ...MATRIX_RAW, id: 999 } }
+        : defaultResponder(target);
+    const retried = await authedPost(`/api/library/${ghost.id}/upgrade`, {});
+    expect(retried.json().upgraded).toBe(true);
   });
 
   it('exposes the upgrade state and its progress on the item', async () => {

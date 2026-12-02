@@ -456,6 +456,38 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   });
 
   /**
+   * The items whose upgrade search is running. `upgrade_state` is only written
+   * once a better release is picked (L14), so without it two concurrent
+   * requests both search and start competing upgrades. It is taken before the
+   * first `await` (one handler at a time, better-sqlite3 is synchronous, so
+   * check-and-add is atomic) and released whatever the outcome.
+   */
+  const upgrading = new Set<number>();
+
+  function claimedUpgrade(
+    work: (req: FastifyReply['request'], reply: FastifyReply) => Promise<unknown>,
+  ) {
+    return async (req: FastifyReply['request'], reply: FastifyReply) => {
+      const { itemId } = parse(ItemParams, req.params);
+      const item = library.get(itemId);
+      if (!item) return reply.status(404).send({ error: 'not_found' });
+      if (upgrading.has(itemId)) {
+        return {
+          upgraded: false,
+          reason: 'upgrade_in_progress',
+          item: present(item),
+        };
+      }
+      upgrading.add(itemId);
+      try {
+        return await work(req, reply);
+      } finally {
+        upgrading.delete(itemId);
+      }
+    };
+  }
+
+  /**
    * S8: "Look for a better version" — the replacement for "Download again",
    * which did nothing on a movie that is already `ready` (L53).
    *
@@ -469,7 +501,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
    * replaces it only once the new video is in place. The media state is never
    * touched here, so request-ignoring on `ready` keeps working unchanged.
    */
-  app.post('/:itemId/upgrade', async (req, reply) => {
+  app.post('/:itemId/upgrade', claimedUpgrade(async (req, reply) => {
     const { itemId } = parse(ItemParams, req.params);
     const item = library.get(itemId);
     if (!item) return reply.status(404).send({ error: 'not_found' });
@@ -539,7 +571,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       item: present(updated),
       selected: candidateDto(selected),
     };
-  });
+  }));
 
   /** The activity log of one item (T17), oldest → newest. */
   app.get('/:itemId/events', async (req, reply) => {

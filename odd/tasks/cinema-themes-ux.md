@@ -408,3 +408,4 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   `upgradeDownloadPath` and no `torrents/` path in the list payload). Docs:
   the ARCHITECTURE "A better version" section records the recovery, the shared
   folder guard and the DTO rule.
+- **L15** — T8 native-review corrections: R4-concurrent-upgrade-claim (the upgrade route claims the item in-process before its first `await`, released in a `finally`, so two requests can no longer start competing upgrades) and R4-upgrade-swap-db-failure (`importUpgrade` stores the new `filePath` before deleting the old file, drops the new one and gives the upgrade up when that update throws, and only reports a failing removal of the old file).
