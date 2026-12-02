@@ -223,6 +223,41 @@ Screens:
   backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
   the library item once to resolve its TMDB id and returns to
   `/movie/{tmdbId}` (there is no Library button, the top menu has Library).
+- **Settings** — disk usage, minimum free space, quality profile, subtitle
+  languages, capability tier, and the **Appearance** section (S1) with one
+  card per theme (label, description, live preview).
+
+### Themes (S1, T10)
+
+Three themes ship today — `classic` (the default and the original look),
+`biomech` and `videoclub` — and the design is *N themes*, not three.
+
+- **One registry**: `web/src/lib/themes.ts` lists `{ id, label, description }`
+  and owns `resolveTheme`/`themeById`/`applyTheme`. Adding an N-th theme is
+  one entry there plus one `[data-theme='<id>']` block in
+  `web/src/themes.css` (and its artwork, imported from
+  `web/src/assets/themes/` so Vite emits a hashed, immutable asset). Nothing
+  else knows the list: the Settings cards and the startup apply both read it.
+- **Where the theme lives**: `data-theme="…"` on `<html>`. `styles.css` stays
+the classic baseline (it defines the classic tokens), so the default theme
+  renders exactly as before; `themes.css` adds the tokens the themed
+  components read (`--panel`, `--input-bg`, `--card-bg`, `--font-display`…)
+  and the per-theme component rules, all keyed on the attribute.
+- **Source of truth**: the stored setting (`ui_theme`), not the browser. A
+  successful pick does `activateTheme(...)` first (instant restyle) and then
+  `PUT /api/settings { uiTheme }`; a failed save returns to the last saved
+  theme. The new value is applied on every device at its next load or refresh.
+- **No flash on reload (TV)**: `main.tsx` applies the value mirrored in
+  `localStorage` (`cinema.theme`) *before* React renders, and the login screen
+  uses it; once there is a session, `App` reads `/api/settings` and
+  reconciles. Every storage access is best-effort, so a TV that blocks
+  `localStorage` still gets the server theme.
+- **Backgrounds**: the artwork is a fixed `body::before` layer (`position:
+  fixed`, `background-size: cover`) with a dark scrim on top, never
+  `background-attachment: fixed` (unreliable on TV browsers). Panels and
+  dialogs stay opaque enough on their own, so text keeps WCAG AA contrast
+  over any artwork; motion is limited to a border transition under
+  `prefers-reduced-motion: no-preference`.
 
 ### 2. Cinema Backend (own code — Node.js)
 
@@ -307,6 +342,13 @@ The orchestrator and the **only** component the client talks to.
   everything (media, subtitles, torrent, row) or only what the user picked,
   in which case the item is archived and the kept files stay (S7). Optional
   auto-cleanup of watched items in a later phase.
+- **Settings store** — the `settings` key/value table behind
+  `GET/PUT /api/settings`: `quality_profile`, `subtitle_languages`,
+  `capability_tier`, `min_free_gb` and `ui_theme` (S1). Every value is
+  validated by the zod body schema and an invalid value is a `400
+  invalid_request` that changes nothing; each reader also tolerates a
+  malformed stored value (the theme falls back to `classic`). The theme has
+  no env var and no per-device override: it is server-wide.
 - **Watched store (S19)** — `watched(tmdb_id, watched_at)`, keyed by the
   TMDB movie rather than by the library item, so a movie can be marked from
   Browse before it is downloaded and the mark survives the item leaving the

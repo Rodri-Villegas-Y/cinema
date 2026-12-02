@@ -130,9 +130,31 @@ file is ready.
   picked, metadata, download progress, import, every subtitle step — so you
   can tell "stuck" from "working".
 - **Settings**: disk usage, minimum free space, default quality profile,
-  subtitle languages, hardware tier (GPU/CPU) display and override.
+  subtitle languages, hardware tier (GPU/CPU) display and override, and the
+  **Appearance** theme picker.
 - **Delete** a movie (media + subtitles + torrent) from the library.
 - Pages refresh by themselves while things change (no F5).
+
+### Themes
+
+Three looks ship today — **Classic** (the default), **Biomech** and
+**Videoclub** — chosen in *Settings → Appearance*; the choice is server-wide,
+so the TV picks it up on its next refresh.
+
+- Each card previews its theme's artwork and description; picking one applies
+  it immediately and saves it (`PUT /api/settings { uiTheme }`).
+- The choice is mirrored in the browser's `localStorage` and applied before
+  the app renders, so a reload (or the login screen) shows the last theme
+  instead of flashing the default — TV browsers cache aggressively.
+- Backgrounds are the real artwork, fixed behind the UI with a dark scrim, so
+  panels, badges and buttons stay readable over them.
+- **Adding a theme** is two edits and one image: an entry in
+  `THEMES` (`web/src/lib/themes.ts`), a `[data-theme='<id>']` block in
+  `web/src/themes.css` (tokens + component rules), and optionally
+  `web/src/assets/themes/<id>.jpg` imported from that block. The Settings
+  cards, the startup apply and the theme ids in the backend
+  (`UI_THEMES` in `backend/src/settings.ts`) are the only places to touch; see
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#themes-s1-t10).
 
 ## How it works
 

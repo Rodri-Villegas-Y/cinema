@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './lib/api';
 import { onSessionExpired } from './lib/session';
+import { activateTheme, themeStorage } from './lib/themes';
 import type { Route } from './lib/routes';
 import { navigate, useLocation, useRoute } from './lib/use-route';
 import { TopBar } from './components/TopBar';
@@ -73,6 +74,24 @@ export default function App() {
       navigate('/', { replace: true });
     }
   }, [auth, route.name]);
+
+  // The theme is server-wide (T10, S1): reconcile the startup value with the
+  // stored one as soon as we know there is a session. A failure keeps the
+  // cached theme, which is what the login screen already shows.
+  useEffect(() => {
+    if (auth !== 'signed-in') return;
+    let alive = true;
+    api
+      .getSettings()
+      .then((settings) => {
+        if (!alive) return;
+        activateTheme(document.documentElement, themeStorage(), settings.uiTheme);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [auth]);
 
   // New page: start at the top (the Browse grid is tall).
   useEffect(() => {

@@ -66,7 +66,7 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 | T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | done | — |
 | T8 | S8 | Download again → per decision | done | — |
 | T9 | S19 | Watched mark + eye badge → per decision | done | — |
-| T10 | S1 | Theme setting + per-theme tokens and component styles (per `design/cinema-themes/`); SVG backgrounds from `design/cinema-themes/_src/art.py` as fallback until the user's background images arrive | pending | — |
+| T10 | S1 | Settings → Appearance theme picker; registry + per-theme tokens and component styles (per `design/cinema-themes/`); the user's real backgrounds shipped as hashed assets | done | — |
 
 ## Log
 
@@ -416,3 +416,60 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   never be mistaken for the upgrade; archived items answer 404 on upgrade.
   Still open (advisory, from L12): R4-partial-removal-recovery,
   R4-stale-kept-track.
+- **L17** — T10 execution (S1), no commit yet. **Backend**: `ui_theme` in the
+  existing settings store (`UI_THEME_KEY`, `UI_THEMES = classic | biomech |
+  videoclub`, `DEFAULT_UI_THEME = 'classic'`, `isUiTheme`) and in
+  `GET/PUT /api/settings` (`uiTheme`, a `z.enum` in the PUT body, so an
+  unknown value is `400 invalid_request` and writes nothing; an unknown
+  *stored* value reads back as `classic`). It is server-wide and has no env
+  var: `env.example`, compose and `docs/INSTALL.md` are untouched on purpose.
+  **Web registry**: `web/src/lib/themes.ts` is the single list (`THEMES`,
+  `DEFAULT_THEME`) plus the pure helpers `isThemeId`, `resolveTheme(value)`
+  (unknown/missing → default), `themeById`, `applyTheme(root, theme)` (always
+  writes a valid `data-theme`), `readThemeCache`/`writeThemeCache` (tolerate a
+  throwing/absent `localStorage`), `themeStorage()` and `activateTheme`
+  (apply + mirror). `data-theme` lives on `<html>`, with a static
+  `data-theme="classic"` in `index.html` so the first paint is defined.
+  **No flash**: `main.tsx` applies the cached theme before React renders (so
+  the login screen shows it) and `App` reconciles with `GET /api/settings`
+  once there is a session; Settings also reconciles on load. **Picker**:
+  `web/src/components/ThemeCards.tsx` is a real `<fieldset>` with a legend of
+  native radios inside `<label>` cards (arrow keys and Space work, focus ring
+  on `:focus-within`, the selected state on `.tcard--selected` instead of
+  `:has()`, which keeps older TV browsers working); each card previews its
+  theme's own artwork. Picking applies + caches at once, then
+  `PUT /api/settings`, and a failed save reverts to the last saved theme.
+  **CSS**: `styles.css` stays the classic baseline; `web/src/themes.css`
+  (imported once, after it) holds the classic token defaults the themed
+  components read plus the `[data-theme='biomech']` / `[data-theme='videoclub']`
+  token blocks and component rules (topbar/nav/brand, buttons, cards,
+  libcards, badges, hints, inputs/keypad/dropdown/login, filter panel, chips,
+  library toggle, watched sticker, progress + storage bars,
+  dialog/scrim/removal options, settings panels, activity log, cast avatars,
+  titles, pager) ported from the approved artboards and converted from their
+  16px root to the production 20px root (`px / 16` → rem). Classic therefore
+  renders exactly as before: no rule targets `classic`, it only inherits the
+  new tokens' default values.
+  **Backgrounds**: the user's art moved from `web/public/themes/` to
+  `web/src/assets/themes/{biomech,videoclub}.jpg` and is imported from
+  `themes.css`, so Vite emits `dist/assets/<name>-<hash>.jpg` and the backend
+  serves it `immutable` (the `assets/` branch of `backend/src/web.ts`); this
+  avoids `/themes/*.jpg` under the SPA fallback and needs no backend change.
+  It is a fixed `body::before` layer (never `background-attachment: fixed`)
+  with `background-size: cover` and a per-theme dark scrim, so text keeps AA
+  contrast and panels stay opaque. Motion is limited to a border transition
+  under `prefers-reduced-motion: no-preference` (the optional neon flicker was
+  left out). No `.tile` rules: production has no status tiles (those are only
+  on the artboard Dashboard).
+  **Tests**: backend `settings-api.test.ts` (default `classic` over HTTP, the
+  `ui_theme` row after PUT, other settings untouched when only the theme
+  changes, unknown/non-string theme → `400` with the stored value unchanged,
+  unknown stored value reads back as `classic`); web `test/themes.test.ts`
+  (registry order/uniqueness/labels, lookup + fallback, `resolveTheme` on
+  every junk value, cache round-trip/missing/invalid/throwing storage,
+  `applyTheme` never clearing the attribute, `activateTheme`, `themeStorage`
+  with no browser or a blocked one). **Docs**: README *Themes* section (and
+  the Settings feature line) with how to add one; ARCHITECTURE *Themes*
+  subsection, the Settings bullet and the backend *Settings store* bullet.
+  Note: `design/cinema-themes/_src/gen.py` still generates the SVG fallback
+  backgrounds; the app no longer uses them but they stay as artifact source.

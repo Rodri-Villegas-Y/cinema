@@ -9,6 +9,7 @@
 
 import type { PlaybackCapabilities, PlaybackDelivery } from './playback';
 import { expireSession } from './session';
+import type { ThemeId } from './themes';
 
 export interface Genre {
   id: number;
@@ -460,6 +461,8 @@ export interface Settings {
   subtitleLanguages: string[];
   capabilityTier: 'auto' | 'gpu' | 'cpu';
   minFreeGb: number;
+  /** Server-wide UI theme, applied on every device (T10, S1). */
+  uiTheme: ThemeId;
 }
 
 export interface StorageInfo {
@@ -484,6 +487,7 @@ export interface UpdateSettings {
   subtitleLanguages?: string[];
   capabilityTier?: 'auto' | 'gpu' | 'cpu';
   minFreeGb?: number;
+  uiTheme?: ThemeId;
 }
 
 /** A failed API call: `status` is the HTTP status (0 = network failure). */

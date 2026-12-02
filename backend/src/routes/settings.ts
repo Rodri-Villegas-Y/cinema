@@ -2,7 +2,7 @@
  * Settings, storage and capabilities routes (T15, L45).
  *
  * - `GET/PUT /api/settings` — the user-editable overrides (quality profile,
- *   subtitle languages, capability tier, minimum free space).
+ *   subtitle languages, capability tier, minimum free space, UI theme).
  * - `GET /api/storage` — disk usage of the library volume + the guard state.
  * - `GET /api/capabilities` — the resolved hardware tier and whisper device.
  */
@@ -11,7 +11,13 @@ import { z } from 'zod';
 import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { QUALITY_PROFILES, type QualityProfile } from '../quality.js';
 import type { Capabilities } from '../capabilities.js';
-import type { SettingsStore } from '../settings.js';
+import {
+  DEFAULT_UI_THEME,
+  UI_THEMES,
+  UI_THEME_KEY,
+  isUiTheme,
+  type SettingsStore,
+} from '../settings.js';
 import type { Storage } from '../storage.js';
 import type { RequireAuth } from '../auth-plugin.js';
 
@@ -38,6 +44,7 @@ const PutBody = z.object({
   subtitleLanguages: z.array(z.string().regex(LANGUAGE_CODE)).min(1).optional(),
   capabilityTier: z.enum(TIERS).optional(),
   minFreeGb: z.number().min(0).max(100_000).optional(),
+  uiTheme: z.enum(UI_THEMES).optional(),
 });
 
 class InvalidRequest extends Error {}
@@ -80,6 +87,7 @@ export const settingsRoutes: FastifyPluginAsync<SettingsOptions> = async (
 
   app.get('/settings', async () => {
     const storedTier = settings.get(TIER_KEY);
+    const storedTheme = settings.get(UI_THEME_KEY);
     return {
       qualityProfile:
         settings.get(QUALITY_KEY) ?? defaultQualityProfile,
@@ -88,6 +96,8 @@ export const settingsRoutes: FastifyPluginAsync<SettingsOptions> = async (
         ? storedTier
         : 'auto',
       minFreeGb: storage.minFreeGb(),
+      // The theme is server-wide: every device reads it here (T10, S1).
+      uiTheme: isUiTheme(storedTheme) ? storedTheme : DEFAULT_UI_THEME,
     };
   });
 
@@ -107,6 +117,9 @@ export const settingsRoutes: FastifyPluginAsync<SettingsOptions> = async (
     }
     if (body.minFreeGb !== undefined) {
       settings.set(MIN_FREE_KEY, String(body.minFreeGb));
+    }
+    if (body.uiTheme !== undefined) {
+      settings.set(UI_THEME_KEY, body.uiTheme);
     }
     return reply.status(204).send();
   });

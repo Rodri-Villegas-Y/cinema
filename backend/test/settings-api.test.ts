@@ -75,6 +75,7 @@ describe('GET /api/settings', () => {
       subtitleLanguages: ['es'],
       capabilityTier: 'auto',
       minFreeGb: 20,
+      uiTheme: 'classic',
     });
   });
 });
@@ -104,6 +105,7 @@ describe('PUT /api/settings', () => {
       subtitleLanguages: ['ko', 'es'],
       capabilityTier: 'gpu',
       minFreeGb: 50,
+      uiTheme: 'classic',
     });
   });
 
@@ -115,6 +117,117 @@ describe('PUT /api/settings', () => {
       payload: { qualityProfile: 'nope' },
     });
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('the UI theme setting (T10, S1)', () => {
+  it('returns classic when nothing is stored', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().uiTheme).toBe('classic');
+  });
+
+  it('stores a valid theme under the ui_theme key', async () => {
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: { uiTheme: 'videoclub' },
+    });
+    expect(put.statusCode).toBe(204);
+
+    const row = db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('ui_theme') as { value: string } | undefined;
+    expect(row?.value).toBe('videoclub');
+  });
+
+  it('keeps every other setting when only the theme changes', async () => {
+    await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: {
+        qualityProfile: 'max',
+        subtitleLanguages: ['ko'],
+        capabilityTier: 'gpu',
+        minFreeGb: 30,
+      },
+    });
+
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: { uiTheme: 'biomech' },
+    });
+    expect(put.statusCode).toBe(204);
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+    });
+    expect(res.json()).toEqual({
+      qualityProfile: 'max',
+      subtitleLanguages: ['ko'],
+      capabilityTier: 'gpu',
+      minFreeGb: 30,
+      uiTheme: 'biomech',
+    });
+  });
+
+  it('rejects an unknown theme and keeps the stored one', async () => {
+    await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: { uiTheme: 'biomech' },
+    });
+
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: { uiTheme: 'neon' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+
+    const stored = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+    });
+    expect(stored.json().uiTheme).toBe('biomech');
+  });
+
+  it('rejects a theme that is not a string', async () => {
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+      payload: { uiTheme: 3 },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('falls back to classic when the stored value is unknown', async () => {
+    db.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .run('ui_theme', 'neon', Date.now());
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/settings',
+      headers: { cookie: await cookie() },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().uiTheme).toBe('classic');
   });
 });
 
