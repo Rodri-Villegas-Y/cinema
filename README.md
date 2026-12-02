@@ -1,13 +1,13 @@
 # Cinema
 
-Self-hosted, **web-only** Netflix-style app for browsing, downloading and
-watching movies via torrents — with automatic subtitle synchronization,
-translation and generation. Built to run on a home PC and be opened from a
-Smart TV's browser (no TV app installation).
+Self-hosted, **web-only** Netflix-style app: browse the catalog, request a
+movie, and the system finds a torrent, downloads it, imports it, gets
+subtitles that actually fit the film, and plays it in a Smart TV's browser.
+No TV app to install — the TV just opens a URL on your home network.
 
-> **Status:** Phase 1 (movies, web client) is feature-complete; the final
-> on-TV acceptance run is in `docs/INSTALL.md` §10.
-> See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
+> **Status:** Phase 1 (movies, web client) is complete. Series are planned for
+> Phase 1.5. Design: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) ·
+> Install: [`docs/INSTALL.md`](docs/INSTALL.md) · Task log:
 > [`odd/tasks/cinema-phase1.md`](odd/tasks/cinema-phase1.md).
 
 ## ⚠️ Legal notice
@@ -18,83 +18,197 @@ the right to obtain. The authors provide no content and do not condone
 copyright infringement. Some jurisdictions restrict the use of torrent
 networks entirely — use at your own risk.
 
-## What it does
+## Features
 
-- **Catalog** from TMDB: new digital releases, genres, origin country (e.g.
-  Korean thriller), search — a "what exists" browse experience.
-- **On-demand download** through qBittorrent, with an optional VPN
-  kill-switch (gluetun override). Torrent availability is checked per item,
-  never for whole lists (indexers rate-limit).
-- **Quality profiles** (Auto / Max / Minimal / Manual) that pick the right
-  release for your hardware: codec, resolution, audio, size and seeders.
-- **Playback** through Jellyfin, which remuxes or transcodes to HLS based on
-  what the requesting browser actually supports. The MKV stays on disk; the
-  server decides at play time.
-- **Subtitle pipeline** — the differentiator. For every item it: matches by
-  file hash → searches (OpenSubtitles/subdl, quota-aware) → auto-syncs and
-  scores candidates (alass + ffsubsync) → translates when only other-language
-  subs exist → and as a last resort **generates** subtitles with
-  faster-whisper and translates them. "No subtitles exist" is no longer a
-  dead end (e.g. Korean cinema).
+**Browse**
+- Catalog from TMDB: new digital releases, trending, genres, origin country
+  (e.g. *Korea → Thriller*) and search.
+- Pointer-first UI built for TV remotes that move a cursor (no key events
+  needed): large hit targets, edge-scrolling rows, on-screen keyboard.
+
+**Download**
+- Availability is checked **per movie, on demand** through Prowlarr (never for
+  whole lists — indexers rate-limit).
+- **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only
+  hosts), Max, Minimal, Manual. CAM/TS releases and H.264 10-bit are always
+  rejected.
+- qBittorrent download with a **safety check of the file list** before any
+  data arrives (no executables, no password archives, a real video file),
+  automatic fallback to the next release on dead swarms or stalls.
+- Optional **VPN kill-switch** (gluetun) and configurable **torrent
+  retention** (`keep` / seed to a `ratio` / `remove` once imported).
+- **Minimum free space guard**: new downloads are refused when the disk is
+  nearly full.
+
+**Watch**
+- Browser-compatible files (MP4 H.264/AAC…) are **played directly** with HTTP
+  Range — instant seeking, no transcoding. Anything else goes through
+  Jellyfin as HLS (remux, or transcode only when the codec is unsupported).
+- Player with auto-hiding controls, seek bar, ±10/30 s, volume, fullscreen.
+
+**Subtitles** — the differentiator. For every movie, in order, stopping as
+soon as the wanted language is covered:
+1. **Sidecar** — a `.srt` already next to the video.
+2. **OpenSubtitles** — hash match first, then IMDb id; quota-aware (one
+   download at a time, cached).
+3. **Sync & validate** — every candidate is scored against the film's own
+   speech (voice activity detection) and repaired with `alass` /
+   `ffsubsync` when it is off; bad candidates are rejected.
+4. **Translate** — from another language (usually English) with a free local
+   model (OPUS-MT on CTranslate2), or Ollama / any OpenAI-compatible API.
+5. **Generate** — last resort: transcribe the audio with **faster-whisper**
+   in the film's original language (from TMDB), then translate. This is what
+   makes Korean cinema with no subtitles watchable.
+
+Subtitles are drawn **over the picture**, can be shifted ±0.5 s per track
+(with Reset), and never block playback: a movie is watchable as soon as the
+file is ready.
+
+**Operate**
+- **Activity log** per movie (collapsed by default): requested, release
+  picked, metadata, download progress, import, every subtitle step — so you
+  can tell "stuck" from "working".
+- **Settings**: disk usage, minimum free space, default quality profile,
+  subtitle languages, hardware tier (GPU/CPU) display and override.
+- **Delete** a movie (media + subtitles + torrent) from the library.
+- Pages refresh by themselves while things change (no F5).
 
 ## How it works
 
 ```
-TV browser ──HTTP──▶ Cinema Backend ──▶ Jellyfin (playback)
-                     (catalog, download        qBittorrent (torrents)
-                      orchestration, subs)     Prowlarr (indexers)
-                                               Subtitle worker (Python)
+ TV / PC browser
+       │  HTTP (one port on the LAN)
+       ▼
+┌────────────────────── Cinema backend (Node) ───────────────────────┐
+│ auth · TMDB catalog · availability · download orchestration ·      │
+│ import · playback proxy (direct file / HLS) · WebVTT subtitles ·   │
+│ settings · storage · activity log · SQLite                          │
+└──┬───────────────┬───────────────┬────────────────┬────────────────┘
+   │               │               │                │ internal HTTP API
+   ▼               ▼               ▼                ▼ (bearer token)
+ Prowlarr      qBittorrent      Jellyfin      Subtitle worker (Python)
+ (indexers)    (+ gluetun VPN)  (playback)    sidecar · OpenSubtitles ·
+                                              sync · translate · Whisper
 ```
 
-Only the backend port is published to the LAN. Torrent traffic leaves only
-through the VPN tunnel when you run the VPN override.
+Only the backend is reachable from the LAN; Jellyfin, qBittorrent and Prowlarr
+listen on `localhost` for one-time setup. The worker never opens the database:
+it claims jobs and reports progress over the backend's internal API.
+
+**Life of a movie** — two independent state machines, so subtitles never
+gate playback:
+
+```
+media:      requested → searching → downloading → importing → ready
+                                  ↘ stalled / no-torrent-found / rejected / failed
+subtitles:  pending → searching → syncing → translating → generating → ready | none
+```
+
+1. You press **Download**: the backend asks Prowlarr for releases, picks one by
+   quality profile, and adds it to qBittorrent.
+2. When the file list arrives it is safety-checked, then the download runs
+   (dead swarm or stall → next release).
+3. The finished video is **hardlinked** into
+   `media/movies/<Title> (<Year>) [tmdbid-<id>]/` (no copy, no extra space) and
+   Jellyfin is asked to scan it → `ready`.
+4. The subtitle worker claims the movie and runs the pipeline above, writing
+   `<Title> (<Year>).<lang>.srt` next to the video.
+5. Play: the backend serves the file directly (or Jellyfin's HLS) and the
+   subtitles as WebVTT with your stored offset applied.
+
+## Hardware tiers
+
+Real-time work is optional; slow hardware degrades, never breaks.
+
+| | GPU (NVIDIA) | CPU-only (laptop) |
+|---|---|---|
+| Playback of compatible files | direct / remux | direct / remux |
+| HEVC playback | hardware transcode | avoided: Auto prefers H.264 |
+| Subtitle sync | seconds | ~1 min |
+| Whisper generation | minutes (`large-v3`) | ~30 min per film (`small`), optional |
+
+## Getting started
+
+Full guide (Linux, Windows + Docker Desktop, VPN, GPU, opening it on the TV,
+acceptance checklist, troubleshooting): **[`docs/INSTALL.md`](docs/INSTALL.md)**.
+
+```bash
+cp env.example .env           # set ADMIN_PASSWORD, TMDB_API_KEY, MEDIA_ROOT…
+docker compose up -d --build
+# one-time: Jellyfin library + API key, Prowlarr indexers, qBittorrent password
+# optional VPN kill-switch:
+docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+```
+
+Open `http://<server-ip>:8082` on the TV (`APP_PORT`). On Windows + Docker
+Desktop the port may only answer on `localhost`; the guide explains
+`tools/lan-proxy.mjs` and how to install it as an automatic service.
+
+Requirements: Docker Compose v2.24+, a free TMDB API key, Prowlarr indexers of
+your choice, and optionally a VPN subscription and an OpenSubtitles account.
+Every setting is documented in [`env.example`](env.example).
+
+## Project structure
+
+```
+backend/        Node 22 + TypeScript + Fastify + better-sqlite3
+  src/            app.ts (routes wiring) · index.ts (process wiring)
+                  tmdb · indexer · quality · release (catalog & release picking)
+                  torrent · downloads · safety · retention (qBittorrent)
+                  imports · jellyfin · playback (library & streaming)
+                  subtitles · subtitle-jobs (WebVTT + worker job queue)
+                  settings · storage · capabilities · removal · events
+                  routes/ (HTTP API) · db.ts (migrations)
+  test/           vitest
+web/            React + Vite + TypeScript SPA, served by the backend
+  src/screens/    Dashboard · Browse · Detail · Library · Player · Settings · Login
+  src/lib/        API client, routing, player/subtitle helpers, live refresh
+  test/           vitest (pure helpers)
+worker/         Python 3.12 subtitle pipeline (own Docker image)
+  cinema_worker/  pipeline · sidecar · opensubtitles · sync · translation/ ·
+                  transcribe · generate_stage · client (internal API)
+  tests/          unittest (also run during the image build)
+shared/         placeholder workspace (no shared code yet)
+docs/           ARCHITECTURE.md (design) · INSTALL.md (install & operations)
+tools/          lan-proxy.mjs + windows/ installer · tv-probe (TV capability probe)
+odd/tasks/      the implementation plan and decision log (specs, tasks, log)
+docker-compose*.yml   base stack · VPN override · GPU override
+```
+
+## Development
+
+```bash
+npm ci                                   # backend + web workspaces
+npm test --workspace backend             # vitest
+npm test --workspace web
+npm run typecheck --workspace backend    # same for web
+npm run build --workspace web            # SPA → web/dist (served by the backend)
+
+cd worker && PYTHONPATH=. python -m unittest discover -s tests
+# or inside the image: docker compose run --rm worker python -m unittest discover -s tests
+```
+
+Contributor and AI-agent conventions: [`AGENTS.md`](AGENTS.md).
 
 ## Tech stack
 
 | Part | Stack |
 | --- | --- |
-| Backend | Node ≥ 22, TypeScript, Fastify, better-sqlite3, vitest |
+| Backend | Node ≥ 22, TypeScript, Fastify, better-sqlite3, zod, vitest |
 | Web | React, Vite, TypeScript, hls.js |
-| Subtitle worker | Python 3.12 (alass, ffsubsync, faster-whisper) |
-| Engines | Jellyfin, qBittorrent, Prowlarr, gluetun |
-
-## Repository layout
-
-```
-backend/   Node orchestrator (catalog, download, import, playback proxy, subs)
-web/       React SPA (pointer-first UI for TV remotes)
-worker/    Python subtitle pipeline
-shared/    API types shared between backend and web
-docs/      ARCHITECTURE.md (design), INSTALL.md (install + operations guide)
-odd/       task plan and log
-tools/     lan-proxy (Windows LAN access), windows/ service installer, tv-probe
-```
-
-## Getting started
-
-Full guide: **[`docs/INSTALL.md`](docs/INSTALL.md)** (Linux, Windows + Docker
-Desktop, VPN, GPU/CPU tiers, opening it on the TV, acceptance checklist).
-
-```bash
-cp env.example .env          # set ADMIN_PASSWORD, TMDB_API_KEY, MEDIA_ROOT
-docker compose up -d --build
-# one-time: Jellyfin library + API key, Prowlarr indexers, qBittorrent password
-# with the VPN kill-switch:
-docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
-```
-
-Open `http://<your-server-ip>:8082` in the TV's browser (`APP_PORT`). On
-Windows + Docker Desktop the port may answer only on localhost — the guide
-explains `tools/lan-proxy.mjs` and how to run it automatically.
-
-Requirements: Docker Compose v2.24+, a free TMDB API key, and a VPN
-subscription (recommended). A GPU is optional — the stack runs CPU-only (see
-the hardware capability tiers in `docs/ARCHITECTURE.md`).
+| Subtitle worker | Python 3.12, ffmpeg, webrtcvad, alass, ffsubsync, CTranslate2 + OPUS-MT, faster-whisper |
+| Engines | Jellyfin, qBittorrent, Prowlarr, gluetun (optional) |
 
 ## Attribution
 
-This product uses the [TMDB](https://www.themoviedb.org/) API but is not
-endorsed or certified by TMDB.
+- This product uses the [TMDB](https://www.themoviedb.org/) API but is not
+  endorsed or certified by TMDB.
+- Subtitles from [OpenSubtitles.com](https://www.opensubtitles.com/) (your own
+  account).
+- Translation models: [Helsinki-NLP OPUS-MT](https://github.com/Helsinki-NLP/Opus-MT)
+  (Apache-2.0), run with [CTranslate2](https://github.com/OpenNMT/CTranslate2).
+- Speech recognition: [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+  (MIT) with OpenAI Whisper models (MIT).
 
 ## License
 
