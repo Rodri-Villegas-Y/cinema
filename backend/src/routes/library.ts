@@ -504,7 +504,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   app.post('/:itemId/upgrade', claimedUpgrade(async (req, reply) => {
     const { itemId } = parse(ItemParams, req.params);
     const item = library.get(itemId);
-    if (!item) return reply.status(404).send({ error: 'not_found' });
+    // An archived item left the library: nothing would ever poll its upgrade.
+    if (!item || item.archivedAt !== null) {
+      return reply.status(404).send({ error: 'not_found' });
+    }
     if (!downloads) return reply.status(503).send({ error: 'unavailable' });
 
     if (item.upgradeState !== null) {

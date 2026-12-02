@@ -36,7 +36,7 @@ import {
 import { parseRelease } from './release.js';
 import { classifyFiles, type TorrentFile } from './safety.js';
 import { QbtError, type QbtTorrentInfo, type TorrentClient } from './torrent.js';
-import { pickUpgrade } from './upgrade.js';
+import { pickUpgrade, sameInfoHash } from './upgrade.js';
 import type { Events } from './events.js';
 
 const CATEGORY = 'movies';
@@ -971,7 +971,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       const hash = item.upgradeInfoHash;
       // A release that is never imported has nothing worth keeping; the hash
       // the item plays is not ours to delete even if a row says so.
-      if (hash && hash !== item.selectedInfoHash) {
+      if (hash && !sameInfoHash(hash, item.selectedInfoHash)) {
         await removeTorrent(hash, true);
       }
       library.update(item.id, idleUpgradeFields());

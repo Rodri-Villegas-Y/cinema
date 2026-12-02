@@ -409,3 +409,10 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   the ARCHITECTURE "A better version" section records the recovery, the shared
   folder guard and the DTO rule.
 - **L15** — T8 native-review corrections: R4-concurrent-upgrade-claim (the upgrade route claims the item in-process before its first `await`, released in a `finally`, so two requests can no longer start competing upgrades) and R4-upgrade-swap-db-failure (`importUpgrade` stores the new `filePath` before deleting the old file, drops the new one and gives the upgrade up when that update throws, and only reports a failing removal of the old file).
+- **L16** — Native review of `1fc25db..59ccaf5` (T8/T9, escalated item 1)
+  approved after one correction (lineage `review-e41a98bbc22c2ea0`). Advisory
+  follow-ups fixed: info hashes compare case-insensitively (`sameInfoHash`) in
+  upgrade selection and stale-upgrade recovery, so the playing torrent can
+  never be mistaken for the upgrade; archived items answer 404 on upgrade.
+  Still open (advisory, from L12): R4-partial-removal-recovery,
+  R4-stale-kept-track.

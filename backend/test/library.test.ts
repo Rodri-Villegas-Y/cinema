@@ -1417,6 +1417,19 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
     });
   });
 
+  it('refuses an archived item: nothing would ever poll its upgrade', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, { archivedAt: Date.now() });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
   it('refuses an item that is not playable yet', async () => {
     const { item } = readyItem720();
     library.update(item.id, { mediaState: 'downloading', filePath: null });

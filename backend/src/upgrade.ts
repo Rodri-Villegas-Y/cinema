@@ -42,6 +42,14 @@ export function currentReleaseOf(
  * same torrent are excluded even if their name parses better: downloading the
  * file the item already plays is not an upgrade.
  */
+/** Info hashes are hex: the same torrent may arrive in either case. */
+export function sameInfoHash(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  return Boolean(a && b && a.toLowerCase() === b.toLowerCase());
+}
+
 export function pickUpgrade<T extends IndexerCandidate>(
   candidates: readonly T[],
   item: LibraryItem,
@@ -51,7 +59,7 @@ export function pickUpgrade<T extends IndexerCandidate>(
   const current = currentReleaseOf(item);
   const better = candidates.filter(
     (candidate) =>
-      !(candidate.infoHash && candidate.infoHash === item.selectedInfoHash) &&
+      !sameInfoHash(candidate.infoHash, item.selectedInfoHash) &&
       isBetterRelease(candidate.release, current, profile, options),
   );
   return pickRelease(better, profile, options);

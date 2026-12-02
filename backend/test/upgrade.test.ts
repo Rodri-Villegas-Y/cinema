@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseRelease } from '../src/release.js';
 import { isBetterRelease, releaseOrder } from '../src/quality.js';
-import { currentReleaseOf, pickUpgrade } from '../src/upgrade.js';
+import { currentReleaseOf, pickUpgrade, sameInfoHash } from '../src/upgrade.js';
 import { score } from '../src/quality.js';
 import type { IndexerCandidate } from '../src/indexer.js';
 import type { LibraryItem } from '../src/library.js';
@@ -212,6 +212,18 @@ describe('pickUpgrade (S8)', () => {
         'auto',
       ),
     ).toBeNull();
+  });
+
+  it('never picks the release the item already has, whatever the hash case', () => {
+    const picked = pickUpgrade(
+      [candidate('The.Matrix.1999.1080p.WEB-DL.H.264-GRP', 'OLD-HASH')],
+      item(),
+      'auto',
+    );
+
+    expect(picked).toBeNull();
+    expect(sameInfoHash('ABCdef', 'abcDEF')).toBe(true);
+    expect(sameInfoHash('abc', null)).toBe(false);
   });
 
   it('never picks the release the item already has', () => {
