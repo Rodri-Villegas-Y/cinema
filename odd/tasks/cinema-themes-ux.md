@@ -57,16 +57,16 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | inline — design artifact `design/cinema-themes/` for validation | done | (this commit) |
-| T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | done | — |
-| T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | done | — |
-| T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | done | — |
-| T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | done | — |
-| T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | done | — |
-| T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | done | — |
-| T8 | S8 | Download again → per decision | done | — |
-| T9 | S19 | Watched mark + eye badge → per decision | done | — |
-| T10 | S1 | Settings → Appearance theme picker; registry + per-theme tokens and component styles (per `design/cinema-themes/`); the user's real backgrounds shipped as hashed assets | done | — |
+| T1 | S1 | inline — design artifact `design/cinema-themes/` for validation | done | bc40f5f |
+| T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | done | b714206 |
+| T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | done | cb9c6b0 |
+| T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | done | cb9c6b0 |
+| T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | done | 10a460d |
+| T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | done | 10a460d |
+| T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | done | 47aece3, 1fc25db |
+| T8 | S8 | Download again → per decision | done | 8561692, b19839a, 59ccaf5, 02a05c2 |
+| T9 | S19 | Watched mark + eye badge → per decision | done | 8561692 |
+| T10 | S1 | Settings → Appearance theme picker; registry + per-theme tokens and component styles (per `design/cinema-themes/`); the user's real backgrounds shipped as hashed assets | done | 61de6f2 |
 
 ## Log
 
@@ -473,3 +473,7 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   subsection, the Settings bullet and the backend *Settings store* bullet.
   Note: `design/cinema-themes/_src/gen.py` still generates the SVG fallback
   backgrounds; the app no longer uses them but they stay as artifact source.
+- **L18** — Close: full suites green on `61de6f2` (backend 555 passed / 2
+  skipped, web 304 passed, typechecks + build OK, worker 649 OK). Visual check
+  of the login screen per theme via Vite dev + Edge headless. Not verified:
+  authenticated screens per theme against a live backend, and the TV.
