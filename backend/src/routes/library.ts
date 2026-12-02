@@ -25,6 +25,7 @@ import {
 import {
   MEDIA_STATES,
   SUBTITLE_STATES,
+  UPGRADE_STATES,
   type LibraryItem,
   type LibraryStore,
 } from '../library.js';
@@ -33,11 +34,21 @@ import type { Downloads, ItemProgress } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
+import { pickUpgrade } from '../upgrade.js';
 import type { SettingsStore } from '../settings.js';
 import type { Storage } from '../storage.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
 const MAX_CANDIDATES = 20;
+
+/** The better-version run of an item as the UI shows it (S8). */
+export interface ItemUpgrade {
+  state: 'searching' | 'downloading' | 'importing';
+  /** Stored quality label of the release being downloaded, e.g. `1080p WEB-DL H.264`. */
+  quality: string | null;
+  /** The same measurement the media bar uses, while it downloads. */
+  progress: ItemProgress | null;
+}
 
 export interface LibraryOptions {
   tmdb: Tmdb;
@@ -147,9 +158,20 @@ function searchQueryFor(
 function itemDto(
   item: LibraryItem,
   progress: ItemProgress | null = null,
-): LibraryItem & { progress: ItemProgress | null } {
+  upgrade: ItemUpgrade | null = null,
+): Omit<LibraryItem, 'selectedMagnetUrl' | 'upgradeMagnetUrl'> & {
+  progress: ItemProgress | null;
+  upgrade: ItemUpgrade | null;
+} {
+  // The stored magnet is a Prowlarr proxy url with the api key in it: a
+  // backend-only handle the browser never needs (T7/S8).
+  const {
+    selectedMagnetUrl: _selectedMagnetUrl,
+    upgradeMagnetUrl: _upgradeMagnetUrl,
+    ...rest
+  } = item;
   return {
-    ...item,
+    ...rest,
     mediaState: MEDIA_STATES.includes(item.mediaState)
       ? item.mediaState
       : 'failed',
@@ -157,6 +179,7 @@ function itemDto(
       ? item.subtitleState
       : 'none',
     progress,
+    upgrade,
   };
 }
 
@@ -178,6 +201,29 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   function progressOf(item: LibraryItem): ItemProgress | null {
     if (item.mediaState !== 'downloading') return null;
     return downloads?.progressFor(item.id) ?? null;
+  }
+
+  /**
+   * S8: the better-version run in flight. It is a separate state from the
+   * media one on purpose: the item stays `ready` (and playable) while the new
+   * release downloads, and only swaps its file when it is imported.
+   */
+  function upgradeOf(item: LibraryItem): ItemUpgrade | null {
+    const state = item.upgradeState;
+    if (state === null || !UPGRADE_STATES.includes(state)) return null;
+    return {
+      state,
+      quality: item.upgradeQuality,
+      progress:
+        state === 'downloading'
+          ? (downloads?.upgradeProgressFor(item.id) ?? null)
+          : null,
+    };
+  }
+
+  /** One item with everything the UI reads, including its upgrade (S8). */
+  function present(item: LibraryItem) {
+    return itemDto(item, progressOf(item), upgradeOf(item));
   }
 
   /**
@@ -238,7 +284,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   app.get('/items', async () => {
     const items = await Promise.all(library.list().map(backfillPoster));
     return {
-      items: items.map((item) => itemDto(item, progressOf(item))),
+      items: items.map(present),
     };
   });
 
@@ -255,12 +301,12 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
     if (existing) {
       if (existing.archivedAt === null) {
-        return { item: itemDto(existing, progressOf(existing)) };
+        return { item: present(existing) };
       }
       const revived =
         library.update(existing.id, { archivedAt: null }) ?? existing;
       events?.add(revived.id, 'request', 'Added to the library again');
-      return { item: itemDto(revived, progressOf(revived)) };
+      return { item: present(revived) };
     }
 
     const movie = await tmdb.movieDetails(body.tmdbId);
@@ -275,7 +321,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       subtitleState: 'none',
     });
     events?.add(item.id, 'request', 'Added to the library');
-    return { item: itemDto(item) };
+    return { item: present(item) };
   });
 
   app.post('/request', async (req, reply) => {
@@ -310,7 +356,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         'request',
         `Request ignored: already ${existing.mediaState}`,
       );
-      return { item: itemDto(existing, progressOf(existing)) };
+      return { item: present(existing) };
     }
 
     // T15: refuse a new download when the library volume is below the
@@ -372,7 +418,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           selectedMagnetUrl: null,
           selectedQuality: null,
         }) ?? item;
-      return { item: itemDto(notFound) };
+      return { item: present(notFound) };
     }
 
     const quality = qualityLabel(selected.release);
@@ -401,7 +447,93 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       });
     }
 
-    return { item: itemDto(updated), selected: candidateDto(selected) };
+    return { item: present(updated), selected: candidateDto(selected) };
+  });
+
+  /**
+   * S8: "Look for a better version" — the replacement for "Download again",
+   * which did nothing on a movie that is already `ready` (L53).
+   *
+   * It searches the indexer, keeps only the releases that are strictly better
+   * than the one on disk (see `isBetterRelease`: resolution first, then the
+   * profile's own source/codec order) and starts the best of them. A search
+   * that finds nothing better is not an error and changes nothing: it answers
+   * `{ upgraded: false, reason: 'no_better_release' }`.
+   *
+   * The current file stays playable for the whole download; `imports.ts`
+   * replaces it only once the new video is in place. The media state is never
+   * touched here, so request-ignoring on `ready` keeps working unchanged.
+   */
+  app.post('/:itemId/upgrade', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    const item = library.get(itemId);
+    if (!item) return reply.status(404).send({ error: 'not_found' });
+    if (!downloads) return reply.status(503).send({ error: 'unavailable' });
+
+    if (item.upgradeState !== null) {
+      return {
+        upgraded: false,
+        reason: 'upgrade_in_progress',
+        item: present(item),
+      };
+    }
+    if (item.mediaState !== 'ready' || !item.filePath) {
+      return reply.status(409).send({ error: 'not_ready' });
+    }
+
+    // A new version needs the same free space the first download needed.
+    if (storage && !(await storage.hasFreeSpace())) {
+      return reply.status(507).send({ error: 'insufficient_storage' });
+    }
+
+    const profile = isQualityProfile(item.qualityProfile)
+      ? item.qualityProfile
+      : defaultProfile;
+    const options = {
+      preferH264: capabilities ? capabilities.preferH264() : preferH264,
+    };
+    const movie = await tmdb.movieDetails(item.tmdbId);
+    const candidates = await indexer.search(
+      searchQueryFor(item.tmdbId, movie),
+    );
+    const selected = pickUpgrade(candidates, item, profile, options);
+
+    if (!selected) {
+      events?.add(itemId, 'download', 'No better version found', 'warn');
+      return {
+        upgraded: false,
+        reason: 'no_better_release',
+        item: present(item),
+      };
+    }
+
+    const quality = qualityLabel(selected.release);
+    const updated =
+      library.update(itemId, {
+        upgradeState: 'searching',
+        upgradeTitle: selected.title,
+        upgradeInfoHash: selected.infoHash,
+        upgradeMagnetUrl: selected.magnetUrl,
+        upgradeQuality: quality,
+        upgradeDownloadPath: null,
+      }) ?? item;
+    events?.add(
+      itemId,
+      'download',
+      `Better version found: ${selected.title} (${quality})`,
+    );
+
+    // Fire-and-forget, exactly like a first download: adding the torrent and
+    // reading its file list takes seconds and the response must not wait.
+    void downloads.startUpgrade(itemId).catch((error) => {
+      console.error(`upgrade start failed for item ${itemId}`, error);
+    });
+
+    return {
+      upgraded: true,
+      item: present(updated),
+      selected: candidateDto(selected),
+    };
   });
 
   /** The activity log of one item (T17), oldest → newest. */
@@ -441,7 +573,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         : `Removed from the library — ${kept} subtitle track(s) kept`,
     );
     const item = library.get(itemId);
-    return { item: item ? itemDto(item) : null, removal: result };
+    return { item: item ? present(item) : null, removal: result };
   });
 
   /**

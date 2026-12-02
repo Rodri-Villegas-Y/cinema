@@ -74,6 +74,8 @@ class FakeTorrent implements TorrentClient {
   readonly deleted: { hashes: string[]; deleteFiles: boolean }[] = [];
   readonly infoCalls: string[][] = [];
   logins = 0;
+  /** Make every add fail, as qBittorrent being down would. */
+  failAdds = false;
 
   private readonly behaviors = new Map<string, Behavior>();
 
@@ -100,6 +102,7 @@ class FakeTorrent implements TorrentClient {
 
   async addTorrent(input: AddTorrentInput): Promise<string> {
     this.added.push(input);
+    if (this.failAdds) throw new QbtError('qbittorrent down', 500);
     return input.infoHash ?? 'generated-hash';
   }
 
@@ -1000,5 +1003,180 @@ describe('item events (T17)', () => {
       expect(message).not.toContain(SAVE_PATH);
       expect(message).not.toContain('http');
     }
+  });
+});
+
+// --- S8: "look for a better version" ---------------------------------------
+
+/** A playable item with an upgrade the route already picked. */
+function upgradingItem(overrides: Partial<LibraryItem> = {}): LibraryItem {
+  const created = library.create({
+    tmdbId: 603,
+    title: 'The Matrix',
+    year: 1999,
+    qualityProfile: 'auto',
+  });
+  return library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: '/library/media/movies/The Matrix (1999)/The Matrix (1999).mkv',
+    selectedInfoHash: 'aaa',
+    selectedTitle: 'The.Matrix.1999.720p.WEB-DL.H.264-GRP',
+    selectedQuality: '720p WEB-DL H.264',
+    upgradeState: 'searching',
+    upgradeInfoHash: 'bbb',
+    upgradeTitle: 'The.Matrix.1999.1080p.WEB-DL.H.264-GRP',
+    upgradeQuality: '1080p WEB-DL H.264',
+    ...overrides,
+  }) as LibraryItem;
+}
+
+describe('startUpgrade (S8)', () => {
+  it('downloads the picked release while the item stays playable', async () => {
+    const item = upgradingItem();
+    torrent.setFiles('bbb', [], [MOVIE_FILE]);
+
+    await downloads.startUpgrade(item.id);
+
+    expect(torrent.added).toHaveLength(1);
+    expect(torrent.added[0]).toMatchObject({
+      paused: false,
+      savePath: SAVE_PATH,
+      category: 'movies',
+      infoHash: 'bbb',
+    });
+    expect(torrent.started).toEqual(['bbb']);
+
+    const stored = library.get(item.id) as LibraryItem;
+    // The media fields are what the player reads right now: untouched.
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(item.filePath);
+    expect(stored.selectedInfoHash).toBe('aaa');
+    expect(stored.upgradeState).toBe('downloading');
+    expect(stored.upgradeInfoHash).toBe('bbb');
+  });
+
+  it('ignores an item that has no upgrade in flight', async () => {
+    const item = upgradingItem({ upgradeState: null });
+
+    await downloads.startUpgrade(item.id);
+
+    expect(torrent.added).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
+  it('clears the upgrade and keeps the old file when no release is usable', async () => {
+    const item = upgradingItem();
+    torrent.setFiles('bbb', [RAR_FILE]);
+
+    await downloads.startUpgrade(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    // A failed upgrade must never make a playable movie worse.
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(item.filePath);
+    expect(stored.selectedInfoHash).toBe('aaa');
+    expect(stored.upgradeState).toBeNull();
+    expect(stored.upgradeInfoHash).toBeNull();
+    expect(stored.upgradeTitle).toBeNull();
+  });
+
+  it('keeps the item ready when qBittorrent is unreachable', async () => {
+    const item = upgradingItem();
+    torrent.failAdds = true;
+
+    await expect(downloads.startUpgrade(item.id)).rejects.toBeTruthy();
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.upgradeState).toBeNull();
+  });
+});
+
+describe('pollUpgrades (S8)', () => {
+  it('moves a completed upgrade to importing and stores its path', async () => {
+    const item = upgradingItem({ upgradeState: 'downloading' });
+    const contentPath = `${SAVE_PATH}/The.Matrix.1999.1080p/movie.mkv`;
+    torrent.setInfos('bbb', {
+      state: 'uploading',
+      progress: 1,
+      content_path: contentPath,
+    });
+
+    await downloads.pollUpgrades();
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(item.filePath);
+    expect(stored.upgradeState).toBe('importing');
+    expect(stored.upgradeDownloadPath).toBe(contentPath);
+  });
+
+  it('keeps the upgrade progress readable over REST', async () => {
+    const item = upgradingItem({ upgradeState: 'downloading' });
+    torrent.setInfos('bbb', {
+      state: 'downloading',
+      progress: 0.25,
+      size: 4 * GB,
+      completed: GB,
+      eta: 120,
+    });
+
+    await downloads.pollUpgrades();
+
+    expect(downloads.upgradeProgressFor(item.id)).toEqual({
+      fraction: 0.25,
+      downloadedBytes: GB,
+      totalBytes: 4 * GB,
+      etaSeconds: 120,
+    });
+    // The media progress stays empty: the item is not downloading media.
+    expect(downloads.progressFor(item.id)).toBeNull();
+  });
+
+  it('falls back to another strictly better release', async () => {
+    const item = upgradingItem({ upgradeState: 'downloading' });
+    indexer.results = [
+      // Not better than the current 720p WEB-DL: never a fallback (S8).
+      candidate('The.Matrix.1999.720p.WEB-DL.H.264-SAME', 'ddd', 99),
+      candidate('The.Matrix.1999.1080p.BluRay.H.264-GOOD', 'ccc', 40),
+    ];
+    torrent.setInfos('bbb', { state: 'stalledDL', progress: 0 });
+    torrent.setFiles('ccc', [MOVIE_FILE]);
+
+    await downloads.pollUpgrades();
+
+    expect(torrent.added.map((entry) => entry.infoHash)).toEqual(['ccc']);
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.upgradeState).toBe('downloading');
+    expect(stored.upgradeInfoHash).toBe('ccc');
+    expect(stored.mediaState).toBe('ready');
+  });
+
+  it('drops the upgrade when every attempt stalls', async () => {
+    const item = upgradingItem({ upgradeState: 'downloading' });
+    torrent.setInfos('bbb', { state: 'stalledDL', progress: 0 });
+
+    await downloads.pollUpgrades();
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(item.filePath);
+    expect(stored.upgradeState).toBeNull();
+    expect(downloads.upgradeProgressFor(item.id)).toBeNull();
+  });
+
+  it('never polls a media download or the other way around', async () => {
+    const media = searchingItem({ mediaState: 'downloading' });
+    const upgrade = upgradingItem({ upgradeState: 'downloading' });
+    torrent.setInfos('aaa', { state: 'downloading', progress: 0.5 });
+    torrent.setInfos('bbb', { state: 'downloading', progress: 0.5 });
+
+    await downloads.pollUpgrades();
+    expect(broadcasts.map((event) => event.itemId)).toEqual([upgrade.id]);
+
+    broadcasts.length = 0;
+    await downloads.pollDownloads();
+    expect(broadcasts.map((event) => event.itemId)).toEqual([media.id]);
   });
 });

@@ -457,3 +457,241 @@ describe('item events (T17)', () => {
     ]);
   });
 });
+
+// --- S8: the upgrade swap --------------------------------------------------
+
+interface TorrentDelete {
+  hashes: string | string[];
+  deleteFiles: boolean;
+}
+
+const torrentDeletes: TorrentDelete[] = [];
+
+const fakeTorrent = {
+  async delete(hashes: string | string[], deleteFiles = false) {
+    torrentDeletes.push({ hashes, deleteFiles });
+  },
+};
+
+/** A playable item whose video already sits in its movie folder (S8). */
+function playedItem(
+  mainName = 'Hope.2026.1080p.mkv',
+): {
+  item: LibraryItem;
+  dir: string;
+  video: string;
+  subtitle: string;
+  download: string;
+  newMain: string;
+} {
+  const dir = path.join(tmp, 'media', 'movies', 'Hope (2026) [tmdbid-603]');
+  const video = writeFile(dir, 'Hope (2026).mkv', Buffer.alloc(2048, 5));
+  const subtitle = writeFile(dir, 'Hope (2026).es.srt', Buffer.from('subs'));
+  const download = path.join(tmp, 'torrents', 'Hope.2026.1080p.WEB-DL');
+  const newMain = writeFile(download, mainName, Buffer.alloc(4096, 7));
+
+  const created = library.create({
+    tmdbId: TMDB_ID,
+    title: 'Hope',
+    year: 2026,
+    qualityProfile: 'auto',
+  });
+  const item = library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'old-hash',
+    selectedTitle: 'Hope.2026.720p.WEB-DL.H.264-GRP',
+    selectedQuality: '720p WEB-DL H.264',
+    upgradeState: 'importing',
+    upgradeInfoHash: 'new-hash',
+    upgradeTitle: 'Hope.2026.1080p.WEB-DL.H.264-GRP',
+    upgradeQuality: '1080p WEB-DL H.264',
+    upgradeDownloadPath: download,
+  }) as LibraryItem;
+  library.insertTracks(item.id, [
+    { language: 'es', path: subtitle, source: 'opensubtitles' },
+  ]);
+  return { item, dir, video, subtitle, download, newMain };
+}
+
+function upgradeImports(): Imports {
+  return createImports({
+    library,
+    libraryDir: tmp,
+    jellyfin,
+    events: itemEvents,
+    torrent: fakeTorrent,
+    jellyfinTries: 1,
+    sleep: async () => {},
+    onWarning: (message) => warnings.push(message),
+    onError: (error) => errors.push(error),
+  });
+}
+
+describe('importUpgrade (S8)', () => {
+  beforeEach(() => {
+    torrentDeletes.length = 0;
+  });
+
+  it('swaps the video in place, keeps the subtitles and drops the old torrent', async () => {
+    const { item, video, subtitle, newMain } = playedItem();
+
+    await upgradeImports().importUpgrade(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    // Same folder, same name: the new file replaced the old one.
+    expect(stored.filePath).toBe(video);
+    expect(fs.readFileSync(video)).toEqual(fs.readFileSync(newMain));
+    // The new release becomes the item's own quality.
+    expect(stored.selectedInfoHash).toBe('new-hash');
+    expect(stored.selectedTitle).toBe('Hope.2026.1080p.WEB-DL.H.264-GRP');
+    expect(stored.selectedQuality).toBe('1080p WEB-DL H.264');
+    expect(stored.upgradeState).toBeNull();
+    expect(stored.upgradeInfoHash).toBeNull();
+    expect(stored.upgradeDownloadPath).toBeNull();
+    // The subtitle pipeline re-validates the kept tracks against the new
+    // file: the tracks themselves are untouched.
+    expect(stored.subtitleState).toBe('pending');
+    expect(fs.existsSync(subtitle)).toBe(true);
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ language: 'es', source: 'opensubtitles' }),
+    ]);
+    // The torrent of the old version is removed only after the swap.
+    expect(torrentDeletes).toEqual([
+      { hashes: 'old-hash', deleteFiles: true },
+    ]);
+    expect(jellyfin.refreshes).toBe(1);
+  });
+
+  it('removes the old file when the new one has another extension', async () => {
+    const { item, dir, video, newMain } = playedItem('Hope.2026.1080p.mp4');
+
+    await upgradeImports().importUpgrade(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    const dest = path.join(dir, 'Hope (2026).mp4');
+    expect(stored.filePath).toBe(dest);
+    expect(fs.readFileSync(dest)).toEqual(fs.readFileSync(newMain));
+    expect(fs.existsSync(video)).toBe(false);
+  });
+
+  it('keeps the old version playable when the new download has no video', async () => {
+    const { item, video } = playedItem();
+    const dir = path.join(tmp, 'torrents', 'Hope.2026.1080p.WEB-DL-broken');
+    writeFile(dir, 'info.txt', Buffer.from('no video here'));
+    const broken = library.update(item.id, {
+      upgradeDownloadPath: dir,
+    }) as LibraryItem;
+
+    await upgradeImports().importUpgrade(broken.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(video);
+    expect(fs.existsSync(video)).toBe(true);
+    expect(stored.selectedInfoHash).toBe('old-hash');
+    expect(stored.upgradeState).toBeNull();
+    // Only the useless new download is dropped; the old torrent is untouched.
+    expect(torrentDeletes).toEqual([
+      { hashes: 'new-hash', deleteFiles: true },
+    ]);
+    expect(jellyfin.refreshes).toBe(0);
+  });
+
+  it('keeps the old video when the swap cannot rename over it', async () => {
+    const { item, dir, video } = playedItem();
+    // A locked file (the TV is streaming it) is the realistic failure here.
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('file is locked'), { code: 'EPERM' });
+    });
+
+    await upgradeImports().importUpgrade(item.id);
+
+    expect(fs.readFileSync(video)).toEqual(Buffer.alloc(2048, 5));
+    // No half-done swap: no staging file left and no second video.
+    expect(fs.readdirSync(dir).filter((name) => name.includes('upgrade'))).toEqual(
+      [],
+    );
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.mediaState).toBe('ready');
+    expect(stored.filePath).toBe(video);
+    expect(stored.selectedInfoHash).toBe('old-hash');
+    expect(stored.upgradeState).toBeNull();
+    expect(torrentDeletes.some((entry) => entry.hashes === 'old-hash')).toBe(
+      false,
+    );
+  });
+
+  it('refuses a video path outside the library and touches nothing', async () => {
+    const { item, video, newMain } = playedItem();
+    const outside = writeFile(
+      path.join(tmp, 'outside'),
+      'Hope (2026).mkv',
+      Buffer.alloc(1024, 1),
+    );
+    library.update(item.id, { filePath: outside });
+
+    await upgradeImports().importUpgrade(item.id);
+
+    expect(fs.readFileSync(outside)).toEqual(Buffer.alloc(1024, 1));
+    expect(fs.existsSync(video)).toBe(true);
+    expect(fs.readFileSync(video)).not.toEqual(fs.readFileSync(newMain));
+    expect(torrentDeletes.some((entry) => entry.hashes === 'old-hash')).toBe(
+      false,
+    );
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.upgradeState).toBeNull();
+    expect(stored.filePath).toBe(outside);
+  });
+
+  it('refuses a video that is not inside a movie folder', async () => {
+    const { item, newMain } = playedItem();
+    const loose = writeFile(
+      path.join(tmp, 'media', 'movies'),
+      'loose.mkv',
+      Buffer.from('x'),
+    );
+    library.update(item.id, { filePath: loose });
+
+    await upgradeImports().importUpgrade(item.id);
+
+    expect(fs.readFileSync(loose)).toEqual(Buffer.from('x'));
+    expect(fs.existsSync(newMain)).toBe(true);
+    expect(torrentDeletes.some((entry) => entry.hashes === 'old-hash')).toBe(
+      false,
+    );
+    expect((library.get(item.id) as LibraryItem).upgradeState).toBeNull();
+  });
+
+  it('ignores an item without an upgrade to import', async () => {
+    const { item, video } = playedItem();
+    library.update(item.id, { upgradeState: null });
+
+    await upgradeImports().importUpgrade(item.id);
+
+    expect(library.get(item.id)?.filePath).toBe(video);
+    expect(torrentDeletes).toEqual([]);
+  });
+
+  it('imports upgrade items from the poller, not the media ones', async () => {
+    const { item } = playedItem();
+
+    await upgradeImports().pollImports();
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.upgradeState).toBeNull();
+    expect(stored.selectedInfoHash).toBe('new-hash');
+  });
+
+  it('never logs an absolute path', async () => {
+    const { item } = playedItem();
+
+    await upgradeImports().importUpgrade(item.id);
+
+    const messages = itemEvents.list(item.id).map((event) => event.message);
+    expect(messages.length).toBeGreaterThan(0);
+    for (const message of messages) expect(message).not.toContain(tmp);
+  });
+});

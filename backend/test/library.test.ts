@@ -128,7 +128,9 @@ let calls: URL[];
 let headers: Record<string, string>[];
 let respond: Responder;
 let downloadsStarted: number[];
+let upgradesStarted: number[];
 let itemProgress: Map<number, ItemProgress>;
+let upgradeProgress: Map<number, ItemProgress>;
 let itemEvents: Events;
 let hasSpace: boolean;
 let app: ReturnType<typeof buildApp>;
@@ -150,7 +152,9 @@ async function buildTestApp(): Promise<void> {
   headers = [];
   respond = defaultResponder;
   downloadsStarted = [];
+  upgradesStarted = [];
   itemProgress = new Map();
+  upgradeProgress = new Map();
   hasSpace = true;
   torrentDeletes = [];
 
@@ -201,6 +205,12 @@ async function buildTestApp(): Promise<void> {
       },
       pollDownloads: async () => {},
       progressFor: (itemId: number) => itemProgress.get(itemId) ?? null,
+      startUpgrade: async (itemId: number) => {
+        upgradesStarted.push(itemId);
+      },
+      pollUpgrades: async () => {},
+      upgradeProgressFor: (itemId: number) =>
+        upgradeProgress.get(itemId) ?? null,
     } satisfies Downloads,
     // T7: the removal service, the subtitle-job queue and the real paths, so
     // the S6/S7 behaviour is exercised end to end.
@@ -297,7 +307,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
 
     fresh
@@ -1227,5 +1237,280 @@ describe('subtitle jobs and archived items (S7)', () => {
     expect(library.listTracks(item.id)).toEqual([
       expect.objectContaining({ path: ai, kept: true }),
     ]);
+  });
+});
+
+// --- T9: watched, stored locally (S19) -------------------------------------
+
+describe('watched movies (S19)', () => {
+  it('marks, lists and unmarks a movie', async () => {
+    const empty = await authedGet('/api/library/watched');
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toEqual({ tmdbIds: [] });
+
+    const marked = await authedPost('/api/library/watched', { tmdbId: 603 });
+    expect(marked.statusCode).toBe(200);
+    expect(marked.json()).toMatchObject({ tmdbId: 603 });
+    expect(typeof marked.json().watchedAt).toBe('number');
+
+    const listed = await authedGet('/api/library/watched');
+    expect(listed.json()).toEqual({ tmdbIds: [603] });
+
+    const unmarked = await authedDelete('/api/library/watched/603');
+    expect(unmarked.statusCode).toBe(204);
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [],
+    });
+  });
+
+  it('is idempotent in both directions', async () => {
+    const first = await authedPost('/api/library/watched', { tmdbId: 603 });
+    const second = await authedPost('/api/library/watched', { tmdbId: 603 });
+
+    expect(second.statusCode).toBe(200);
+    // The first viewing is the one that counts: no duplicate row, no rewrite.
+    expect(second.json()).toEqual(first.json());
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [603],
+    });
+
+    await authedDelete('/api/library/watched/603');
+    const again = await authedDelete('/api/library/watched/603');
+    expect(again.statusCode).toBe(204);
+  });
+
+  it('keeps a movie watched after it left the library', async () => {
+    const { item } = readyItemWithTracks();
+    await authedPost('/api/library/watched', { tmdbId: 603 });
+
+    const removed = await authedDelete(`/api/library/${item.id}`);
+    expect(removed.statusCode).toBe(204);
+    expect(library.get(item.id)).toBeNull();
+
+    // Watched lives on its own, keyed by the TMDB movie: it never depends on
+    // the library row.
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [603],
+    });
+  });
+
+  it('marks a movie that was never in the library', async () => {
+    const res = await authedPost('/api/library/watched', { tmdbId: 550 });
+
+    expect(res.statusCode).toBe(200);
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [550],
+    });
+    expect(library.list()).toEqual([]);
+  });
+
+  it('rejects an invalid tmdb id', async () => {
+    for (const payload of [{}, { tmdbId: 0 }, { tmdbId: 'abc' }]) {
+      const res = await authedPost('/api/library/watched', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+    const bad = await authedDelete('/api/library/watched/abc');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('rejects every watched route without a session cookie', async () => {
+    const responses = await Promise.all([
+      app.inject({ method: 'GET', url: '/api/library/watched' }),
+      app.inject({
+        method: 'POST',
+        url: '/api/library/watched',
+        payload: { tmdbId: 603 },
+      }),
+      app.inject({ method: 'DELETE', url: '/api/library/watched/603' }),
+    ]);
+    for (const res of responses) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'unauthorized' });
+    }
+  });
+});
+
+// --- S8: "look for a better version" through the API -----------------------
+
+/** A playable 720p item the upgrade search can beat. */
+function readyItem720() {
+  const dir = path.join(libraryDir, 'media', 'movies', 'The Matrix (1999)');
+  fs.mkdirSync(dir, { recursive: true });
+  const video = path.join(dir, 'The Matrix (1999).mkv');
+  fs.writeFileSync(video, 'video-bytes');
+  const created = library.create({
+    tmdbId: 603,
+    imdbId: 'tt0133093',
+    title: 'The Matrix',
+    year: 1999,
+    qualityProfile: 'auto',
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'bbb222',
+    selectedTitle: WEB_DL_720.title,
+    selectedQuality: '720p WEB-DL H.264',
+  });
+  return { item: library.get(created.id)!, dir, video };
+}
+
+describe('POST /api/library/:itemId/upgrade (S8)', () => {
+  it('starts the download of the strictly better release', async () => {
+    const { item, video } = readyItem720();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().upgraded).toBe(true);
+    expect(res.json().selected).toMatchObject({
+      title: WEB_DL_1080.title,
+      resolution: '1080p',
+      infoHash: 'aaa111',
+    });
+    expect(upgradesStarted).toEqual([item.id]);
+
+    const stored = library.get(item.id)!;
+    // The old version stays the playable one until the swap (S8).
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'bbb222',
+      upgradeState: 'searching',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+    expect(res.json().item.upgrade).toEqual({
+      state: 'searching',
+      quality: '1080p WEB-DL H.264',
+      progress: null,
+    });
+    // Nothing restarted the media download of this item.
+    expect(downloadsStarted).toEqual([]);
+  });
+
+  it('answers no_better_release and changes nothing', async () => {
+    const { item, video } = readyItemWithTracks();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      upgraded: false,
+      reason: 'no_better_release',
+    });
+    expect(upgradesStarted).toEqual([]);
+    const stored = library.get(item.id)!;
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'aaa111',
+      upgradeState: null,
+      upgradeInfoHash: null,
+    });
+  });
+
+  it('refuses an item that is not playable yet', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, { mediaState: 'downloading', filePath: null });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'not_ready' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it('does not start a second upgrade while one is running', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      upgraded: false,
+      reason: 'upgrade_in_progress',
+    });
+    expect(upgradesStarted).toEqual([]);
+  });
+
+  it('exposes the upgrade state and its progress on the item', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+    upgradeProgress.set(item.id, {
+      fraction: 0.5,
+      downloadedBytes: 10,
+      totalBytes: 20,
+      etaSeconds: 60,
+    });
+
+    const listed = await authedGet('/api/library/items');
+
+    expect(items(listed)[0].upgrade).toEqual({
+      state: 'downloading',
+      quality: '1080p WEB-DL H.264',
+      progress: {
+        fraction: 0.5,
+        downloadedBytes: 10,
+        totalBytes: 20,
+        etaSeconds: 60,
+      },
+    });
+    // The media progress belongs to the media download only (S2).
+    expect(items(listed)[0].progress).toBeNull();
+  });
+
+  it('sends upgrade: null for an item that is not upgrading', async () => {
+    readyItemWithTracks();
+
+    const listed = await authedGet('/api/library/items');
+
+    expect(items(listed)[0].upgrade).toBeNull();
+  });
+
+  it('answers 404 for an unknown item and 400 for a bad id', async () => {
+    const missing = await authedPost('/api/library/999/upgrade', {});
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toEqual({ error: 'not_found' });
+
+    const bad = await authedPost('/api/library/abc/upgrade', {});
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('never sends the stored magnet url with the upgrade payload', async () => {
+    const { item } = readyItem720();
+
+    const started = await authedPost(`/api/library/${item.id}/upgrade`, {});
+    const listed = await authedGet('/api/library/items');
+
+    // The Prowlarr proxy url carries the api key in its query string.
+    for (const body of [started.json(), listed.json()]) {
+      expect(JSON.stringify(body)).not.toContain('apikey');
+      expect(JSON.stringify(body)).not.toContain('magnet');
+    }
+    expect(listed.json().items[0].selectedMagnetUrl).toBeUndefined();
+    expect(listed.json().items[0].upgradeMagnetUrl).toBeUndefined();
+  });
+
+  it('rejects an upgrade request without a session cookie', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/library/7/upgrade',
+    });
+    expect(res.statusCode).toBe(401);
   });
 });

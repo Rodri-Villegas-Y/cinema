@@ -5,11 +5,13 @@ import {
   mediaBadge,
   needsDownload,
   subtitleBadge,
+  upgradeLabel,
   type StateBadge,
 } from '../lib/library';
 import { movieHref, watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { DownloadProgressBar } from './DownloadProgress';
+import { WatchedPill } from './WatchedPill';
 
 /** One status pill: icon + label + tone, never colour alone (S3). */
 function BadgePill({ badge }: { badge: StateBadge }) {
@@ -25,6 +27,8 @@ function BadgePill({ badge }: { badge: StateBadge }) {
 
 interface LibraryCardProps {
   item: LibraryItem;
+  /** True when the movie was marked watched (S19): an eye pill on the poster. */
+  watched?: boolean;
   /** Opens the S7 remove dialog; the card itself never deletes anything. */
   onRemove: () => void;
   /** Asks the backend to download an item that was added without one (S6). */
@@ -38,10 +42,17 @@ interface LibraryCardProps {
  * a movie that is only in the library (S6). Remove asks what to delete (S7).
  * Every action is a `<button>` (pointer-first for the TV).
  */
-export function LibraryCard({ item, onRemove, onDownload }: LibraryCardProps) {
+export function LibraryCard({
+  item,
+  watched = false,
+  onRemove,
+  onDownload,
+}: LibraryCardProps) {
   const playable = isPlayable(item);
   const downloadable = needsDownload(item);
   const poster = posterUrl(item.posterPath);
+  // S8: a better version on its way shows the same bar plus what it targets.
+  const upgrading = upgradeLabel(item.upgrade);
 
   return (
     <article className="libcard">
@@ -57,6 +68,7 @@ export function LibraryCard({ item, onRemove, onDownload }: LibraryCardProps) {
         ) : (
           <span className="card__placeholder">No poster</span>
         )}
+        {watched && <WatchedPill className="card__watched" />}
       </button>
 
       <div className="libcard__body">
@@ -76,6 +88,14 @@ export function LibraryCard({ item, onRemove, onDownload }: LibraryCardProps) {
         </div>
 
         {item.progress && <DownloadProgressBar progress={item.progress} />}
+        {upgrading && (
+          <div className="libcard__upgrade">
+            <span className="libcard__hint">{upgrading}</span>
+            {item.upgrade?.progress && (
+              <DownloadProgressBar progress={item.upgrade.progress} />
+            )}
+          </div>
+        )}
 
         <div className="libcard__actions">
           <span className="libcard__quality">

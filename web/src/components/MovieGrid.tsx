@@ -5,6 +5,8 @@ interface MovieGridProps {
   movies: Movie[];
   /** TMDB ids of the movies already in the library (S6). */
   libraryIds?: Set<number>;
+  /** TMDB ids of the movies marked watched (S19). */
+  watchedIds?: Set<number>;
   /** Present → every card offers the +/✓ library toggle. */
   onToggleLibrary?: (tmdbId: number) => void;
   /** The movie whose add/remove is in flight, if any. */
@@ -15,6 +17,7 @@ interface MovieGridProps {
 export function MovieGrid({
   movies,
   libraryIds,
+  watchedIds,
   onToggleLibrary,
   toggleBusyId = null,
 }: MovieGridProps) {
@@ -28,6 +31,7 @@ export function MovieGrid({
           key={movie.id}
           movie={movie}
           inLibrary={libraryIds?.has(movie.id) ?? false}
+          watched={watchedIds?.has(movie.id) ?? false}
           onToggleLibrary={
             onToggleLibrary ? () => onToggleLibrary(movie.id) : undefined
           }

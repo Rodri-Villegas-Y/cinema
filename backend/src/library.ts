@@ -55,6 +55,15 @@ export const TRACK_SOURCES = [
 export type TrackSource = (typeof TRACK_SOURCES)[number];
 
 /**
+ * S8: the states of a "look for a better version" run. It lives next to the
+ * media state instead of inside it, because the item stays `ready` (playable)
+ * for the whole download and only swaps its file at the end.
+ */
+export const UPGRADE_STATES = ['searching', 'downloading', 'importing'] as const;
+
+export type UpgradeState = (typeof UPGRADE_STATES)[number];
+
+/**
  * Which removal group a track belongs to (S7): subtitles fetched from a
  * source are cheap to get again, while AI-generated/transcribed ones cost GPU
  * time and are kept by default when a movie leaves the library.
@@ -137,6 +146,13 @@ export interface LibraryItem {
    * requesting the movie again revives it with its kept tracks.
    */
   archivedAt: number | null;
+  /** The better-version run in flight (S8); `null` when there is none. */
+  upgradeState: UpgradeState | null;
+  upgradeTitle: string | null;
+  upgradeInfoHash: string | null;
+  upgradeMagnetUrl: string | null;
+  upgradeQuality: string | null;
+  upgradeDownloadPath: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -173,6 +189,12 @@ export interface UpdateItemInput {
   subtitleRetryAt?: number | null;
   error?: string | null;
   archivedAt?: number | null;
+  upgradeState?: UpgradeState | null;
+  upgradeTitle?: string | null;
+  upgradeInfoHash?: string | null;
+  upgradeMagnetUrl?: string | null;
+  upgradeQuality?: string | null;
+  upgradeDownloadPath?: string | null;
 }
 
 export interface LibraryStore {
@@ -258,6 +280,12 @@ interface ItemRow {
   subtitle_retry_at: number | null;
   error: string | null;
   archived_at: number | null;
+  upgrade_state: string | null;
+  upgrade_title: string | null;
+  upgrade_info_hash: string | null;
+  upgrade_magnet_url: string | null;
+  upgrade_quality: string | null;
+  upgrade_download_path: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -281,6 +309,12 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   subtitleRetryAt: 'subtitle_retry_at',
   error: 'error',
   archivedAt: 'archived_at',
+  upgradeState: 'upgrade_state',
+  upgradeTitle: 'upgrade_title',
+  upgradeInfoHash: 'upgrade_info_hash',
+  upgradeMagnetUrl: 'upgrade_magnet_url',
+  upgradeQuality: 'upgrade_quality',
+  upgradeDownloadPath: 'upgrade_download_path',
 };
 
 function mapRow(row: ItemRow): LibraryItem {
@@ -307,6 +341,12 @@ function mapRow(row: ItemRow): LibraryItem {
     subtitleRetryAt: row.subtitle_retry_at,
     error: row.error,
     archivedAt: row.archived_at,
+    upgradeState: row.upgrade_state as UpgradeState | null,
+    upgradeTitle: row.upgrade_title,
+    upgradeInfoHash: row.upgrade_info_hash,
+    upgradeMagnetUrl: row.upgrade_magnet_url,
+    upgradeQuality: row.upgrade_quality,
+    upgradeDownloadPath: row.upgrade_download_path,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

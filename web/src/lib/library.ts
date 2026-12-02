@@ -8,6 +8,7 @@
 
 import type {
   DownloadProgress,
+  ItemUpgrade,
   LibraryItem,
   MediaState,
   SubtitleState,
@@ -273,6 +274,38 @@ export function playerBackHref(
 ): string {
   const item = items.find((entry) => entry.id === itemId) ?? null;
   return item ? movieHref(item.tmdbId) : '/library';
+}
+
+/**
+ * S8: the resolution a stored quality label starts with (`1080p WEB-DL
+ * H.264` → `1080p`), or `null` when it does not name one.
+ */
+export function upgradeResolution(quality: string | null): string | null {
+  const first = (quality ?? '').trim().split(/\s+/)[0] ?? '';
+  return /^\d{3,4}p$/.test(first) ? first : null;
+}
+
+/**
+ * S8: what the Detail screen and the Library card say while a better version
+ * is on its way ("Upgrading to 1080p…"). `null` = no upgrade in flight.
+ */
+export function upgradeLabel(
+  upgrade: ItemUpgrade | null | undefined,
+): string | null {
+  if (!upgrade) return null;
+  const target = upgradeResolution(upgrade.quality);
+  switch (upgrade.state) {
+    case 'searching':
+      return 'Looking for a better version…';
+    case 'downloading':
+      return target
+        ? `Upgrading to ${target}…`
+        : 'Upgrading to a better version…';
+    case 'importing':
+      return target ? `Importing ${target}…` : 'Importing the new version…';
+    default:
+      return null;
+  }
 }
 
 const ERROR_LABELS: Record<string, string> = {

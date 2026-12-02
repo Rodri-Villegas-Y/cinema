@@ -9,12 +9,14 @@ import { libraryRoutes } from './routes/library.js';
 import { playbackRoutes } from './routes/playback.js';
 import { subtitleRoutes } from './routes/subtitles.js';
 import { createLibrary } from './library.js';
-import { createPlayback } from './playback.js';
 import { createSubtitleJobs, parseLanguages } from './subtitle-jobs.js';
-import { createRequireWorkerToken } from './worker-auth.js';
+import { createPlayback } from './playback.js';
+import { createWatched } from './watched.js';
+import { watchedRoutes } from './routes/watched.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
 import { settingsRoutes } from './routes/settings.js';
+import { createRequireWorkerToken } from './worker-auth.js';
 import type { Capabilities } from './capabilities.js';
 import type { Removal } from './removal.js';
 import type { SettingsStore } from './settings.js';
@@ -175,6 +177,15 @@ export function buildApp({
       removal,
       settings,
       events,
+    });
+  }
+
+  // --- watched (private, S19): local marks keyed by TMDB movie -----------
+  if (db) {
+    app.register(watchedRoutes, {
+      prefix: '/api/library/watched',
+      watched: createWatched(db),
+      requireAuth: createRequireAuth(auth),
     });
   }
 

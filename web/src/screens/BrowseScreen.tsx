@@ -6,6 +6,7 @@ import {
   type MoviePage,
 } from '../lib/api';
 import { findLibraryItem } from '../lib/library';
+import { watchedSet } from '../lib/watched';
 import {
   browseHref,
   type BrowseFilters,
@@ -138,6 +139,16 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
   );
   const libraryItems = libraryState.status === 'ready' ? libraryState.data : [];
   const libraryIds = new Set(libraryItems.map((item) => item.tmdbId));
+  // S19: the eye pill of a poster. Fetched next to the library rows: the mark
+  // exists for movies that are not in the library too.
+  const watchedState = useAsync<number[]>(
+    () => api.watchedIds().then((watched) => watched.tmdbIds),
+    'library:watched',
+    live,
+  );
+  const watchedIds = watchedSet(
+    watchedState.status === 'ready' ? watchedState.data : [],
+  );
   const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [libraryError, setLibraryError] = useState<unknown>(null);
@@ -386,6 +397,7 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
             <MovieGrid
               movies={resultsState.data.results}
               libraryIds={libraryIds}
+              watchedIds={watchedIds}
               onToggleLibrary={toggleLibrary}
               toggleBusyId={busyId}
             />

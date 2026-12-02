@@ -134,6 +134,19 @@ export interface DownloadProgress {
   etaSeconds: number | null;
 }
 
+/**
+ * The better-version run in flight (S8). `null` on the item when there is
+ * none. The item stays playable while this runs: it only swaps the file when
+ * the new one is imported.
+ */
+export interface ItemUpgrade {
+  state: 'searching' | 'downloading' | 'importing';
+  /** Stored quality of the release being downloaded (`1080p WEB-DL H.264`). */
+  quality: string | null;
+  /** The same measurement the media bar uses, while it downloads. */
+  progress: DownloadProgress | null;
+}
+
 /** One row of the library, as GET /api/library/items returns it. */
 export interface LibraryItem {
   id: number;
@@ -156,6 +169,8 @@ export interface LibraryItem {
   error: string | null;
   /** Only while `mediaState` is `downloading`, otherwise `null` (S2). */
   progress: DownloadProgress | null;
+  /** The better-version download in flight (S8), `null` when there is none. */
+  upgrade: ItemUpgrade | null;
   /**
    * Set when the movie left the library while some of its files were kept
    * (S7). Archived items are never listed; the listing endpoint only sends
@@ -240,6 +255,23 @@ export interface DownloadAccepted {
   selected?: ReleaseCandidate;
 }
 
+/** What `POST /api/library/:itemId/upgrade` answers (S8). */
+export interface UpgradeAnswer {
+  upgraded: boolean;
+  /** Why nothing was started: `no_better_release` | `upgrade_in_progress`. */
+  reason?: 'no_better_release' | 'upgrade_in_progress';
+  item: LibraryItem;
+  /** The release the upgrade will download, when one was found. */
+  selected?: ReleaseCandidate;
+}
+
+/** A movie the user marked watched, keyed by its TMDB id (S19). */
+export interface WatchedEntry {
+  tmdbId: number;
+  /** Epoch ms of the first time it was marked. */
+  watchedAt: number;
+}
+
 export interface PlaybackStream {
   /** Same-origin URL: a `/api/playback/.../file` direct stream or HLS. */
   streamUrl: string;
@@ -303,6 +335,8 @@ export const playbackBasePath = '/api/playback';
 export const libraryItemsPath = '/api/library/items';
 export const libraryRequestPath = '/api/library/request';
 export const libraryAvailabilityPath = '/api/library/availability';
+/** S19: the local watched marks, independent of the library rows. */
+export const watchedPath = '/api/library/watched';
 export const subtitlesBasePath = '/api/subtitles';
 export const settingsPath = '/api/settings';
 export const storagePath = '/api/storage';
@@ -327,6 +361,7 @@ export const API_PATHS = {
   libraryItems: libraryItemsPath,
   libraryRequest: libraryRequestPath,
   libraryAvailability: libraryAvailabilityPath,
+  watched: watchedPath,
   subtitles: subtitlesBasePath,
 } as const;
 
@@ -407,6 +442,16 @@ export function itemEventsPath(itemId: number): string {
 /** Delete a library item (T15), or part of it (S7). */
 export function libraryDeletePath(itemId: number): string {
   return `/api/library/${itemId}`;
+}
+
+/** S8: "look for a better version" of one playable item. */
+export function upgradePath(itemId: number): string {
+  return `${libraryDeletePath(itemId)}/upgrade`;
+}
+
+/** S19: the mark of one TMDB movie. */
+export function watchedItemPath(tmdbId: number): string {
+  return `${watchedPath}/${tmdbId}`;
 }
 
 /** User-editable settings (T15). */
@@ -580,6 +625,22 @@ export const api = {
   /** S7: what the remove dialog can delete and keep. */
   removalPreview: (itemId: number) =>
     request<{ preview: RemovalPreview }>(removalPreviewPath(itemId)),
+  /**
+   * S8: search for a strictly better release and download it while the
+   * current file stays playable. `upgraded: false` is a normal answer.
+   */
+  upgradeItem: (itemId: number) =>
+    request<UpgradeAnswer>(upgradePath(itemId), { method: 'POST' }),
+  /** S19: the TMDB ids marked watched (never cached: it is a live mark). */
+  watchedIds: () =>
+    request<{ tmdbIds: number[] }>(watchedPath, { cache: 'no-store' }),
+  markWatched: (tmdbId: number) =>
+    request<WatchedEntry>(watchedPath, {
+      method: 'POST',
+      body: JSON.stringify({ tmdbId }),
+    }),
+  unmarkWatched: (tmdbId: number) =>
+    request<void>(watchedItemPath(tmdbId), { method: 'DELETE' }),
   /**
    * S7: remove an item, choosing what leaves the disk. Without `selection` the
    * backend deletes everything (T15) and answers `204`.

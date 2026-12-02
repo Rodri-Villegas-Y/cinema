@@ -64,8 +64,8 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 | T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | done | — |
 | T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | done | — |
 | T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | done | — |
-| T8 | S8 | Download again → per decision | pending | — |
-| T9 | S19 | Watched mark + eye badge → per decision | pending | — |
+| T8 | S8 | Download again → per decision | done | — |
+| T9 | S19 | Watched mark + eye badge → per decision | done | — |
 | T10 | S1 | Theme setting + per-theme tokens and component styles (per `design/cinema-themes/`); SVG backgrounds from `design/cinema-themes/_src/art.py` as fallback until the user's background images arrive | pending | — |
 
 ## Log
@@ -290,3 +290,89 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   since archived items are never polled (`backend/src/removal.ts`, test
   "stops an in-flight download when archiving an item that has no video
   yet").
+- **L12** — Native review of the T7 range (`10a460d..1fc25db`, escalated item
+  1) approved (lineage `review-5a86d76550d52ea3`). Advisory findings (non
+  blocking, follow-up): R3-missing-subtitle-removal (a selected subtitle whose
+  file vanished fails the partial removal with invalid_path),
+  R3-stale-subtitle-state (deleting every track while keeping the video leaves
+  subtitleState ready), R4-partial-removal-recovery (partial removal not
+  failure-atomic), R4-stale-kept-track (a kept track whose file vanished is
+  never pruned).
+- **L13** — T8 (S8) + T9 (S19) + the two T7 review follow-ups, no commit yet.
+  **S8 "Look for a better version"** replaces "Download again" on Detail (the
+  old button called the request route, a server no-op on `ready` — L53 is
+  untouched). `POST /api/library/:itemId/upgrade` searches the indexer, keeps
+  only releases **strictly better** than the one on disk and starts the best
+  of them; no better release answers `200 {upgraded:false,
+  reason:'no_better_release'}` and changes nothing (`upgrade_in_progress`
+  while one runs, `409 not_ready` for a non-playable item, `404` unknown,
+  `507` under the free-space guard). **"Better" is defined** in
+  `quality.ts`/`isBetterRelease` as a lexicographic comparison: resolution
+  (`480p < 720p < 1080p < 2160p`; unknown, including an item whose current
+  release is unknown, below all) then the profile's own source order (Auto:
+  WEB-DL > BluRay; Max: BluRay > WEB-DL; **Minimal has no source order**, it
+  is a size policy, so it can only upgrade the resolution) then codec for
+  Auto/Manual (H.264 first; HEVC/AV1 next with a hardware transcoder, above
+  HEVC without one). Size/seeders/swarm only decide *which* better candidate
+  is taken (`pickRelease`), and the torrent the item already plays is never a
+  candidate. **State**: the upgrade cannot live in the media fields — the
+  item must stay `ready` (playable, and re-request must stay a no-op) — so
+  migration 12 adds `upgrade_state` (`searching → downloading → importing`),
+  `upgrade_title/info_hash/magnet_url/quality/download_path`; `downloads.ts`
+  is now one attempt/stall/safety engine with two runs (`media` and
+  `upgrade`, separate sessions and in-memory progress snapshots map), and
+  upgrade fallbacks are filtered by `isBetterRelease` too. `GET
+  /api/library/items` sends `upgrade: {state, quality, progress} | null`
+  (progress only while downloading) and Detail/Library show *Upgrading to
+  1080p…* with the T6 bar. **Swap (data safety, risk item 1)**: the upgrade
+  import (`imports.ts#importUpgrade`) validates the current video with
+  `resolveLibraryPath` + inside a real `media/movies/<folder>` **before** any
+  mutation, links the new video into the **same** folder (same name → link to
+  a staging name and `rename` over the old file, so the playable path is never
+  missing; other extension → link, then delete the old file), moves the
+  upgrade fields into the item (`selected*`, `downloadPath`, `filePath`),
+  sets `subtitleState: 'pending'` so the existing pipeline re-validates sync
+  against the new timing (tracks are never touched; a new `.srt` path is not
+  invented), and finally deletes the **old torrent**. Any failure (no video,
+  link error, invalid path) clears the upgrade fields, drops the *useless new*
+  torrent and leaves the old file, its torrent and the item exactly as they
+  were — an upgrade can never make a playable movie worse. The item DTO no
+  longer carries `selectedMagnetUrl`/`upgradeMagnetUrl` (a Prowlarr proxy url
+  with the api key), and a test pins that. **S19 watched**: migration 13 adds
+  `watched(tmdb_id PRIMARY KEY, watched_at)` — keyed by the TMDB movie
+  (decision L4 "Sólo en Cinema"), so Browse can mark a movie that is not in
+  the library and the mark survives the item leaving it; no TMDB account call.
+  `GET /api/library/watched` → `{tmdbIds}`, `POST /api/library/watched
+  {tmdbId}` (idempotent, keeps the first timestamp), `DELETE
+  /api/library/watched/:tmdbId` → `204` (also when unmarked). Web: the pure
+  rules are `web/src/lib/watched.ts` (`watchedSet`, `isWatched`,
+  `watchedToggle` — pressed/label/aria-label) and `upgradeLabel` +
+  `upgradeResolution` in `web/src/lib/library.ts`; the `WatchedPill` renders
+  the eye + "Watched" over a poster on Browse, Library and Detail, and
+  `WatchedToggle` is the Detail button (`aria-pressed`). The optional
+  Library watched tile/filter was not added (the spec marks it optional; the
+  eye pill covers the "did I see this" question in all three grids). **T7 follow-ups**:
+  R3-missing-subtitle-removal — a selected track whose file vanished counts as
+  already deleted (its row is dropped, no file touched) while a lexical or
+  realpath escape is still `400 invalid_path`; the folder anchor now exists in
+  both its lexical and realpath form (`realpath` of the media root), so a
+  symlinked/mounted `LIBRARY_DIR` (where a missing file cannot be realpath'd)
+  no longer looks like an escape. A removal also drops a better-version run
+  that is still in flight (its torrent removed): an archived item is never
+  polled, so it could never be imported. R3-stale-subtitle-state — deleting every
+  track while keeping the video sets `subtitleState: 'none'` instead of
+  leaving `ready`. R4-partial-removal-recovery and R4-stale-kept-track remain
+  open (not requested here). Tests: backend `upgrade.test.ts` (order/isBetter/
+  pickUpgrade), `downloads.test.ts` ("startUpgrade"/"pollUpgrades": the item
+  stays ready and playable, progress snapshot, better-only fallback, failure
+  clears the run), `imports.test.ts` ("importUpgrade": in-place swap, other
+  extension, keeps tracks + pending subtitles, old torrent after the swap,
+  failure keeps the old file, path escapes), `library.test.ts` (upgrade route
+  matrix, DTO, no magnet in the payload, watched mark/list/unmark/idempotency/
+  survives removal/no-session), `removal.test.ts` (the two R3 cases incl. a
+  symlinked root and the missing-file escape), migration list 1..13; web
+  `test/watched.test.ts`, `upgradeLabel` in `test/library.test.ts`, the
+  upgrade/watched endpoints in `test/api.test.ts`. Docs: ARCHITECTURE
+  (Detail/Library/Browse bullets, the "better version" definition, the state
+  machine, the import swap, the watched store) and README (Browse/Detail/
+  Library features + a *Watched* section).

@@ -161,6 +161,36 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE subtitles ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 12,
+    name: 'item_upgrade',
+    sql: `
+      -- S8: "look for a better version" runs a second download while the
+      -- current video stays playable, so its state cannot live in the media
+      -- fields (media_state is 'ready' the whole time). When the new file is
+      -- imported the upgrade fields become the item's own, and the old file
+      -- and torrent are removed.
+      ALTER TABLE items ADD COLUMN upgrade_state TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_title TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_info_hash TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_magnet_url TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_quality TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_download_path TEXT;
+    `,
+  },
+  {
+    version: 13,
+    name: 'watched',
+    sql: `
+      -- S19: watched lives in Cinema (not in a TMDB account) and is keyed by
+      -- the TMDB movie, so it works for a movie that is not in the library
+      -- and survives the item leaving it.
+      CREATE TABLE watched (
+        tmdb_id INTEGER PRIMARY KEY,
+        watched_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export type Db = Database.Database;

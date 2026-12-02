@@ -22,6 +22,8 @@ import {
   subtitleOffsetPath,
   subtitleRetryPath,
   subtitleUrl,
+  upgradePath,
+  watchedPath,
 } from '../src/lib/api';
 import { onSessionExpired } from '../src/lib/session';
 
@@ -66,6 +68,8 @@ describe('api paths', () => {
       subtitleRetryPath(7),
       itemEventsPath(7),
       removalPreviewPath(7),
+      upgradePath(7),
+      watchedPath,
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -380,5 +384,47 @@ describe('session expiry', () => {
     await expect(api.login('nope')).rejects.toBeInstanceOf(ApiError);
     stop();
     expect(expiries).toHaveLength(0);
+  });
+});
+
+describe('look for a better version (S8) and watched (S19)', () => {
+  it('posts to the upgrade endpoint of one item', async () => {
+    const calls = stubFetch({ upgraded: false, reason: 'no_better_release' });
+
+    const body = await api.upgradeItem(7);
+
+    expect(upgradePath(7)).toBe('/api/library/7/upgrade');
+    expect(calls[0].url).toBe('/api/library/7/upgrade');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(body).toEqual({ upgraded: false, reason: 'no_better_release' });
+  });
+
+  it('lists the watched TMDB ids without a stale cache', async () => {
+    const calls = stubFetch({ tmdbIds: [603] });
+
+    const watched = await api.watchedIds();
+
+    expect(watchedPath).toBe('/api/library/watched');
+    expect(calls[0].url).toBe('/api/library/watched');
+    expect(calls[0].init?.cache).toBe('no-store');
+    expect(watched.tmdbIds).toEqual([603]);
+  });
+
+  it('marks and unmarks a movie', async () => {
+    const marked = stubFetch({ tmdbId: 603, watchedAt: 1 });
+
+    await api.markWatched(603);
+
+    expect(marked[0].url).toBe('/api/library/watched');
+    expect(marked[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(marked[0].init?.body))).toEqual({ tmdbId: 603 });
+
+    vi.unstubAllGlobals();
+    const cleared = stubFetch(undefined, 204);
+
+    await api.unmarkWatched(603);
+
+    expect(cleared[0].url).toBe('/api/library/watched/603');
+    expect(cleared[0].init?.method).toBe('DELETE');
   });
 });

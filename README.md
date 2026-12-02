@@ -31,6 +31,9 @@ networks entirely — use at your own risk.
   `Remove <title> from library`) that only touches library membership — no
   download — and an **In library** pill on the movies that are in it. Movies
   already in the library open the remove dialog instead of adding.
+- Movies you have already seen carry an **eye pill (`Watched`)** on the
+  poster. The mark is stored by Cinema itself (there is no TMDB account), so
+  it also works for a movie that was never downloaded. See *Watched* below.
 - Pointer-first UI built for TV remotes that move a cursor (no key events
   needed): large hit targets, edge-scrolling rows, on-screen keyboard.
 
@@ -43,6 +46,16 @@ networks entirely — use at your own risk.
   that actor/actress; the director(s) link to Browse filtered by director.
 - The same **+ / ✓ library toggle** as the Browse cards, so a movie can join
   the library without being downloaded.
+- **Mark as watched / Watched** toggles the local watched mark (also shown as
+  an eye pill over the poster).
+- For a movie you can already play, **Look for a better version** replaces the
+  old "Download again" (which did nothing on a playable movie): it searches
+  the indexers for a release that is strictly better than the file you have —
+  higher resolution first, then the quality profile's own source/codec order —
+  and downloads it **while the current file keeps playing**. The new file
+  replaces the old one only once it is fully imported, the subtitle tracks are
+  kept (the subtitle job re-validates them against the new timing) and the old
+  torrent is removed after the swap. "No better release" changes nothing.
 
 **Download**
 - Availability is checked **per movie, on demand** through Prowlarr (never for
@@ -70,6 +83,9 @@ networks entirely — use at your own risk.
 - A downloading movie shows a **progress bar** with percent, downloaded/total
   size and the estimated time left; the data is readable over REST
   (`GET /api/library/items`), so it works without the WebSocket channel.
+- A better version on its way shows the same bar with **Upgrading to 1080p…**
+  while the current file stays playable, and the poster keeps its eye pill when
+  the movie is marked watched.
 - **Remove asks what to delete**: the video file (with its size), the
   downloaded subtitles and the AI/transcribed subtitles — the last group is
   **kept by default** because it cost GPU time. The dialog shows a live
@@ -101,6 +117,13 @@ soon as the wanted language is covered:
 Subtitles are drawn **over the picture**, can be shifted ±0.5 s per track
 (with Reset), and never block playback: a movie is watchable as soon as the
 file is ready.
+
+**Watched**
+- Mark a movie as watched from its Detail page (**Mark as watched** /
+  **Watched**, `aria-pressed`); its poster then shows an **eye pill** on
+  Browse, Library and Detail.
+- Stored **locally**, keyed by the TMDB movie: no TMDB account or session is
+  involved, and the mark survives the movie leaving the library.
 
 **Operate**
 - **Activity log** per movie (collapsed by default): requested, release
@@ -195,12 +218,14 @@ backend/        Node 22 + TypeScript + Fastify + better-sqlite3
                   torrent · downloads · safety · retention (qBittorrent)
                   imports · jellyfin · playback (library & streaming)
                   subtitles · subtitle-jobs (WebVTT + worker job queue)
-                  settings · storage · capabilities · removal · events
+                  watched (local S19 marks)
+                  settings · storage · capabilities · removal · events · upgrade
                   routes/ (HTTP API) · db.ts (migrations)
   test/           vitest
 web/            React + Vite + TypeScript SPA, served by the backend
   src/screens/    Dashboard · Browse · Detail · Library · Player · Settings · Login
   src/lib/        API client, routing, player/subtitle helpers, live refresh
+                  watched/upgrade presentation rules
   test/           vitest (pure helpers)
 worker/         Python 3.12 subtitle pipeline (own Docker image)
   cinema_worker/  pipeline · sidecar · opensubtitles · sync · translation/ ·

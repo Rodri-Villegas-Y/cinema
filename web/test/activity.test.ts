@@ -36,6 +36,7 @@ function item(
     mediaReadyAt: null,
     error: null,
     progress: null,
+    upgrade: null,
     archivedAt: null,
     createdAt: 0,
     updatedAt: 0,

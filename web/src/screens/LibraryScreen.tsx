@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, type LibraryItem } from '../lib/api';
+import { watchedSet } from '../lib/watched';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { LibraryCard } from '../components/LibraryCard';
@@ -30,6 +31,17 @@ export function LibraryScreen() {
   );
   const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+
+  // S19: the eye pill on a poster is a local mark, fetched separately from
+  // the library rows because it also exists for movies that are not in it.
+  const watchedState = useAsync<number[]>(
+    () => api.watchedIds().then((watched) => watched.tmdbIds),
+    'library:watched',
+    live,
+  );
+  const watched = watchedSet(
+    watchedState.status === 'ready' ? watchedState.data : [],
+  );
 
   const reload = () => setVersion((current) => current + 1);
 
@@ -63,6 +75,7 @@ export function LibraryScreen() {
               <LibraryCard
                 key={item.id}
                 item={item}
+                watched={watched.has(item.tmdbId)}
                 onRemove={() => setRemovalTarget(item)}
                 onDownload={() => handleDownload(item)}
               />

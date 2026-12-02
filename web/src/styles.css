@@ -2096,3 +2096,65 @@ button {
   background: rgba(0, 0, 0, 0.3);
   border-radius: 10px;
 }
+
+/* --- watched (S19) ------------------------------------------------------ */
+
+/* The eye pill of a poster: an icon plus a word, so the mark never depends on
+   colour or on recognising the glyph alone (S3, S19). */
+.watched {
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  color: #cfe4ff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(70, 110, 255, 0.32);
+  border: 1px solid rgba(70, 110, 255, 0.65);
+  border-radius: 999px;
+}
+
+.watched__icon {
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.card__poster,
+.libcard__poster,
+.detail__art {
+  position: relative;
+}
+
+/* Top-right corner, over the artwork (design/cinema-themes/04-detail.html). */
+.card__watched,
+.libcard__watched,
+.detail__watched {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  z-index: 1;
+}
+
+/* The Detail toggle carries the state in aria-pressed, never in colour only. */
+.btn--watched[aria-pressed='true'] {
+  color: #cfe4ff;
+  background: rgba(70, 110, 255, 0.28);
+  border-color: rgba(70, 110, 255, 0.6);
+}
+
+/* --- better version (S8) ------------------------------------------------ */
+
+.libcard__upgrade {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem 0.55rem;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.libcard__upgrade .libcard__hint {
+  text-align: left;
+}

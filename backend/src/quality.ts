@@ -219,6 +219,130 @@ export function qualityLabel(release: ParsedRelease): string {
   return parts.filter((part) => part !== undefined).join(' ');
 }
 
+/**
+ * "Is this release a better version of the movie I already have?" (S8)
+ *
+ * A download is expensive and swapping the file is destructive, so an upgrade
+ * only runs when the answer is unambiguous. The comparison is lexicographic
+ * over three ranks:
+ *
+ * 1. **resolution** — `480p < 720p < 1080p < 2160p`; a release whose name does
+ *    not say (rank 0) is below all of them, and so is an item whose current
+ *    release is unknown (`null`). Resolution first means a 1080p WEBRip does
+ *    beat a 720p WEB-DL: more pixels are never a downgrade.
+ * 2. **source** — the profile's own ordering: Auto puts WEB-DL above BluRay
+ *    (smaller, same picture), Max puts BluRay above WEB-DL, and Minimal has
+ *    no source preference at all (it is a size policy, so it can only upgrade
+ *    the resolution).
+ * 3. **codec** — Auto/Manual only: H.264 first, HEVC or AV1 next when there
+ *    is a hardware transcoder, and any of them above HEVC without one. Max
+ *    and Minimal have no codec preference.
+ *
+ * Size, seeders and the swarm play no part: they decide *which* of the better
+ * candidates to take (via `pickRelease`), not whether an upgrade happens.
+ */
+export interface ReleaseOrder {
+  resolution: number;
+  source: number;
+  codec: number;
+}
+
+const RESOLUTION_ORDER: Record<Resolution, number> = {
+  '480p': 1,
+  '720p': 2,
+  '1080p': 3,
+  '2160p': 4,
+};
+
+/** Auto: a clean WEB-DL over a remux; Max: the disc source wins. */
+const AUTO_SOURCE_ORDER: Record<ReleaseSource, number> = {
+  'WEB-DL': 5,
+  BluRay: 4,
+  BDRip: 3,
+  WEBRip: 2,
+  HDTV: 1,
+  CAM: 0,
+  TS: 0,
+  TC: 0,
+  SCR: 0,
+};
+
+const MAX_SOURCE_ORDER: Record<ReleaseSource, number> = {
+  BluRay: 5,
+  'WEB-DL': 4,
+  BDRip: 3,
+  WEBRip: 2,
+  HDTV: 1,
+  CAM: 0,
+  TS: 0,
+  TC: 0,
+  SCR: 0,
+};
+
+function codecOrder(
+  release: ParsedRelease,
+  options: QualityOptions,
+): number {
+  switch (release.codec) {
+    case 'H.264':
+      return 3;
+    case 'H.265':
+      return options.preferH264 ? 1 : 2;
+    case 'AV1':
+      return options.preferH264 ? 1 : 2;
+    default:
+      return 0;
+  }
+}
+
+/** The comparable ranks of one release under one profile (S8). */
+export function releaseOrder(
+  release: ParsedRelease,
+  profile: QualityProfile,
+  options: QualityOptions = {},
+): ReleaseOrder {
+  const resolution = release.resolution
+    ? RESOLUTION_ORDER[release.resolution]
+    : 0;
+  if (profile === 'max') {
+    return {
+      resolution,
+      source: release.source ? MAX_SOURCE_ORDER[release.source] : 0,
+      codec: 0,
+    };
+  }
+  if (profile === 'minimal') {
+    // Size dominates every other axis in this profile: no source/codec order.
+    return { resolution, source: 0, codec: 0 };
+  }
+  return {
+    resolution,
+    source: release.source ? AUTO_SOURCE_ORDER[release.source] : 0,
+    codec: codecOrder(release, options),
+  };
+}
+
+/**
+ * Strictly better per `releaseOrder`. `null` = the current release is unknown,
+ * which ranks below any release whose name says its resolution.
+ */
+export function isBetterRelease(
+  candidate: ParsedRelease,
+  current: ParsedRelease | null,
+  profile: QualityProfile,
+  options: QualityOptions = {},
+): boolean {
+  const next = releaseOrder(candidate, profile, options);
+  const now = current
+    ? releaseOrder(current, profile, options)
+    : { resolution: 0, source: 0, codec: 0 };
+  if (next.resolution !== now.resolution) {
+    return next.resolution > now.resolution;
+  }
+  if (next.source !== now.source) return next.source > now.source;
+  return next.codec > now.codec;
+}
+
 /** Type guard for a profile name coming from config or a request body. */
 export function isQualityProfile(value: unknown): value is QualityProfile {
   return (

@@ -80,6 +80,8 @@ export interface RemovalOptions {
   libraryDir: string;
   /** Injectable for tests; defaults to `fs.realpathSync`. */
   realpath?: (file: string) => string;
+  /** Injectable for tests; defaults to `fs.existsSync`. */
+  fileExists?: (file: string) => boolean;
   onWarning?: (message: string) => void;
 }
 
@@ -111,41 +113,122 @@ export function createRemoval(options: RemovalOptions): Removal {
   const { library, torrent, libraryDir } = options;
   const realpath = options.realpath ?? fs.realpathSync;
   const onWarning = options.onWarning ?? (() => {});
+  const exists = options.fileExists ?? fs.existsSync;
 
   /** `<LIBRARY_DIR>/media/movies`: the only place a movie folder may live. */
   const mediaMoviesRoot = path.resolve(libraryDir, 'media', 'movies');
 
   /**
-   * The movie's own folder, or `null` when the item has no video path. Throws
-   * when a stored path points outside the library or outside `media/movies`:
-   * a row that looks tampered with must never be acted on.
+   * The same folder as `realpath` sees it. The reference deployment can serve
+   * `LIBRARY_DIR` through a mount or a symlink, where the stored path and the
+   * real one differ; a realpath'd comparison needs both anchors.
    */
-  function movieDirOf(item: LibraryItem): string | null {
-    if (!item.filePath) return null;
-    const resolved = resolveLibraryPath(libraryDir, item.filePath, realpath);
-    if (!resolved) throw new RemovalError(400, 'invalid_path');
-    const dir = path.dirname(resolved);
-    if (!isPathInside(mediaMoviesRoot, dir)) {
-      throw new RemovalError(400, 'invalid_path');
+  function realMediaRoot(): string {
+    try {
+      return realpath(mediaMoviesRoot);
+    } catch {
+      return mediaMoviesRoot;
     }
-    return dir;
   }
 
-  /** A subtitle file this removal may delete, or `null` when it may not. */
-  function subtitlePathOf(
-    track: SubtitleTrack,
-    movieDir: string | null,
-  ): string | null {
-    const resolved = resolveLibraryPath(libraryDir, track.path, realpath);
-    if (!resolved) return null;
-    if (movieDir !== null) {
-      return isPathInside(movieDir, resolved) ? resolved : null;
+  /**
+   * The folder of the item's video in both representations, or `null` when the
+   * item has no video path. Throws when a stored path points outside the
+   * library or outside `media/movies`: a row that looks tampered with must
+   * never be acted on.
+   */
+  interface MovieFolder {
+    real: string | null;
+    lexical: string | null;
+  }
+
+  function movieFolderOf(item: LibraryItem): MovieFolder {
+    if (!item.filePath) return { real: null, lexical: null };
+    const lexicalFile = path.resolve(item.filePath);
+    const lexicalRoot = path.resolve(libraryDir);
+    if (!isPathInside(lexicalRoot, lexicalFile)) {
+      throw new RemovalError(400, 'invalid_path');
     }
-    // No video path to anchor the folder: the track must still be inside the
-    // media root, never in `torrents/` or the library root.
-    return isPathInside(mediaMoviesRoot, path.dirname(resolved))
-      ? resolved
-      : null;
+    const lexical = path.dirname(lexicalFile);
+    if (!isPathInside(mediaMoviesRoot, lexical)) {
+      throw new RemovalError(400, 'invalid_path');
+    }
+    const resolved = resolveLibraryPath(libraryDir, item.filePath, realpath);
+    if (!resolved) throw new RemovalError(400, 'invalid_path');
+    const real = path.dirname(resolved);
+    if (!isPathInside(realMediaRoot(), real)) {
+      throw new RemovalError(400, 'invalid_path');
+    }
+    return { real, lexical };
+  }
+
+  /**
+   * What a partial removal may do with one selected track (S7, R3).
+   *
+   * - `delete`: the file is there and may be unlinked;
+   * - `gone`: it is not there any more — the row is dropped and no file is
+   *   touched. A missing file is *not* an error: the user selected a track, not
+   *   a guarantee that the file still exists (a vanished sidecar used to fail
+   *   the whole removal with `invalid_path`);
+   * - `null`: the path escapes the library or the movie folder → 400, and it
+   *   escapes even when the file is missing.
+   */
+  type TrackTarget =
+    | { kind: 'delete'; path: string }
+    | { kind: 'gone' };
+
+  function trackTargetOf(
+    track: SubtitleTrack,
+    folder: MovieFolder,
+  ): TrackTarget | null {
+    const anchorLexical = folder.lexical ?? mediaMoviesRoot;
+    const lexical = path.resolve(track.path);
+    // The lexical check is what rejects `..` and any other escape, present or
+    // missing file alike.
+    if (!isPathInside(anchorLexical, lexical)) return null;
+
+    const resolved = resolveLibraryPath(libraryDir, track.path, realpath);
+    const anchorReal = folder.real ?? realMediaRoot();
+    const present = exists(track.path);
+    if (resolved && isPathInside(anchorReal, resolved)) {
+      return present ? { kind: 'delete', path: resolved } : { kind: 'gone' };
+    }
+    // The realpath could not confirm the file (it is gone) or put it outside
+    // the folder. A vanished file has nothing to delete, so the row is simply
+    // dropped; a file that is there must be an escape.
+    return present ? null : { kind: 'gone' };
+  }
+
+  /**
+   * S8: a better version that was still downloading when the movie left the
+   * library has nowhere to land (archived items are never polled, and the
+   * folder it would be imported into is going away). Drop its torrent with the
+   * item; a failure is a warning, because the row that referenced it is gone
+   * and nothing can retry it.
+   */
+  async function dropUpgradeTorrent(item: LibraryItem): Promise<void> {
+    if (!item.upgradeInfoHash) return;
+    try {
+      await torrent.delete(item.upgradeInfoHash, true);
+    } catch (error) {
+      onWarning(
+        `cannot delete the upgrade torrent for item ${item.id}: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+    }
+  }
+
+  /** The upgrade fields, cleared when the item stops being upgraded (S8). */
+  function idleUpgradeFields() {
+    return {
+      upgradeState: null,
+      upgradeTitle: null,
+      upgradeInfoHash: null,
+      upgradeMagnetUrl: null,
+      upgradeQuality: null,
+      upgradeDownloadPath: null,
+    } as const;
   }
 
   /** T15: media + subtitles + torrent + row, all gone. */
@@ -153,7 +236,7 @@ export function createRemoval(options: RemovalOptions): Removal {
     const item = library.get(itemId);
     if (!item) throw new RemovalError(404, 'not_found');
     const tracks = library.listTracks(itemId);
-    const movieDir = movieDirOf(item);
+    const movieDir = movieFolderOf(item).real;
 
     // Delete the torrent first: stopping the seed is the primary goal, and a
     // failure aborts cleanly with the media and the row untouched (the row
@@ -170,6 +253,7 @@ export function createRemoval(options: RemovalOptions): Removal {
         throw new RemovalError(502, 'torrent_delete_failed');
       }
     }
+    await dropUpgradeTorrent(item);
 
     // Delete the media folder (the video plus its sidecar subtitles). The row
     // still carries `filePath`, so a media failure here is retryable.
@@ -238,12 +322,13 @@ export function createRemoval(options: RemovalOptions): Removal {
     if (item.filePath && !videoPath) {
       throw new RemovalError(400, 'invalid_path');
     }
-    const movieDir = movieDirOf(item);
-    const subtitlePaths = new Map<number, string>();
+    const folder = movieFolderOf(item);
+    const movieDir = folder.real;
+    const targets = new Map<number, TrackTarget>();
     for (const track of selected) {
-      const file = subtitlePathOf(track, movieDir);
-      if (!file) throw new RemovalError(400, 'invalid_path');
-      subtitlePaths.set(track.id, file);
+      const target = trackTargetOf(track, folder);
+      if (!target) throw new RemovalError(400, 'invalid_path');
+      targets.set(track.id, target);
     }
 
     // Nothing would be kept: that is a full removal by definition (S7).
@@ -285,7 +370,9 @@ export function createRemoval(options: RemovalOptions): Removal {
     };
 
     if (deleteVideo && videoPath) unlink(videoPath, 'the video');
-    for (const file of subtitlePaths.values()) unlink(file, 'a subtitle file');
+    for (const target of targets.values()) {
+      if (target.kind === 'delete') unlink(target.path, 'a subtitle file');
+    }
     if (dropsMedia) dropEmptyMovieDir(movieDir);
 
     library.deleteTracks(
@@ -297,9 +384,12 @@ export function createRemoval(options: RemovalOptions): Removal {
       keptTracks.map((track) => track.id),
     );
     // The item leaves the library but keeps its row: the kept files and tracks
-    // are what a later add/request reuses (S6/S7).
+    // are what a later add/request reuses (S6/S7). An upgrade in flight has
+    // nowhere to land once the item is archived, so it is dropped here.
+    await dropUpgradeTorrent(item);
     library.update(itemId, {
       archivedAt: Date.now(),
+      ...idleUpgradeFields(),
       ...(dropsMedia
         ? {
             filePath: null,
@@ -312,7 +402,12 @@ export function createRemoval(options: RemovalOptions): Removal {
             downloadPath: null,
             error: null,
           }
-        : {}),
+        : // R3: every track was deleted while the video stayed. Leaving
+          // `ready` would claim subtitles the item no longer has, and the
+          // detail page could not offer to search them again.
+          keptTracks.length === 0
+          ? { subtitleState: 'none' as const }
+          : {}),
     });
 
     return {

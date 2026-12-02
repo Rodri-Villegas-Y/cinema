@@ -11,6 +11,7 @@ import {
   mediaStateLabel,
   needsDownload,
   playerBackHref,
+  upgradeLabel,
   progressLabel,
   progressPercent,
   readyLibraryItem,
@@ -38,6 +39,7 @@ function item(overrides: Partial<LibraryItem> = {}): LibraryItem {
     mediaReadyAt: null,
     error: null,
     progress: null,
+    upgrade: null,
     archivedAt: null,
     createdAt: 0,
     updatedAt: 0,
@@ -350,5 +352,44 @@ describe('library membership (S6)', () => {
       icon: '＋',
       tone: 'muted',
     });
+  });
+});
+
+describe('upgrade label (S8)', () => {
+  it('says nothing when the item is not upgrading', () => {
+    expect(upgradeLabel(null)).toBeNull();
+    expect(upgradeLabel(undefined)).toBeNull();
+  });
+
+  it('names the resolution the upgrade targets', () => {
+    expect(
+      upgradeLabel({
+        state: 'downloading',
+        quality: '1080p WEB-DL H.264',
+        progress: null,
+      }),
+    ).toBe('Upgrading to 1080p…');
+  });
+
+  it('falls back to a generic target when the quality is unknown', () => {
+    expect(
+      upgradeLabel({ state: 'downloading', quality: null, progress: null }),
+    ).toBe('Upgrading to a better version…');
+  });
+
+  it('describes the search and the import steps', () => {
+    expect(
+      upgradeLabel({ state: 'searching', quality: null, progress: null }),
+    ).toBe('Looking for a better version…');
+    expect(
+      upgradeLabel({
+        state: 'importing',
+        quality: '2160p BluRay H.265',
+        progress: null,
+      }),
+    ).toBe('Importing 2160p…');
+    expect(
+      upgradeLabel({ state: 'importing', quality: null, progress: null }),
+    ).toBe('Importing the new version…');
   });
 });
