@@ -169,6 +169,10 @@ export interface Downloads {
    * state stays `ready` and the current file stays playable.
    */
   startUpgrade(itemId: number): Promise<void>;
+  /**
+   * Drives the upgrade downloads and recovers a run a restart left in
+   * `searching` (its torrent is dropped and the item stays playable).
+   */
   pollUpgrades(): Promise<void>;
   /** Latest measurement of an upgrading item, `null` when there is none. */
   upgradeProgressFor(itemId: number): ItemProgress | null;
@@ -941,6 +945,46 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
+  /**
+   * S8 recovery: a `searching` upgrade is legitimate only while this process
+   * is still starting it (the route stores the state, then resolves the
+   * torrent and waits for its metadata, which lasts up to the metadata
+   * timeout). Without a live session the run is a leftover of a restart or of
+   * a start that never completed — nothing polls it again, and the route can
+   * only answer `upgrade_in_progress` while it is set.
+   *
+   * The cheap, safe side is taken: drop the half-added upgrade torrent (never
+   * the one the item plays) and clear the run. The playable file, its torrent
+   * and the item stay exactly as they were, and "Look for a better version"
+   * works again; resuming instead would have to reconcile whatever the dead
+   * process left in qBittorrent.
+   */
+  async function recoverStaleUpgrades(): Promise<void> {
+    const stale = library
+      .list()
+      .filter(
+        (item) =>
+          item.upgradeState === 'searching' &&
+          !sessionsOf('upgrade').has(runKey('upgrade', item.id)),
+      );
+    for (const item of stale) {
+      const hash = item.upgradeInfoHash;
+      // A release that is never imported has nothing worth keeping; the hash
+      // the item plays is not ours to delete even if a row says so.
+      if (hash && hash !== item.selectedInfoHash) {
+        await removeTorrent(hash, true);
+      }
+      library.update(item.id, idleUpgradeFields());
+      clearProgress('upgrade', item.id);
+      events?.add(
+        item.id,
+        'download',
+        'Upgrade abandoned: the better version never started',
+        'warn',
+      );
+    }
+  }
+
   /** The poll loop of one run; media and upgrade share it completely. */
   async function pollRun(kind: RunKind): Promise<void> {
     const items = runningItems(kind);
@@ -1049,7 +1093,10 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     pollDownloads: () => pollRun('media'),
     progressFor: (itemId) => runProgress('media').get(itemId) ?? null,
     startUpgrade,
-    pollUpgrades: () => pollRun('upgrade'),
+    pollUpgrades: async () => {
+      await recoverStaleUpgrades();
+      await pollRun('upgrade');
+    },
     upgradeProgressFor: (itemId) =>
       runProgress('upgrade').get(itemId) ?? null,
   };

@@ -159,15 +159,20 @@ function itemDto(
   item: LibraryItem,
   progress: ItemProgress | null = null,
   upgrade: ItemUpgrade | null = null,
-): Omit<LibraryItem, 'selectedMagnetUrl' | 'upgradeMagnetUrl'> & {
+): Omit<
+  LibraryItem,
+  'selectedMagnetUrl' | 'upgradeMagnetUrl' | 'upgradeDownloadPath'
+> & {
   progress: ItemProgress | null;
   upgrade: ItemUpgrade | null;
 } {
-  // The stored magnet is a Prowlarr proxy url with the api key in it: a
-  // backend-only handle the browser never needs (T7/S8).
+  // The stored magnets are Prowlarr proxy urls with the api key in them and
+  // `upgradeDownloadPath` is a backend path into the torrent tree: handles the
+  // browser never needs (T7/S8).
   const {
     selectedMagnetUrl: _selectedMagnetUrl,
     upgradeMagnetUrl: _upgradeMagnetUrl,
+    upgradeDownloadPath: _upgradeDownloadPath,
     ...rest
   } = item;
   return {

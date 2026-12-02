@@ -28,6 +28,7 @@ import {
   type TrackSource,
 } from './library.js';
 import { isPathInside, resolveLibraryPath } from './subtitles.js';
+import { createMovieFolderGuard, type MovieFolder } from './media-folder.js';
 import type { TorrentClient } from './torrent.js';
 
 export class RemovalError extends Error {
@@ -116,20 +117,9 @@ export function createRemoval(options: RemovalOptions): Removal {
   const exists = options.fileExists ?? fs.existsSync;
 
   /** `<LIBRARY_DIR>/media/movies`: the only place a movie folder may live. */
-  const mediaMoviesRoot = path.resolve(libraryDir, 'media', 'movies');
-
-  /**
-   * The same folder as `realpath` sees it. The reference deployment can serve
-   * `LIBRARY_DIR` through a mount or a symlink, where the stored path and the
-   * real one differ; a realpath'd comparison needs both anchors.
-   */
-  function realMediaRoot(): string {
-    try {
-      return realpath(mediaMoviesRoot);
-    } catch {
-      return mediaMoviesRoot;
-    }
-  }
+  const guard = createMovieFolderGuard(libraryDir, realpath);
+  const mediaMoviesRoot = guard.root;
+  const realMediaRoot = guard.realRoot;
 
   /**
    * The folder of the item's video in both representations, or `null` when the
@@ -137,29 +127,16 @@ export function createRemoval(options: RemovalOptions): Removal {
    * library or outside `media/movies`: a row that looks tampered with must
    * never be acted on.
    */
-  interface MovieFolder {
+  interface MovieFolderSlot {
     real: string | null;
     lexical: string | null;
   }
 
-  function movieFolderOf(item: LibraryItem): MovieFolder {
+  function movieFolderOf(item: LibraryItem): MovieFolderSlot {
     if (!item.filePath) return { real: null, lexical: null };
-    const lexicalFile = path.resolve(item.filePath);
-    const lexicalRoot = path.resolve(libraryDir);
-    if (!isPathInside(lexicalRoot, lexicalFile)) {
-      throw new RemovalError(400, 'invalid_path');
-    }
-    const lexical = path.dirname(lexicalFile);
-    if (!isPathInside(mediaMoviesRoot, lexical)) {
-      throw new RemovalError(400, 'invalid_path');
-    }
-    const resolved = resolveLibraryPath(libraryDir, item.filePath, realpath);
-    if (!resolved) throw new RemovalError(400, 'invalid_path');
-    const real = path.dirname(resolved);
-    if (!isPathInside(realMediaRoot(), real)) {
-      throw new RemovalError(400, 'invalid_path');
-    }
-    return { real, lexical };
+    const folder: MovieFolder | null = guard.folderOf(item.filePath);
+    if (!folder) throw new RemovalError(400, 'invalid_path');
+    return folder;
   }
 
   /**
@@ -179,7 +156,7 @@ export function createRemoval(options: RemovalOptions): Removal {
 
   function trackTargetOf(
     track: SubtitleTrack,
-    folder: MovieFolder,
+    folder: MovieFolderSlot,
   ): TrackTarget | null {
     const anchorLexical = folder.lexical ?? mediaMoviesRoot;
     const lexical = path.resolve(track.path);

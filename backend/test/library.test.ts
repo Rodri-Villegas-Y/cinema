@@ -1506,6 +1506,26 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
     expect(listed.json().items[0].upgradeMagnetUrl).toBeUndefined();
   });
 
+  it('never sends the absolute upgrade download path with the item', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+      upgradeDownloadPath: path.join(
+        libraryDir,
+        'torrents',
+        'The.Matrix.1999.1080p',
+      ),
+    });
+
+    const listed = await authedGet('/api/library/items');
+
+    // A backend path (the torrent tree) is no business of the browser.
+    expect(items(listed)[0]).not.toHaveProperty('upgradeDownloadPath');
+    expect(JSON.stringify(listed.json())).not.toContain('torrents');
+  });
+
   it('rejects an upgrade request without a session cookie', async () => {
     const res = await app.inject({
       method: 'POST',

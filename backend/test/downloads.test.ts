@@ -1166,6 +1166,47 @@ describe('pollUpgrades (S8)', () => {
     expect(downloads.upgradeProgressFor(item.id)).toBeNull();
   });
 
+  it('recovers an upgrade that a restart left in searching', async () => {
+    // The route stores `searching` and starts the download afterwards; a
+    // restart in that window leaves a state nothing else ever polls, and the
+    // route can only answer `upgrade_in_progress` while it is set.
+    const item = upgradingItem({ upgradeState: 'searching' });
+
+    await downloads.pollUpgrades();
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: item.filePath,
+      selectedInfoHash: 'aaa',
+      selectedQuality: '720p WEB-DL H.264',
+      upgradeState: null,
+      upgradeInfoHash: null,
+      upgradeTitle: null,
+      upgradeQuality: null,
+    });
+    // The half-added upgrade torrent goes; the torrent the item plays stays.
+    expect(torrent.deleted).toEqual([{ hashes: ['bbb'], deleteFiles: true }]);
+    expect(torrent.added).toEqual([]);
+    expect(downloads.upgradeProgressFor(item.id)).toBeNull();
+  });
+
+  it('leaves an upgrade this process is still starting alone', async () => {
+    // `searching` is legitimate while the route's start is in flight (the
+    // metadata wait lasts up to 180 s); only a lost session is stale.
+    const item = upgradingItem();
+    torrent.setFiles('bbb', [], [MOVIE_FILE]);
+
+    const starting = downloads.startUpgrade(item.id);
+    await downloads.pollUpgrades();
+    await starting;
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored.upgradeState).toBe('downloading');
+    expect(stored.upgradeInfoHash).toBe('bbb');
+    expect(torrent.deleted).toEqual([]);
+  });
+
   it('never polls a media download or the other way around', async () => {
     const media = searchingItem({ mediaState: 'downloading' });
     const upgrade = upgradingItem({ upgradeState: 'downloading' });

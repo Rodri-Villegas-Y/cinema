@@ -376,3 +376,35 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   (Detail/Library/Browse bullets, the "better version" definition, the state
   machine, the import swap, the watched store) and README (Browse/Detail/
   Library features + a *Watched* section).
+- **L14** — T8 (S8) follow-ups from the independent verify of `8561692`, no
+  commit yet. **F1 (medium, stale `searching`)**: the route stored
+  `upgrade_state='searching'` and only then started the download, so a restart
+  in that window (the metadata wait lasts up to 180 s) left a state nothing
+  polls and the route could only answer `upgrade_in_progress` forever.
+  Chosen fix: `pollUpgrades()` first runs `recoverStaleUpgrades()` — a
+  `searching` item **without a live in-process session** is a leftover, so its
+  half-added upgrade torrent is dropped with its files (`deleteFiles: true`,
+  never the hash the item plays) and the run is cleared, which leaves the
+  playable file, its torrent and the item exactly as they were and makes the
+  button work again. Resuming was rejected: it would have to reconcile
+  whatever the dead process left in qBittorrent, and the first resume attempt
+  of an already-added torrent only answers 409. A start still in flight is
+  never touched (the session is registered synchronously, before the first
+  `await`), and the route's `searching`→`startUpgrade` sequence has no `await`
+  in between, so a poll tick cannot slip into that window. **F2 (low,
+  symlinked `LIBRARY_DIR`)**: the swap compared the lexical `mediaRoot` with a
+  realpath'd folder, so a mount/junction root answered `invalid_path`. The
+  guard now lives in the new `backend/src/media-folder.ts`
+  (`createMovieFolderGuard` → lexical + real root, `folderOf()` returning both
+  forms) and is used by both `imports.ts` and `removal.ts` instead of being
+  duplicated; the swap does its file work in the real folder but writes
+  `filePath` back with the spelling the item already had, so a *second*
+  upgrade passes the same guard instead of failing on a real path outside the
+  lexical root. **F3 (low, path leak)**: `upgradeDownloadPath` is stripped from
+  the item DTO next to the magnet urls (`filePath`/`downloadPath` untouched).
+  Tests: `downloads.test.ts` (stale `searching` recovered + torrent dropped,
+  and an in-flight start left alone), `imports.test.ts` (swap through a
+  junctioned root, storing the configured spelling), `library.test.ts` (no
+  `upgradeDownloadPath` and no `torrents/` path in the list payload). Docs:
+  the ARCHITECTURE "A better version" section records the recovery, the shared
+  folder guard and the DTO rule.

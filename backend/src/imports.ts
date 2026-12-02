@@ -17,7 +17,8 @@ import path from 'node:path';
 import type { Jellyfin } from './jellyfin.js';
 import type { LibraryItem, LibraryStore } from './library.js';
 import { VIDEO_EXTENSIONS } from './safety.js';
-import { isPathInside, resolveLibraryPath } from './subtitles.js';
+import { createMovieFolderGuard } from './media-folder.js';
+import { resolveLibraryPath } from './subtitles.js';
 import type { TorrentClient } from './torrent.js';
 import type { Events } from './events.js';
 
@@ -147,8 +148,12 @@ function targetFor(
 
 export function createImports(options: ImportsOptions): Imports {
   const { library, jellyfin } = options;
-  const mediaRoot = path.join(options.libraryDir, 'media', 'movies');
   const realpath = options.realpath ?? fs.realpathSync;
+  // The movie folder guard (T7/S8): the item's own folder under
+  // `media/movies`, checked in both its lexical and its real form, so a
+  // symlinked/mounted `LIBRARY_DIR` is accepted while an escape is refused.
+  const guard = createMovieFolderGuard(options.libraryDir, realpath);
+  const mediaRoot = guard.root;
   const torrent = options.torrent;
   const jellyfinTries = options.jellyfinTries ?? DEFAULT_JELLYFIN_TRIES;
   const jellyfinRetryMs = options.jellyfinRetryMs ?? DEFAULT_JELLYFIN_RETRY_MS;
@@ -350,11 +355,12 @@ export function createImports(options: ImportsOptions): Imports {
 
     events?.add(itemId, 'import', 'Importing the better version');
 
-    const oldFile = item.filePath
-      ? resolveLibraryPath(options.libraryDir, item.filePath, realpath)
-      : null;
-    const oldDir = oldFile ? path.dirname(oldFile) : null;
-    if (!oldFile || !oldDir || !isPathInside(mediaRoot, oldDir)) {
+    const folder = item.filePath ? guard.folderOf(item.filePath) : null;
+    const oldFile =
+      folder && item.filePath
+        ? resolveLibraryPath(options.libraryDir, item.filePath, realpath)
+        : null;
+    if (!folder || !oldFile) {
       await giveUpUpgrade(
         item,
         'invalid_path',
@@ -362,6 +368,10 @@ export function createImports(options: ImportsOptions): Imports {
       );
       return;
     }
+    // Every file operation below uses the real folder; the item keeps the
+    // spelling it already had, so the next upgrade passes the same guard.
+    const oldDir = folder.real;
+    const storedDir = folder.lexical;
 
     let dest: string;
     let mode: 'hardlink' | 'copy';
@@ -423,7 +433,7 @@ export function createImports(options: ImportsOptions): Imports {
     // The new release becomes the item's own release; the tracks stay and the
     // subtitle job re-validates them against the new timing (S8).
     const swapped = library.update(itemId, {
-      filePath: dest,
+      filePath: path.join(storedDir, path.basename(dest)),
       downloadPath: item.upgradeDownloadPath,
       mediaState: 'ready',
       mediaReadyAt: Date.now(),

@@ -396,6 +396,16 @@ Size, seeders and the swarm decide *which* of the better candidates is taken
 (`pickRelease`), never *whether* an upgrade happens — and the torrent the item
 already plays is never a candidate, however its name parses.
 
+A run left in `searching` by a restart is recovered by the upgrade poller:
+outside a live start in this process the state can never advance (and the
+route could only answer `upgrade_in_progress`), so the half-added upgrade
+torrent is dropped together with its files and the run is cleared. The
+playable file, its torrent and the item are untouched, and the button works
+again. The swap accepts the movie folder in both its lexical and its real
+form (the same guard removal uses), so `LIBRARY_DIR` may be a mount or a
+symlink; the item payload carries neither the stored magnets nor the
+upgrade's download path.
+
 **Clarification — "MKV" vs "direct play":** files stay on disk as
 downloaded (usually MKV). Browsers cannot play the MKV container, so even a
 fully compatible release is **remuxed** into HLS (stream copy, no quality

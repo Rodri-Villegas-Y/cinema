@@ -476,6 +476,7 @@ const fakeTorrent = {
 /** A playable item whose video already sits in its movie folder (S8). */
 function playedItem(
   mainName = 'Hope.2026.1080p.mkv',
+  root = tmp,
 ): {
   item: LibraryItem;
   dir: string;
@@ -484,7 +485,7 @@ function playedItem(
   download: string;
   newMain: string;
 } {
-  const dir = path.join(tmp, 'media', 'movies', 'Hope (2026) [tmdbid-603]');
+  const dir = path.join(root, 'media', 'movies', 'Hope (2026) [tmdbid-603]');
   const video = writeFile(dir, 'Hope (2026).mkv', Buffer.alloc(2048, 5));
   const subtitle = writeFile(dir, 'Hope (2026).es.srt', Buffer.from('subs'));
   const download = path.join(tmp, 'torrents', 'Hope.2026.1080p.WEB-DL');
@@ -515,10 +516,10 @@ function playedItem(
   return { item, dir, video, subtitle, download, newMain };
 }
 
-function upgradeImports(): Imports {
+function upgradeImports(libraryDir = tmp): Imports {
   return createImports({
     library,
-    libraryDir: tmp,
+    libraryDir,
     jellyfin,
     events: itemEvents,
     torrent: fakeTorrent,
@@ -663,6 +664,37 @@ describe('importUpgrade (S8)', () => {
       false,
     );
     expect((library.get(item.id) as LibraryItem).upgradeState).toBeNull();
+  });
+
+  it('swaps the video when LIBRARY_DIR is served through a link', async () => {
+    // The reference deployment can mount the library through a symlink or a
+    // junction: the stored path is lexical, the comparison must also accept
+    // the real one.
+    const real = path.join(tmp, 'real-library');
+    fs.mkdirSync(path.join(real, 'media', 'movies'), { recursive: true });
+    const link = path.join(tmp, 'library-link');
+    fs.symlinkSync(real, link, 'junction');
+    const { item, video, subtitle } = playedItem(undefined, link);
+
+    await upgradeImports(link).importUpgrade(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      selectedInfoHash: 'new-hash',
+      selectedQuality: '1080p WEB-DL H.264',
+      subtitleState: 'pending',
+      upgradeState: null,
+      upgradeInfoHash: null,
+    });
+    expect(fs.readFileSync(video)).not.toEqual(Buffer.alloc(2048, 5));
+    // The folder keeps the spelling of the configured root, so a later
+    // upgrade of the same item passes the same guard.
+    expect(stored.filePath).toBe(video);
+    expect(fs.readFileSync(subtitle, 'utf8')).toBe('subs');
+    expect(torrentDeletes).toEqual([
+      { hashes: 'old-hash', deleteFiles: true },
+    ]);
   });
 
   it('ignores an item without an upgrade to import', async () => {
