@@ -970,3 +970,11 @@ commit for native review. Push / PR / merge are the user's decisions.
   when opened. Backend 420 / web 201 tests. **Owed:** a real end-to-end WS
   upgrade fix for @fastify/websocket (deferred; polling covers it), and
   re-verifying the 5 s refresh on the TV.
+- **L55** — TV cache + `/ws` hang. The TV kept serving a stale bundle because
+  its browser cached the old `index.html`; fixed by serving the HTML shell
+  with `Cache-Control: no-store` (the history fallback too) while the hashed
+  `assets/*` files stay `immutable` (`099a753`). Also a plain GET `/ws` used to
+  hang (curl `000`); it now answers 404 (`99aa672`). Verified live: `/` sends
+  `no-store`, `/ws` → 404, `/api/health` → 200. User confirmed the TV is up to
+  date after a refresh. The WebSocket push itself remains deferred (client
+  polls every 5 s, which covers it).
