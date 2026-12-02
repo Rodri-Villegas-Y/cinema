@@ -1,0 +1,56 @@
+{
+  "title": "Cinema themes and UX round 2",
+  "brief": "Selectable themes (Classic, Biomech, Videoclub) in Settings, plus Library/Browse/Detail/Player UX changes, to validate before implementation",
+  "feature": "odd/tasks/cinema-themes-ux.md",
+  "artboards": [
+    {
+      "file": "01-library-biomech.html",
+      "title": "Library — Biomech",
+      "tradeoff": "Posters, separate badges, progress bar; dense organic frame — strongest mood, busiest background",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-library-videoclub.html",
+      "title": "Library — Videoclub",
+      "tradeoff": "Playful neon and paper filter panel; narrower content column because of the shelves",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-browse.html",
+      "title": "Browse — filters and + toggle",
+      "tradeoff": "Year range, actor and director filters with removable chips; page lives in the URL",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-detail.html",
+      "title": "Movie detail",
+      "tradeoff": "Original title, runtime, director, collapsible synopsis, main cast; no Browse button",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "05-remove-dialog.html",
+      "title": "Remove from library dialog",
+      "tradeoff": "Explicit per-kind deletion; AI subtitles kept by default (one more decision for the user)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "06-settings-appearance.html",
+      "title": "Settings — Appearance",
+      "tradeoff": "Theme picker with live previews; server-wide (one setting for every device)",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "07-player.html",
+      "title": "Player — back to movie",
+      "tradeoff": "Back goes to the movie; Library button removed",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

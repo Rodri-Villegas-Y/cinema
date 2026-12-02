@@ -1,0 +1,136 @@
+# Cinema — Themes and UX round 2
+
+Selectable visual themes (Settings) plus a batch of Browse / Detail / Library /
+Player UX changes. Branch `feat/themes-ux`. Workers read this file until
+`## Log`, plus `AGENTS.md` and `docs/ARCHITECTURE.md`, before starting a task.
+
+## Specs
+
+- **S1 — Selectable themes.** "me gustaria hacer un cambio de design, que en
+  settings se pueda realizar un cambio template y puede tener n disenos.
+  ejemplo /docs debe 2 imagenes podrias crear un artifact para validar
+  primero." References: `docs/biomecanic-alien.png`,
+  `docs/video-club-retro.png`.
+- **S2 — Download progress.** "Al downloading agregar barra de proceso de
+  cuanto queda por descargar."
+- **S3 — Separate badges.** "Manejar los badge de estados In Library Ready
+  Subtitles ready  por badge seperados."
+- **S4 — Persistent Browse filter.** "Filtro del browser sea persistente, al
+  ingresar a mirar una peli al pinchar back vuelve a la pagina 1."
+- **S5 — Library posters.** "La vista Library tambien utilice imagenes de las
+  pelis."
+- **S6 — Library toggle.** "Agregar btn para agregar a library, que sea
+  independiente de download, desde el browser igual se puede agregar a la
+  library con un btn de +  (que funcione tambien para quitar de library)."
+- **S7 — Remove asks what to delete.** "Al quitar de library debe preguntar si
+  se desea eliminar media (full =video, subtitles, seleccionar que borra ya
+  que los subtitulos si fueron creados desde IA o transcribidos son utiles
+  mantener."
+- **S8 — Download again.** "Para que sirve el download again? para bajar una
+  nueva version?. por si su momento se descargo en 720p y ahora esta
+  disponible en 1080p?." (open decision, see Log)
+- **S9 — No Browse button on detail.** "quitar btn browser al estar en
+  /movie/{id} porque ya esta el btn en el menu arriba es redundate y asi
+  quitamos espacio."
+- **S10 — Original title.** "Agregar /movie/{id} nombre original de la peli
+  abajo del nombre actual. Título original: {name original} como lo hace
+  IMDB."
+- **S11 — Runtime.** "Agregar duracion de la peli en dato en /movie/{id}."
+- **S12 — Drop the shortcut.** "quitar el korean thriller en filtros de
+  browser, entiendo que es como un shortcut pero mejor quitar."
+- **S13 — Year range.** "agregar rango de years en el filtro."
+- **S14 — Main cast.** "Agregar reparto principal en /movies/{id}."
+- **S15 — Collapsed synopsis.** "La sinopsis que este mostrando por default
+  una parte con .... y que este en botoncito de mostrar mas y alli muestra
+  todo."
+- **S16 — Cast filter.** "agregar filtro por actores/actrices."
+- **S17 — Director filter.** "agregar filtro por director/directora."
+- **S18 — Player navigation.** "en vista /watch/{id} agregar btn back que
+  retorne al movie/{id} de esa peli en watch, quitar el btn library en
+  /watch/{id} porque esta arriba en el menu."
+- **S19 — Watched.** "TMDB puede almacenar en mi cta si la pelicula la vi?
+  ejemplo agregar un check de VISTO  y muestra un badge con un icono de ojo
+  indicando que la vi, pero esa info puede quedar en TMDB o queda a nivel de
+  cinema?." (open decision, see Log)
+
+## Tasks
+
+| ID | Specs | Route | Status | Commit |
+| --- | --- | --- | --- | --- |
+| T1 | S1 | inline — design artifact `design/cinema-themes/` for validation | done | (this commit) |
+| T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | pending | — |
+| T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | pending | — |
+| T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | pending | — |
+| T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | pending | — |
+| T6 | S2 | Download progress bar (progress readable over REST, not only `/ws`) | pending | — |
+| T7 | S6, S7 | Library membership independent of download; `+`/remove toggle; remove dialog choosing what to delete (Risk: item 1, deletes stored data) | pending | — |
+| T8 | S8 | Download again → per decision | pending | — |
+| T9 | S19 | Watched mark + eye badge → per decision | pending | — |
+| T10 | S1 | Theme setting + per-theme tokens and component styles (per `design/cinema-themes/`); SVG backgrounds from `design/cinema-themes/_src/art.py` as fallback until the user's background images arrive | pending | — |
+
+## Log
+
+- **L1** — User request (verbatim): "me gustaria hacer un cambio de design,
+  que en settings se pueda realizar un cambio template y puede tener n
+  disenos. ejemplo /docs debe 2 imagenes podrias crear un artifact para
+  validar primero. adicionalmente con este cambio ay algunas UI/UX
+  adicionales: Al downloading agregar barra de proceso de cuanto queda por
+  descargar. Manejar los badge de estados In Library Ready Subtitles ready
+  por badge seperados. Filtro del browser sea persistente, al ingresar a
+  mirar una peli al pinchar back vuelve a la pagina 1. La vista Library
+  tambien utilice imagenes de las pelis. Agregar btn para agregar a library,
+  que sea independiente de download, desde el browser igual se puede agregar
+  a la library con un btn de +  (que funcione tambien para quitar de
+  library). Al quitar de library debe preguntar si se desea eliminar media
+  (full =video, subtitles, seleccionar que borra ya que los subtitulos si
+  fueron creados desde IA o transcribidos son utiles mantener. Para que sirve
+  el download again? para bajar una nueva version?. por si su momento se
+  descargo en 720p y ahora esta disponible en 1080p?. quitar btn browser al
+  estar en /movie/{id} porque ya esta el btn en el menu arriba es redundate y
+  asi quitamos espacio. Agregar /movie/{id} nombre original de la peli abajo
+  del nombre actual. Título original: {name original} como lo hace IMDB.
+  Agregar duracion de la peli en dato en /movie/{id}. quitar el korean
+  thriller en filtros de browser, entiendo que es como un shortcut pero
+  mejor quitar. agregar rango de years en el filtro. Agregar reparto
+  principal en /movies/{id}. La sinopsis que este mostrando por default una
+  parte con .... y que este en botoncito de mostrar mas y alli muestra todo.
+  agregar filtro por actores/actrices. agregar filtro por
+  director/directora. en vista /watch/{id} agregar btn back que retorne al
+  movie/{id} de esa peli en watch, quitar el btn library en /watch/{id}
+  porque esta arriba en el menu. TMDB puede almacenar en mi cta si la
+  pelicula la vi? ejemplo agregar un check de VISTO  y muestra un badge con
+  un icono de ojo indicando que la vi, pero esa info puede quedar en TMDB o
+  queda a nivel de cinema?. hace ODD y nueva rama"
+- **L2** — Exploration findings: "Download again" calls the same
+  `POST /api/library/request` as Download; for `ready`/`downloading`/
+  `importing` it is a server no-op (`backend/src/routes/library.ts:206-221`),
+  so on a playable movie it does nothing. Download progress (0..1) exists only
+  as a `/ws` event (`backend/src/downloads.ts:659-666`), not stored nor REST.
+  Requesting = adding to library = starting a download (one endpoint). Removal
+  deletes the whole movie folder (`backend/src/removal.ts:52-95`). Subtitle
+  provenance is stored (`subtitles.source`, `auto_generated`). TMDB auth is a
+  v3 `api_key` only; no account/session calls exist. Browse page is component
+  state, not URL, hence the reset.
+- **L3** — T1 design artifact for validation: `design/cinema-themes/`
+  (`01-library-biomech`, `02-library-videoclub`, `03-browse`, `04-detail`,
+  `05-remove-dialog`, `06-settings-appearance`, `07-player`), each with an
+  artboard-only theme switch (Classic / Biomech / Videoclub). Design system
+  synced read-only into `design/system.md` + `design/system.html`.
+- **L4** — User decisions on L3 (verbatim feedback): "el desing es tal
+  cual? siento que el fondo de biomecanic o video club estan feos como
+  basicos. en general la distribucion de bts y como esta organizado esta bn
+  es la idea. pero entre clasic o bio solo cambia el fondo los bts son
+  iguales." → layout approved; themes must also restyle components
+  (buttons, cards, inputs, badges), and backgrounds need real artwork, not
+  flat CSS. S8: "Buscar mejor versión" (replace Download again with a
+  better-quality search that swaps the video and keeps subtitles). S19:
+  "Sólo en Cinema" (watched stored locally, no TMDB account). S7: kept
+  subtitles → "Sale de la library" (movie leaves Library; kept subtitles stay
+  on disk and are reused if re-added).
+- **L5** — Round 2 of the artifact: per-theme component styles (Biomech:
+  gunmetal capsule buttons, chamfered bezel cards, recessed inputs, hex
+  toggle, teal progress; Videoclub: hard-shadow print buttons, VHS-case cards
+  with cream label, sticker badges, yellow toggle) and SVG backgrounds
+  (generator kept in `design/cinema-themes/_src/`). User answer: "Fondos con
+  arte real" — the user will supply clean background images (no UI); until
+  then the SVG backgrounds are the fallback. Layout and components accepted.
