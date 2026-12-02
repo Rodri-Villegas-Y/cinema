@@ -695,11 +695,6 @@ button {
   min-width: 0;
 }
 
-.detail__back {
-  align-self: flex-start;
-  margin-bottom: 0.6rem;
-}
-
 .detail__tracked .badges {
   display: flex;
   flex-wrap: wrap;
@@ -856,8 +851,18 @@ button {
 
 .detail__actions {
   display: flex;
-  gap: 0.8rem;
+  flex-wrap: wrap;
+  gap: 0.6rem;
   align-items: center;
+  margin-top: 1.2rem;
+}
+
+/* The detail actions use the regular button size, not the TV-hero one. */
+.detail__actions .btn--xl,
+.detail__actions .libtoggle--wide {
+  min-height: 2.6rem;
+  padding: 0.55rem 1.25rem;
+  font-size: 1rem;
 }
 
 /* --- login ------------------------------------------------------------- */

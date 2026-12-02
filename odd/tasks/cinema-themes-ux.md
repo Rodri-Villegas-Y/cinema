@@ -495,3 +495,8 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   now stamps an in-app depth on history entries); Detail shows separate
   media/subtitle pills (shared `StatePill`) with the error explanation as its
   own line; the "Added to the library … / Open Library" block is gone.
+- **L21** — User feedback: "los badges estan muy pegados a los btns de accion,
+  y encuentro que son muy grandes los bts y el btn back que quede junto con
+  los bts de accion despues de download o search subtitules again seria la
+  ultima opcion el back". Detail actions: margin above, regular button size
+  (not the TV-hero `btn--xl`), wrap, and "‹ Back" moved to the end of the row.

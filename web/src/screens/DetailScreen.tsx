@@ -150,13 +150,6 @@ function MovieDetail({
         {watched && <WatchedPill className="detail__watched" />}
       </div>
       <div className="detail__info">
-        <button
-          type="button"
-          className="btn btn--ghost detail__back"
-          onClick={goBack}
-        >
-          ‹ Back
-        </button>
         <h1 className="detail__title">{movie.title}</h1>
         {originalTitle && <p className="detail__original">{originalTitle}</p>}
         <dl className="facts">
@@ -296,6 +289,9 @@ function MovieDetail({
               {retrying ? 'Searching…' : 'Search subtitles again'}
             </button>
           )}
+          <button type="button" className="btn btn--ghost" onClick={goBack}>
+            ‹ Back
+          </button>
         </div>
 
         {request.state === 'failed' && <ErrorNotice error={request.error} />}
