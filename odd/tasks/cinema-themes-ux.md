@@ -477,3 +477,8 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   skipped, web 304 passed, typechecks + build OK, worker 649 OK). Visual check
   of the login screen per theme via Vite dev + Edge headless. Not verified:
   authenticated screens per theme against a live backend, and the TV.
+- **L19** — Deployed locally on user request ("hiciste el build? para ver la
+  nueva version funcionando"): DB backup in `data/backups/`, then
+  `docker compose up -d --build backend`. Backend healthy, schema 9 → 13, 11
+  items intact; `/` is `no-store`, theme images under `/assets/` are
+  `immutable` `image/jpeg`.
