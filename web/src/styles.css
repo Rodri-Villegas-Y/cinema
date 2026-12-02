@@ -1797,9 +1797,10 @@ button {
   font-size: 0.85rem;
 }
 
-.libcard__delete--confirm {
-  color: #ff5c5c;
-  border-color: #ff5c5c;
+.libcard__delete:hover,
+.libcard__delete:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
 /* --- Activity log (T17) -------------------------------------------------- */
@@ -1888,4 +1889,210 @@ button {
 
 .activity__message {
   word-break: break-word;
+}
+
+/* --- library membership toggle and "In library" pill (S6) --------------- */
+
+.libtoggle {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/*
+ * The card toggle sits on the poster's top-right corner, like the approved
+ * `design/cinema-themes/03-browse.html` artboard.
+ */
+.card {
+  position: relative;
+}
+
+.libtoggle.card__toggle {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 2;
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: #fff;
+  background: rgba(8, 8, 12, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+}
+
+.libtoggle.card__toggle:hover:not(:disabled),
+.libtoggle.card__toggle:focus-visible:not(:disabled) {
+  background: rgba(40, 41, 58, 0.95);
+}
+
+.libtoggle[aria-pressed='true'] {
+  color: #c9f7d4;
+  background: rgba(38, 160, 85, 0.92);
+  border-color: #c9f7d4;
+}
+
+.libtoggle[aria-pressed='true']:hover:not(:disabled),
+.libtoggle[aria-pressed='true']:focus-visible:not(:disabled) {
+  background: rgba(46, 190, 100, 0.95);
+}
+
+.libtoggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.libtoggle--wide {
+  min-height: 3.4rem;
+  padding: 0.7rem 2rem;
+  font-size: 1.1rem;
+  border-radius: 999px;
+}
+
+.card__open {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  text-align: left;
+}
+
+.card__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.1rem;
+}
+
+.card__pill {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.05rem 0.45rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: #1a1a25;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.card--library .card__poster {
+  box-shadow:
+    0 0 0 2px rgba(38, 160, 85, 0.55),
+    var(--shadow);
+}
+
+/* --- remove dialog (S7) ------------------------------------------------- */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(4, 4, 8, 0.78);
+}
+
+.dialog {
+  width: min(40rem, 100%);
+  max-height: 100%;
+  padding: 1.4rem 1.6rem;
+  overflow-y: auto;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8);
+}
+
+.dialog__title {
+  margin: 0 0 0.4rem;
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.dialog__text {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.dialog__actions {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: flex-end;
+  margin-top: 1.1rem;
+}
+
+.rmopts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rmopt {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.6rem 0.8rem;
+  cursor: pointer;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* A kept group is the deliberate choice: it reads differently. */
+.rmopt--keep {
+  background: rgba(140, 110, 220, 0.1);
+  border-color: rgba(160, 130, 240, 0.55);
+}
+
+.rmopt input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--accent);
+}
+
+.rmopt__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rmopt__label {
+  font-weight: 700;
+}
+
+.rmopt__detail {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.rmopt__meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.rmsummary {
+  margin: 0.9rem 0 0;
+  padding: 0.6rem 0.8rem;
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 10px;
 }

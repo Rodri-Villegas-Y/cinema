@@ -77,6 +77,21 @@ const RequestBody = z.object({
     .optional(),
 });
 
+/** S6: add a movie to the library without searching or downloading it. */
+const AddBody = z.object({
+  tmdbId: z.coerce.number().int().positive(),
+});
+
+/**
+ * S7: what to delete. A body without these keys (or no body at all) still
+ * means "delete everything", so a T15 client keeps its behaviour.
+ */
+const RemoveBody = z.object({
+  deleteVideo: z.boolean().optional(),
+  deleteDownloadedSubtitles: z.boolean().optional(),
+  deleteAiSubtitles: z.boolean().optional(),
+});
+
 /** A query/param/body value the route rejects as unprocessable input. */
 class InvalidRequest extends Error {}
 
@@ -227,6 +242,42 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     };
   });
 
+  /**
+   * S6: latch a movie into the library without searching or downloading it.
+   * The item is created in `not-downloaded`; the Library screen then offers a
+   * Download action that goes through the normal request path. Adding a movie
+   * that is already there is a no-op (no TMDB or indexer call), and adding an
+   * archived movie revives that item so its kept tracks are reused (S7).
+   */
+  app.post('/items', async (req) => {
+    const body = parse(AddBody, req.body ?? {});
+    const existing = library.findByTmdb(body.tmdbId);
+
+    if (existing) {
+      if (existing.archivedAt === null) {
+        return { item: itemDto(existing, progressOf(existing)) };
+      }
+      const revived =
+        library.update(existing.id, { archivedAt: null }) ?? existing;
+      events?.add(revived.id, 'request', 'Added to the library again');
+      return { item: itemDto(revived, progressOf(revived)) };
+    }
+
+    const movie = await tmdb.movieDetails(body.tmdbId);
+    const item = library.create({
+      tmdbId: body.tmdbId,
+      imdbId: movie.imdbId,
+      originalLanguage: movie.originalLanguage || null,
+      title: movie.title,
+      year: movie.year,
+      posterPath: movie.posterPath,
+      mediaState: 'not-downloaded',
+      subtitleState: 'none',
+    });
+    events?.add(item.id, 'request', 'Added to the library');
+    return { item: itemDto(item) };
+  });
+
   app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
     // T15: the saved profile is the default for a request that omits one.
@@ -235,7 +286,14 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       ?? (isQualityProfile(storedProfile) ? storedProfile : defaultProfile);
 
     // One item per TMDB id: re-requesting re-runs the search on it.
-    const existing = library.findByTmdb(body.tmdbId);
+    const found = library.findByTmdb(body.tmdbId);
+
+    // S7: requesting a movie that left the library brings the item back with
+    // its kept subtitle tracks instead of creating a second row.
+    const existing =
+      found && found.archivedAt !== null
+        ? (library.update(found.id, { archivedAt: null }) ?? found)
+        : found;
 
     // A movie that is already downloading, importing or ready must not be
     // restarted: re-requesting a READY movie used to reset it to `searching`
@@ -364,11 +422,36 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     };
   });
 
-  /** T15: manual delete — media + subtitles + torrent + the item row. */
+  /** T15 + S7: remove the item, choosing what is deleted and what is kept. */
   app.delete('/:itemId', async (req, reply) => {
     const { itemId } = parse(ItemParams, req.params);
     if (!removal) return reply.status(503).send({ error: 'unavailable' });
-    await removal.remove(itemId);
-    return reply.status(204).send();
+    const selection = parse(RemoveBody, req.body ?? {});
+    const result = await removal.remove(itemId, selection);
+    if (!result.archived) {
+      // The row is gone: nothing left to read back (T15 behaviour).
+      return reply.status(204).send();
+    }
+    const kept = result.keptTrackIds.length;
+    events?.add(
+      itemId,
+      'request',
+      result.deletedVideo
+        ? `Removed from the library — video deleted, ${kept} subtitle track(s) kept`
+        : `Removed from the library — ${kept} subtitle track(s) kept`,
+    );
+    const item = library.get(itemId);
+    return { item: item ? itemDto(item) : null, removal: result };
+  });
+
+  /**
+   * S7: what the remove dialog can offer — the video size and the subtitle
+   * tracks split into the two groups the user chooses between. Paths never
+   * leave the backend.
+   */
+  app.get('/:itemId/removal', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    if (!removal) return reply.status(503).send({ error: 'unavailable' });
+    return { preview: removal.preview(itemId) };
   });
 };

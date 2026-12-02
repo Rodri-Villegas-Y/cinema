@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
 import type { LibraryItem } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
   isPlayable,
   mediaBadge,
+  needsDownload,
   subtitleBadge,
   type StateBadge,
 } from '../lib/library';
@@ -25,39 +25,23 @@ function BadgePill({ badge }: { badge: StateBadge }) {
 
 interface LibraryCardProps {
   item: LibraryItem;
-  onDelete: () => void;
+  /** Opens the S7 remove dialog; the card itself never deletes anything. */
+  onRemove: () => void;
+  /** Asks the backend to download an item that was added without one (S6). */
+  onDownload: () => void;
 }
 
 /**
  * One library card: the poster (S5), the title, the two independent state
  * pills (media + subtitles, S3), the download bar while it downloads (S2) and
- * a ready item's big Play button. Every action is a `<button>` (pointer-first
- * for the TV). Delete is two-step: the first tap arms it, the second confirms
- * (it resets after a few seconds).
+ * the action that fits the state — Play when the media is ready, Download for
+ * a movie that is only in the library (S6). Remove asks what to delete (S7).
+ * Every action is a `<button>` (pointer-first for the TV).
  */
-export function LibraryCard({ item, onDelete }: LibraryCardProps) {
+export function LibraryCard({ item, onRemove, onDownload }: LibraryCardProps) {
   const playable = isPlayable(item);
+  const downloadable = needsDownload(item);
   const poster = posterUrl(item.posterPath);
-  const [confirming, setConfirming] = useState(false);
-  const timer = useRef<number | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  function handleDelete(): void {
-    if (!confirming) {
-      setConfirming(true);
-      timer.current = window.setTimeout(() => setConfirming(false), 5000);
-      return;
-    }
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    setConfirming(false);
-    onDelete();
-  }
 
   return (
     <article className="libcard">
@@ -97,7 +81,7 @@ export function LibraryCard({ item, onDelete }: LibraryCardProps) {
           <span className="libcard__quality">
             {item.selectedQuality ?? item.qualityProfile}
           </span>
-          {playable ? (
+          {playable && (
             <button
               type="button"
               className="btn btn--primary"
@@ -106,7 +90,19 @@ export function LibraryCard({ item, onDelete }: LibraryCardProps) {
             >
               ▶ Play
             </button>
-          ) : (
+          )}
+          {downloadable && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={onDownload}
+              aria-label={`Download ${item.title}`}
+              title="Search indexers and start the download"
+            >
+              ↓ Download
+            </button>
+          )}
+          {!playable && !downloadable && (
             <span className="libcard__hint">
               Play unlocks when the media is ready
             </span>
@@ -115,11 +111,11 @@ export function LibraryCard({ item, onDelete }: LibraryCardProps) {
 
         <button
           type="button"
-          className={`libcard__delete${confirming ? ' libcard__delete--confirm' : ''}`}
-          onClick={handleDelete}
-          aria-label={`Delete ${item.title}`}
+          className="libcard__delete"
+          onClick={onRemove}
+          aria-label={`Remove ${item.title} from library`}
         >
-          {confirming ? 'Confirm delete' : 'Delete'}
+          Remove
         </button>
       </div>
     </article>

@@ -24,6 +24,7 @@ const MEDIA_STATE_LABELS: Record<MediaState, string> = {
   stalled: 'Download stalled',
   rejected: 'Release rejected',
   failed: 'Failed',
+  'not-downloaded': 'Not downloaded',
 };
 
 const SUBTITLE_STATE_LABELS: Record<SubtitleState, string> = {
@@ -72,6 +73,7 @@ const MEDIA_STATE_TONES: Record<MediaState, BadgeTone> = {
   stalled: 'warn',
   rejected: 'error',
   failed: 'error',
+  'not-downloaded': 'muted',
 };
 
 const MEDIA_STATE_ICONS: Record<MediaState, string> = {
@@ -84,6 +86,7 @@ const MEDIA_STATE_ICONS: Record<MediaState, string> = {
   stalled: '⚠',
   rejected: '⊘',
   failed: '✕',
+  'not-downloaded': '＋',
 };
 
 const SUBTITLE_STATE_TONES: Record<SubtitleState, BadgeTone> = {
@@ -194,6 +197,35 @@ export function etaLabel(seconds: number | null | undefined): string | null {
 /** Playable now: only the media state decides, subtitles never block. */
 export function isPlayable(item: LibraryItem): boolean {
   return item.mediaState === 'ready';
+}
+
+/**
+ * A movie that is in the library but was never downloaded (S6): its card
+ * offers Download instead of a play hint.
+ */
+export function needsDownload(item: LibraryItem): boolean {
+  return item.mediaState === 'not-downloaded';
+}
+
+/**
+ * The library membership toggle of a card (S6): `✓` + "Remove … from
+ * library" when the movie is in the library, `+` + "Add … to library" when
+ * it is not. The labels are the accessible names, so the glyph is never the
+ * only signal.
+ */
+export interface LibraryToggle {
+  pressed: boolean;
+  glyph: string;
+  label: string;
+}
+
+export function libraryToggle(
+  inLibrary: boolean,
+  title: string,
+): LibraryToggle {
+  return inLibrary
+    ? { pressed: true, glyph: '✓', label: `Remove ${title} from library` }
+    : { pressed: false, glyph: '+', label: `Add ${title} to library` };
 }
 
 /** The library entry for a TMDB movie, if it was ever requested. */

@@ -27,6 +27,10 @@ networks entirely — use at your own risk.
 - Filters **and the page** travel in the URL (`/browse?…`), so opening a movie
   and pressing the browser's Back returns to exactly the same filtered page.
   Active filters show as removable chips with a *Clear all* action.
+- Every card has a **+ / ✓ library toggle** (`Add <title> to library` /
+  `Remove <title> from library`) that only touches library membership — no
+  download — and an **In library** pill on the movies that are in it. Movies
+  already in the library open the remove dialog instead of adding.
 - Pointer-first UI built for TV remotes that move a cursor (no key events
   needed): large hit targets, edge-scrolling rows, on-screen keyboard.
 
@@ -37,6 +41,8 @@ networks entirely — use at your own risk.
   no toggle at all when the text already fits.
 - **Main cast** — the top billed people, each one opening Browse filtered by
   that actor/actress; the director(s) link to Browse filtered by director.
+- The same **+ / ✓ library toggle** as the Browse cards, so a movie can join
+  the library without being downloaded.
 
 **Download**
 - Availability is checked **per movie, on demand** through Prowlarr (never for
@@ -53,6 +59,9 @@ networks entirely — use at your own risk.
   nearly full.
 
 **Library** (`/library`)
+- A movie can be **in the library without being downloaded**: adding it from
+  Browse or Detail creates the item, the card shows a `Not downloaded` pill
+  and a **Download** action that starts the normal request/download flow.
 - Each card shows the movie's **poster** (stored from TMDB when the movie is
   requested) with a placeholder when there is none.
 - The media and subtitle states are **separate pills** (`Ready` +
@@ -61,6 +70,12 @@ networks entirely — use at your own risk.
 - A downloading movie shows a **progress bar** with percent, downloaded/total
   size and the estimated time left; the data is readable over REST
   (`GET /api/library/items`), so it works without the WebSocket channel.
+- **Remove asks what to delete**: the video file (with its size), the
+  downloaded subtitles and the AI/transcribed subtitles — the last group is
+  **kept by default** because it cost GPU time. The dialog shows a live
+  summary of what goes and what stays. Selecting everything is a full delete;
+  otherwise the movie leaves the library and the files you kept stay on disk,
+  ready to be reused when you add the movie again.
 
 **Watch**
 - Browser-compatible files (MP4 H.264/AAC…) are **played directly** with HTTP

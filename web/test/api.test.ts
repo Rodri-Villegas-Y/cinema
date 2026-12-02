@@ -16,6 +16,7 @@ import {
   moviePath,
   peoplePath,
   playbackStartPath,
+  removalPreviewPath,
   searchPath,
   subtitleListPath,
   subtitleOffsetPath,
@@ -64,6 +65,7 @@ describe('api paths', () => {
       subtitleOffsetPath(7, 3),
       subtitleRetryPath(7),
       itemEventsPath(7),
+      removalPreviewPath(7),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -301,6 +303,63 @@ describe('api client', () => {
     expect(failure).toBeInstanceOf(ApiError);
     expect(failure.status).toBe(404);
     expect(failure.code).toBe('not_found');
+  });
+});
+
+describe('library membership and removal (S6, S7)', () => {
+  it('adds a movie to the library with a POST of its TMDB id', async () => {
+    const calls = stubFetch({ item: { id: 1 } });
+    const res = await api.addToLibrary(603);
+    expect(res).toEqual({ item: { id: 1 } });
+    expect(calls[0].url).toBe('/api/library/items');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ tmdbId: 603 });
+  });
+
+  it('asks for the removal preview of one item', async () => {
+    const preview = {
+      video: { sizeBytes: 10 },
+      tracks: [],
+    };
+    const calls = stubFetch({ preview });
+    await expect(api.removalPreview(7)).resolves.toEqual({ preview });
+    expect(calls[0].url).toBe('/api/library/7/removal');
+  });
+
+  it('removes an item with the chosen groups in the DELETE body', async () => {
+    const selection = {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    };
+    const calls = stubFetch({
+      item: { id: 7 },
+      removal: { archived: true, keptTrackIds: [3], deletedTrackIds: [1, 2], deletedVideo: true },
+    });
+
+    const res = await api.removeItem(7, selection);
+
+    expect(calls[0].url).toBe('/api/library/7');
+    expect(calls[0].init?.method).toBe('DELETE');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual(selection);
+    expect(res?.removal.archived).toBe(true);
+  });
+
+  it('keeps the plain DELETE without options for a full removal', async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    await expect(api.removeItem(7)).resolves.toBeUndefined();
+
+    expect(calls[0].url).toBe('/api/library/7');
+    expect(calls[0].init?.method).toBe('DELETE');
+    expect(calls[0].init?.body).toBeUndefined();
   });
 });
 

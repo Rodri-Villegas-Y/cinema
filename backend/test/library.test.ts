@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { migrate } from '../src/db.js';
 import { createLibrary } from '../src/library.js';
 import { createAuth } from '../src/auth.js';
@@ -9,6 +12,8 @@ import { createIndexer, type IndexerFetch } from '../src/indexer.js';
 import type { Downloads, ItemProgress } from '../src/downloads.js';
 import { createEvents, type Events } from '../src/events.js';
 import type { Storage } from '../src/storage.js';
+import { createRemoval } from '../src/removal.js';
+import type { TorrentClient } from '../src/torrent.js';
 
 const TMDB_BASE = 'https://tmdb.test/3';
 const PROWLARR_BASE = 'https://prowlarr.test';
@@ -127,16 +132,27 @@ let itemProgress: Map<number, ItemProgress>;
 let itemEvents: Events;
 let hasSpace: boolean;
 let app: ReturnType<typeof buildApp>;
+let tmp: string;
+let libraryDir: string;
+let library: ReturnType<typeof createLibrary>;
+let torrentDeletes: { hashes: string | string[]; deleteFiles: boolean }[];
+
+const WORKER_TOKEN = 'worker-token';
 
 async function buildTestApp(): Promise<void> {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cinema-library-api-'));
+  libraryDir = path.join(tmp, 'library');
+  fs.mkdirSync(path.join(libraryDir, 'media', 'movies'), { recursive: true });
   db = new Database(':memory:');
   migrate(db);
+  library = createLibrary(db);
   calls = [];
   headers = [];
   respond = defaultResponder;
   downloadsStarted = [];
   itemProgress = new Map();
   hasSpace = true;
+  torrentDeletes = [];
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
     const url = new URL(input);
@@ -186,6 +202,20 @@ async function buildTestApp(): Promise<void> {
       pollDownloads: async () => {},
       progressFor: (itemId: number) => itemProgress.get(itemId) ?? null,
     } satisfies Downloads,
+    // T7: the removal service, the subtitle-job queue and the real paths, so
+    // the S6/S7 behaviour is exercised end to end.
+    libraryDir,
+    subtitleLanguages: ['es'],
+    workerToken: WORKER_TOKEN,
+    removal: createRemoval({
+      library,
+      libraryDir,
+      torrent: {
+        async delete(hashes: string | string[], deleteFiles = false) {
+          torrentDeletes.push({ hashes, deleteFiles });
+        },
+      } as unknown as TorrentClient,
+    }),
   });
   await app.ready();
 }
@@ -222,6 +252,25 @@ async function authedPost(url: string, payload: unknown) {
   });
 }
 
+async function authedDelete(url: string, payload?: unknown) {
+  const token = await loginCookie();
+  return app.inject({
+    method: 'DELETE',
+    url,
+    ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
+    headers: { cookie: `cinema_session=${token}` },
+  });
+}
+
+function workerPost(url: string, payload?: unknown) {
+  return app.inject({
+    method: 'POST',
+    url,
+    ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
+    headers: { authorization: `Bearer ${WORKER_TOKEN}` },
+  });
+}
+
 function searchCalls(): URL[] {
   return calls.filter((u) => u.pathname === '/api/v1/search');
 }
@@ -233,6 +282,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close();
   db.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 // --- tests ---------------------------------------------------------------
@@ -247,7 +297,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
 
     fresh
@@ -267,6 +317,7 @@ describe('items migration', () => {
       download_path: null,
       subtitle_retry_at: null,
       poster_path: null,
+      archived_at: null,
     });
 
     fresh.close();
@@ -283,8 +334,19 @@ describe('library auth', () => {
       app.inject({ method: 'GET', url: '/api/library/items' }),
       app.inject({
         method: 'POST',
+        url: '/api/library/items',
+        payload: { tmdbId: 603 },
+      }),
+      app.inject({
+        method: 'POST',
         url: '/api/library/request',
         payload: { tmdbId: 603 },
+      }),
+      app.inject({ method: 'GET', url: '/api/library/7/removal' }),
+      app.inject({
+        method: 'DELETE',
+        url: '/api/library/7',
+        payload: { deleteVideo: false },
       }),
     ]);
     for (const res of responses) {
@@ -802,5 +864,368 @@ describe('download progress over REST (S2)', () => {
     const res = await authedPost('/api/library/request', { tmdbId: 603 });
     const payload = JSON.stringify(res.json());
     expect(payload).not.toContain('magnet:');
+  });
+});
+
+// --- T7: library membership independent of download (S6) ------------------
+
+/** A ready item with a video and two subtitle tracks inside its folder. */
+function readyItemWithTracks() {
+  const dir = path.join(libraryDir, 'media', 'movies', 'The Matrix (1999)');
+  fs.mkdirSync(dir, { recursive: true });
+  const video = path.join(dir, 'The Matrix (1999).mkv');
+  fs.writeFileSync(video, 'video-bytes');
+  const created = library.create({
+    tmdbId: 603,
+    imdbId: 'tt0133093',
+    title: 'The Matrix',
+    year: 1999,
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'aaa111',
+    selectedTitle: WEB_DL_1080.title,
+    selectedQuality: '1080p',
+  });
+  const downloaded = path.join(dir, 'The Matrix (1999).es.srt');
+  const ai = path.join(dir, 'The Matrix (1999).es.ai.srt');
+  fs.writeFileSync(downloaded, 'downloaded');
+  fs.writeFileSync(ai, 'ai');
+  const tracks = library.insertTracks(created.id, [
+    { language: 'es', path: downloaded, source: 'opensubtitles' },
+    { language: 'es', path: ai, source: 'generated', autoGenerated: true },
+  ]);
+  return {
+    item: library.get(created.id)!,
+    dir,
+    video,
+    downloaded,
+    ai,
+    tracks,
+  };
+}
+
+function items(res: { json: () => { items: LibraryItem[] } }) {
+  return res.json().items;
+}
+
+describe('POST /api/library/items (S6)', () => {
+  it('adds a movie to the library without searching or downloading it', async () => {
+    const res = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item).toMatchObject({
+      tmdbId: 603,
+      title: 'The Matrix',
+      year: 1999,
+      imdbId: 'tt0133093',
+      posterPath: '/matrix.jpg',
+      mediaState: 'not-downloaded',
+      subtitleState: 'none',
+      progress: null,
+    });
+    // Nothing was searched and nothing was queued for download.
+    expect(searchCalls()).toEqual([]);
+    expect(downloadsStarted).toEqual([]);
+
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed).map((item) => item.tmdbId)).toEqual([603]);
+  });
+
+  it('is a no-op for a movie that is already in the library', async () => {
+    const first = await authedPost('/api/library/items', { tmdbId: 603 });
+    const second = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(second.statusCode).toBe(200);
+    expect(second.json().item.id).toBe(first.json().item.id);
+    expect(second.json().item.mediaState).toBe('not-downloaded');
+    // One TMDB lookup in total: a repeated add is not a new request either.
+    expect(calls.filter((u) => u.pathname === '/3/movie/603')).toHaveLength(1);
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it('rejects an invalid body', async () => {
+    for (const payload of [{}, { tmdbId: 0 }, { tmdbId: 'abc' }]) {
+      const res = await authedPost('/api/library/items', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+  });
+
+  it('downloads a not-downloaded item through the normal request path', async () => {
+    const added = await authedPost('/api/library/items', { tmdbId: 603 });
+    const itemId = added.json().item.id;
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item).toMatchObject({
+      mediaState: 'searching',
+      selectedInfoHash: 'aaa111',
+    });
+    expect(downloadsStarted).toEqual([itemId]);
+  });
+});
+
+// --- T7: remove choosing what to delete (S7) ------------------------------
+
+describe('DELETE /api/library/:itemId (S7)', () => {
+  it('deletes everything when no options are sent (T15 unchanged)', async () => {
+    const { item, dir } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`);
+
+    expect(res.statusCode).toBe(204);
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(torrentDeletes).toEqual([{ hashes: 'aaa111', deleteFiles: true }]);
+    expect(library.get(item.id)).toBeNull();
+  });
+
+  it('keeps the AI subtitles and archives the item', async () => {
+    const { item, dir, video, downloaded, ai, tracks } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().removal).toEqual({
+      archived: true,
+      deletedVideo: true,
+      deletedTrackIds: [tracks[0].id],
+      keptTrackIds: [tracks[1].id],
+    });
+    // Exactly the selected files are gone, the AI track stays on disk.
+    expect(fs.existsSync(video)).toBe(false);
+    expect(fs.existsSync(downloaded)).toBe(false);
+    expect(fs.existsSync(ai)).toBe(true);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(torrentDeletes).toEqual([{ hashes: 'aaa111', deleteFiles: true }]);
+
+    // The row survives archived, and the kept track is marked as kept.
+    const archived = library.get(item.id)!;
+    expect(archived.archivedAt).not.toBeNull();
+    expect(archived.mediaState).toBe('not-downloaded');
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ id: tracks[1].id, kept: true }),
+    ]);
+
+    // It is gone from the Library listing.
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed)).toEqual([]);
+
+    // The activity log says what happened.
+    const log = await authedGet(`/api/library/${item.id}/events`);
+    expect(log.json().events.at(-1).message).toContain(
+      'Removed from the library',
+    );
+  });
+
+  it('keeps the video when only the subtitles are deleted', async () => {
+    const { item, video } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: true,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(fs.existsSync(video)).toBe(true);
+    expect(torrentDeletes).toEqual([]);
+    expect(library.get(item.id)!.mediaState).toBe('ready');
+    expect(library.get(item.id)!.archivedAt).not.toBeNull();
+    expect(library.listTracks(item.id)).toEqual([]);
+  });
+
+  it('rejects a subtitle path outside the library without touching anything', async () => {
+    const { item, video, tracks } = readyItemWithTracks();
+    library.insertTracks(item.id, [
+      {
+        language: 'es',
+        path: path.join(tmp, 'outside', 'evil.srt'),
+        source: 'opensubtitles',
+      },
+    ]);
+    const outside = path.join(tmp, 'outside', 'evil.srt');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, 'x');
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_path' });
+    expect(fs.existsSync(outside)).toBe(true);
+    expect(fs.existsSync(video)).toBe(true);
+    expect(torrentDeletes).toEqual([]);
+    expect(library.get(item.id)!.archivedAt).toBeNull();
+    expect(library.listTracks(item.id)).toHaveLength(tracks.length + 1);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await authedDelete('/api/library/999', { deleteVideo: true });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('GET /api/library/:itemId/removal (S7)', () => {
+  it('sends the sizes and the two subtitle groups', async () => {
+    const { item, video, downloaded, ai } = readyItemWithTracks();
+
+    const res = await authedGet(`/api/library/${item.id}/removal`);
+
+    expect(res.statusCode).toBe(200);
+    const preview = res.json().preview;
+    expect(preview.video).toEqual({
+      sizeBytes: fs.statSync(video).size,
+    });
+    expect(preview.tracks).toEqual([
+      expect.objectContaining({
+        language: 'es',
+        source: 'opensubtitles',
+        kind: 'downloaded',
+        sizeBytes: fs.statSync(downloaded).size,
+      }),
+      expect.objectContaining({
+        language: 'es',
+        source: 'generated',
+        autoGenerated: true,
+        kind: 'ai',
+        sizeBytes: fs.statSync(ai).size,
+      }),
+    ]);
+    // Absolute paths never leave the backend.
+    expect(JSON.stringify(preview)).not.toContain(libraryDir);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await authedGet('/api/library/999/removal');
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('re-adding a movie that left the library (S7)', () => {
+  async function archiveKeepingAi(): Promise<{ itemId: number; ai: string }> {
+    const { item, ai } = readyItemWithTracks();
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    expect(res.statusCode).toBe(200);
+    return { itemId: item.id, ai };
+  }
+
+  it('revives the archived item through the library add', async () => {
+    const { itemId, ai } = await archiveKeepingAi();
+
+    const res = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item.archivedAt).toBeNull();
+    // Nothing else was reset: it comes back as a library-only item.
+    expect(res.json().item.mediaState).toBe('not-downloaded');
+    expect(searchCalls()).toEqual([]);
+
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed).map((item) => item.tmdbId)).toEqual([603]);
+    // The kept track is still there for the next playback.
+    expect(library.listTracks(itemId)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+
+  it('revives the archived item through a download request', async () => {
+    const { itemId, ai } = await archiveKeepingAi();
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item).toMatchObject({
+      archivedAt: null,
+      mediaState: 'searching',
+      selectedInfoHash: 'aaa111',
+    });
+    expect(downloadsStarted).toEqual([itemId]);
+    expect(library.listTracks(itemId)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+});
+
+describe('subtitle jobs and archived items (S7)', () => {
+  it('never hands an archived item to the worker', async () => {
+    const { item, video } = readyItemWithTracks();
+    // Ready + pending is exactly what the queue looks for.
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    expect(fs.existsSync(video)).toBe(true);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      subtitleState: 'pending',
+    });
+
+    const claim = await workerPost('/api/internal/subtitle-jobs/claim');
+
+    expect(claim.statusCode).toBe(204);
+  });
+
+  it('does not regenerate a kept language after the movie comes back', async () => {
+    const { item, ai } = readyItemWithTracks();
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    await authedPost('/api/library/items', { tmdbId: 603 });
+
+    // The only target language is already covered by the kept track.
+    const claim = await workerPost('/api/internal/subtitle-jobs/claim');
+
+    expect(claim.statusCode).toBe(204);
+    expect(library.get(item.id)!.subtitleState).toBe('ready');
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+
+  it('keeps a kept track when a later result does not report it', async () => {
+    const { item, ai } = readyItemWithTracks();
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    await authedPost('/api/library/items', { tmdbId: 603 });
+    // Pretend the download brought the movie back with a subtitle job.
+    library.update(item.id, { mediaState: 'ready', subtitleState: 'pending' });
+
+    const result = await workerPost(
+      `/api/internal/subtitle-jobs/${item.id}/result`,
+      { state: 'none', tracks: [] },
+    );
+
+    expect(result.statusCode).toBe(204);
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
   });
 });

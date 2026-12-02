@@ -3,15 +3,16 @@ import { api, type LibraryItem } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { LibraryCard } from '../components/LibraryCard';
+import { RemoveDialog } from '../components/RemoveDialog';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 
 /**
- * Everything that was ever requested, with its independent media and
- * subtitle states. Media `ready` → the card offers Play. Each card also
- * offers a two-step Delete (T15).
+ * Everything that is in the library, with its independent media and subtitle
+ * states. A movie added without a download is listed too, with a Download
+ * action (S6); media `ready` → Play. Removing asks what to delete (S7).
  */
 export function LibraryScreen() {
-  // Bumping the key reloads the list after a delete (useAsync reloads on the
+  // Bumping the key reloads the list after a change (useAsync reloads on the
   // key, never on the fresh closure).
   const [version, setVersion] = useState(0);
   // Pushed changes refetch silently: no F5 needed (L53). `item.progress` is
@@ -27,15 +28,15 @@ export function LibraryScreen() {
     `library:items:${version}`,
     live,
   );
+  const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
 
-  function handleDelete(itemId: number): void {
-    api
-      .deleteItem(itemId)
-      .then(() => setVersion((current) => current + 1))
-      .catch(() => {
-        // A failed delete (e.g. the media is gone already) is surfaced by
-        // the next reload; nothing to do here.
-      });
+  const reload = () => setVersion((current) => current + 1);
+
+  function handleDownload(item: LibraryItem): void {
+    setActionError(null);
+    // S6: the same request/download path as the Detail screen.
+    api.requestDownload({ tmdbId: item.tmdbId }).then(reload, setActionError);
   }
 
   return (
@@ -43,16 +44,18 @@ export function LibraryScreen() {
       <header className="pagehead">
         <h1 className="pagehead__title">Library</h1>
         <p className="pagehead__sub">
-          Requested movies — playable as soon as the media is ready.
+          Movies in your library — playable as soon as the media is ready.
         </p>
       </header>
 
       {state.status === 'loading' && <LoadingNotice />}
       {state.status === 'error' && <ErrorNotice error={state.error} />}
+      {actionError !== null && <ErrorNotice error={actionError} />}
       {state.status === 'ready' &&
         (state.data.length === 0 ? (
           <p className="empty-state">
-            Your library is empty — open a movie and request a download.
+            Your library is empty — add a movie from Browse, or open one and
+            request a download.
           </p>
         ) : (
           <div className="libgrid">
@@ -60,11 +63,23 @@ export function LibraryScreen() {
               <LibraryCard
                 key={item.id}
                 item={item}
-                onDelete={() => handleDelete(item.id)}
+                onRemove={() => setRemovalTarget(item)}
+                onDownload={() => handleDownload(item)}
               />
             ))}
           </div>
         ))}
+
+      {removalTarget !== null && (
+        <RemoveDialog
+          item={removalTarget}
+          onCancel={() => setRemovalTarget(null)}
+          onRemoved={() => {
+            setRemovalTarget(null);
+            reload();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -25,7 +25,9 @@ import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
 import { DownloadProgressBar } from '../components/DownloadProgress';
+import { LibraryToggle } from '../components/LibraryToggle';
 import { MainCast } from '../components/MainCast';
+import { RemoveDialog } from '../components/RemoveDialog';
 import { Synopsis } from '../components/Synopsis';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
@@ -74,8 +76,12 @@ interface MovieDetailProps {
   retry: RetryState;
   /** "Search subtitles again" is offered only for none/failed subtitles. */
   retryable: boolean;
+  /** S6: the movie is in the library (either shape of the toggle). */
+  inLibrary: boolean;
+  adding: boolean;
   onDownload: () => void;
   onRetrySubtitles: () => void;
+  onToggleLibrary: () => void;
   onOpenLibrary: () => void;
 }
 
@@ -87,8 +93,11 @@ function MovieDetail({
   request,
   retry,
   retryable,
+  inLibrary,
+  adding,
   onDownload,
   onRetrySubtitles,
+  onToggleLibrary,
   onOpenLibrary,
 }: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
@@ -190,6 +199,13 @@ function MovieDetail({
               ▶ Play
             </button>
           )}
+          <LibraryToggle
+            variant="button"
+            inLibrary={inLibrary}
+            title={movie.title}
+            onToggle={onToggleLibrary}
+            busy={adding}
+          />
           <button
             type="button"
             className={`btn btn--xl ${playable ? 'btn--ghost' : 'btn--primary'}`}
@@ -258,6 +274,9 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   );
   const [request, setRequest] = useState<RequestState>({ state: 'idle' });
   const [retry, setRetry] = useState<RetryState>({ state: 'idle' });
+  const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [libraryError, setLibraryError] = useState<unknown>(null);
 
   const download = () => {
     if (request.state === 'busy') return;
@@ -285,6 +304,30 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
     );
   };
 
+  /**
+   * S6: add the movie to the library without downloading it. When it is
+   * already there, the same toggle asks what to delete (S7).
+   */
+  const toggleLibrary = () => {
+    if (tracked) {
+      setRemovalTarget(tracked);
+      return;
+    }
+    if (adding) return;
+    setAdding(true);
+    setLibraryError(null);
+    api.addToLibrary(tmdbId).then(
+      () => {
+        setAdding(false);
+        setLibraryVersion((version) => version + 1);
+      },
+      (error: unknown) => {
+        setAdding(false);
+        setLibraryError(error);
+      },
+    );
+  };
+
   return (
     <div className="page">
       {movieState.status === 'loading' && <LoadingNotice />}
@@ -301,17 +344,33 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
             request={request}
             retry={retry}
             retryable={canRetrySubtitles(tracked)}
+            inLibrary={tracked !== null}
+            adding={adding}
             onDownload={download}
             onRetrySubtitles={retrySubtitles}
+            onToggleLibrary={toggleLibrary}
             onOpenLibrary={() => navigate('/library')}
           />
           <MainCast cast={movieState.data.cast} />
         </>
       )}
 
+      {libraryError !== null && <ErrorNotice error={libraryError} />}
+
       {tracked && (
         // T17: the per-item activity log, only once the movie is tracked.
         <ActivityLog item={tracked} />
+      )}
+
+      {removalTarget !== null && (
+        <RemoveDialog
+          item={removalTarget}
+          onCancel={() => setRemovalTarget(null)}
+          onRemoved={() => {
+            setRemovalTarget(null);
+            setLibraryVersion((version) => version + 1);
+          }}
+        />
       )}
 
       <TmdbAttribution />

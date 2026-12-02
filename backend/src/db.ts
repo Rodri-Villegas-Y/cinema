@@ -145,6 +145,22 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN poster_path TEXT;
     `,
   },
+  {
+    version: 11,
+    name: 'item_archive',
+    sql: `
+      -- T7 (S6/S7): a movie can leave the library while some of its files stay
+      -- on disk (kept subtitles, or the video itself). The row survives as an
+      -- archived item so re-adding the movie reuses what was kept, but it is
+      -- not listed, not counted and gets no subtitle job.
+      ALTER TABLE items ADD COLUMN archived_at INTEGER;
+
+      -- A track the user chose to keep when the movie left the library: it is
+      -- offered again when the movie comes back and a later worker result can
+      -- never silently drop it.
+      ALTER TABLE subtitles ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

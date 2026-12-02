@@ -1,5 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, type Genre, type MoviePage } from '../lib/api';
+import {
+  api,
+  type Genre,
+  type LibraryItem,
+  type MoviePage,
+} from '../lib/api';
+import { findLibraryItem } from '../lib/library';
 import {
   browseHref,
   type BrowseFilters,
@@ -7,9 +13,11 @@ import {
 } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { useAsync } from '../lib/use-async';
+import { useLiveVersion } from '../lib/live';
 import { GenreDropdown } from '../components/GenreDropdown';
 import { MovieGrid } from '../components/MovieGrid';
 import { PersonPicker } from '../components/PersonPicker';
+import { RemoveDialog } from '../components/RemoveDialog';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 
 function normalizeCountry(value: string): string | null {
@@ -117,6 +125,45 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
   /** Any filter change goes back to page 1; the page itself is kept. */
   const applyChange = (patch: Partial<BrowseFilters>) => {
     navigate(browseHref({ ...filters, ...patch, page: 1 }));
+  };
+
+  // S6: which results are in the library, so each card can show the pill and
+  // the ✓/+ toggle. It refetches on pushed changes and after an add/remove.
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const live = useLiveVersion(['item.changed', 'item.subtitles']);
+  const libraryState = useAsync<LibraryItem[]>(
+    () => api.libraryItems().then((library) => library.items),
+    `library:items:${libraryVersion}`,
+    live,
+  );
+  const libraryItems = libraryState.status === 'ready' ? libraryState.data : [];
+  const libraryIds = new Set(libraryItems.map((item) => item.tmdbId));
+  const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [libraryError, setLibraryError] = useState<unknown>(null);
+
+  /**
+   * In the library → ask what to delete (S7); otherwise add it without a
+   * download (S6). Removing never happens straight from the card.
+   */
+  const toggleLibrary = (tmdbId: number) => {
+    const tracked = findLibraryItem(libraryItems, tmdbId);
+    if (tracked) {
+      setRemovalTarget(tracked);
+      return;
+    }
+    setBusyId(tmdbId);
+    setLibraryError(null);
+    api.addToLibrary(tmdbId).then(
+      () => {
+        setBusyId(null);
+        setLibraryVersion((version) => version + 1);
+      },
+      (error: unknown) => {
+        setBusyId(null);
+        setLibraryError(error);
+      },
+    );
   };
 
   const goToPage = (page: number) => {
@@ -326,6 +373,7 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
       {resultsState.status === 'error' && (
         <ErrorNotice error={resultsState.error} />
       )}
+      {libraryError !== null && <ErrorNotice error={libraryError} />}
       {resultsState.status === 'ready' && (
         <>
           <p className="results__count">
@@ -335,7 +383,12 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
           {resultsState.data.results.length === 0 ? (
             <p className="notice">No movies match these filters.</p>
           ) : (
-            <MovieGrid movies={resultsState.data.results} />
+            <MovieGrid
+              movies={resultsState.data.results}
+              libraryIds={libraryIds}
+              onToggleLibrary={toggleLibrary}
+              toggleBusyId={busyId}
+            />
           )}
           {!isSearch && resultsState.data.totalPages > 1 && (
             <div className="pager">
@@ -361,6 +414,17 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
             </div>
           )}
         </>
+      )}
+
+      {removalTarget !== null && (
+        <RemoveDialog
+          item={removalTarget}
+          onCancel={() => setRemovalTarget(null)}
+          onRemoved={() => {
+            setRemovalTarget(null);
+            setLibraryVersion((version) => version + 1);
+          }}
+        />
       )}
     </div>
   );

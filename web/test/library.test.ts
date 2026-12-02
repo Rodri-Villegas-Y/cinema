@@ -6,8 +6,10 @@ import {
   findLibraryItem,
   formatSize,
   isPlayable,
+  libraryToggle,
   mediaBadge,
   mediaStateLabel,
+  needsDownload,
   playerBackHref,
   progressLabel,
   progressPercent,
@@ -36,6 +38,7 @@ function item(overrides: Partial<LibraryItem> = {}): LibraryItem {
     mediaReadyAt: null,
     error: null,
     progress: null,
+    archivedAt: null,
     createdAt: 0,
     updatedAt: 0,
     ...overrides,
@@ -54,12 +57,15 @@ describe('mediaStateLabel', () => {
       'stalled',
       'rejected',
       'failed',
+      'not-downloaded',
     ];
     for (const state of states) {
       expect(mediaStateLabel(state), state).not.toBe('');
     }
     expect(mediaStateLabel('ready')).toBe('Ready');
     expect(mediaStateLabel('no-torrent-found')).toBe('No release found');
+    // S6: added to the library without a download.
+    expect(mediaStateLabel('not-downloaded')).toBe('Not downloaded');
   });
 
   it('still shows a state it has no label for', () => {
@@ -312,5 +318,37 @@ describe('errorLabel', () => {
   it('shows an unknown code as is', async () => {
     const { errorLabel } = await import('../src/lib/library');
     expect(errorLabel('something_new')).toBe('something_new');
+  });
+});
+
+describe('library membership (S6)', () => {
+  it('labels the toggle with the action it performs', () => {
+    expect(libraryToggle(false, 'Parasite')).toEqual({
+      pressed: false,
+      glyph: '+',
+      label: 'Add Parasite to library',
+    });
+    expect(libraryToggle(true, 'Parasite')).toEqual({
+      pressed: true,
+      glyph: '✓',
+      label: 'Remove Parasite from library',
+    });
+  });
+
+  it('offers Download for an item that was added but never downloaded', () => {
+    expect(needsDownload(item({ mediaState: 'not-downloaded' }))).toBe(true);
+    expect(needsDownload(item({ mediaState: 'ready' }))).toBe(false);
+    expect(needsDownload(item({ mediaState: 'searching' }))).toBe(false);
+    // A not-downloaded item is not playable: there is nothing to play yet.
+    expect(isPlayable(item({ mediaState: 'not-downloaded' }))).toBe(false);
+  });
+
+  it('gives the not-downloaded pill its own icon and tone', () => {
+    expect(mediaBadge('not-downloaded')).toEqual({
+      kind: 'media',
+      label: 'Not downloaded',
+      icon: '＋',
+      tone: 'muted',
+    });
   });
 });
