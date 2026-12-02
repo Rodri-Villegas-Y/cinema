@@ -45,7 +45,23 @@ export interface TmdbPage {
 export interface DiscoverQuery {
   genreId?: number;
   originCountry?: string;
+  /** Inclusive primary-release-date window, in whole years. */
+  yearFrom?: number;
+  yearTo?: number;
+  /** TMDB person id to `with_cast` (one actor/actress). */
+  castId?: number;
+  /** TMDB person id to `with_crew` (one director). */
+  directorId?: number;
   page?: number;
+}
+
+/** One hit of the person typeahead (cast/director filters). */
+export interface TmdbPerson {
+  id: number;
+  name: string;
+  /** `Acting` or `Directing`; the UI labels the two pickers with it. */
+  knownForDepartment: string;
+  profilePath: string | null;
 }
 
 export interface Tmdb {
@@ -55,6 +71,8 @@ export interface Tmdb {
   trending(): Promise<TmdbPage>;
   discover(query: DiscoverQuery): Promise<TmdbPage>;
   search(query: string): Promise<TmdbPage>;
+  /** `/search/person`: the actor/director filters pick ids from here. */
+  searchPeople(query: string): Promise<TmdbPerson[]>;
   movieDetails(tmdbId: number): Promise<TmdbMovie>;
 }
 
@@ -108,6 +126,17 @@ interface RawPage {
   results?: RawMovie[];
 }
 
+interface RawPerson {
+  id?: number;
+  name?: string;
+  known_for_department?: string;
+  profile_path?: string | null;
+}
+
+interface RawPersonPage {
+  results?: RawPerson[];
+}
+
 type Params = Record<string, string | number | undefined>;
 
 function mapGenres(raw: RawGenre[] | undefined): TmdbGenre[] {
@@ -147,6 +176,15 @@ function mapPage(raw: RawPage): TmdbPage {
     totalPages: raw.total_pages ?? 1,
     totalResults: raw.total_results ?? 0,
     results: (raw.results ?? []).map(mapMovie),
+  };
+}
+
+function mapPerson(raw: RawPerson): TmdbPerson {
+  return {
+    id: raw.id ?? 0,
+    name: raw.name ?? '',
+    knownForDepartment: raw.known_for_department ?? '',
+    profilePath: raw.profile_path ?? null,
   };
 }
 
@@ -219,11 +257,27 @@ export function createTmdb(options: TmdbOptions): Tmdb {
       return mapPage(await get<RawPage>('/trending/movie/week'));
     },
 
-    async discover({ genreId, originCountry, page }: DiscoverQuery) {
-      // Korean thriller → with_origin_country=KR&with_genres=53.
+    async discover({
+      genreId,
+      originCountry,
+      yearFrom,
+      yearTo,
+      castId,
+      directorId,
+      page,
+    }: DiscoverQuery) {
+      // Genre/country combine with the year window, the cast and the crew
+      // (TMDB ANDs every `with_*` filter), e.g. Korean thrillers 2000–2024
+      // with Song Kang-ho: with_genres=53&with_origin_country=KR&…
       const raw = await get<RawPage>('/discover/movie', {
         with_genres: genreId,
         with_origin_country: originCountry,
+        'primary_release_date.gte':
+          yearFrom === undefined ? undefined : `${yearFrom}-01-01`,
+        'primary_release_date.lte':
+          yearTo === undefined ? undefined : `${yearTo}-12-31`,
+        with_cast: castId,
+        with_crew: directorId,
         page,
       });
       return mapPage(raw);
@@ -231,6 +285,11 @@ export function createTmdb(options: TmdbOptions): Tmdb {
 
     async search(query: string) {
       return mapPage(await get<RawPage>('/search/movie', { query }));
+    },
+
+    async searchPeople(query: string) {
+      const raw = await get<RawPersonPage>('/search/person', { query });
+      return (raw.results ?? []).map(mapPerson);
     },
 
     async movieDetails(tmdbId: number) {

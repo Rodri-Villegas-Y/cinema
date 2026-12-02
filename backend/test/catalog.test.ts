@@ -76,6 +76,15 @@ const MATRIX_DETAIL_RAW = {
   ],
 };
 
+/** TMDB `/search/person` row; the typeahead needs id, name, department. */
+const SONG_KANG_HO_RAW = {
+  id: 17279,
+  name: 'Song Kang-ho',
+  known_for_department: 'Acting',
+  profile_path: '/song.jpg',
+  popularity: 12.3,
+};
+
 // --- fake TMDB ------------------------------------------------------------
 
 interface FakeResponse {
@@ -110,6 +119,15 @@ function defaultResponder(url: URL): FakeResponse {
       return { body: pageOf([PULP_FICTION_RAW]) };
     case '/3/movie/603':
       return { body: MATRIX_DETAIL_RAW };
+    case '/3/search/person':
+      return {
+        body: {
+          page: 1,
+          total_pages: 1,
+          total_results: 1,
+          results: [SONG_KANG_HO_RAW],
+        },
+      };
     default:
       return { status: 404, body: { status_message: 'not found' } };
   }
@@ -196,6 +214,7 @@ describe('catalog auth', () => {
     '/api/catalog/genres',
     '/api/catalog/movies',
     '/api/catalog/search?q=dune',
+    '/api/catalog/people?q=song',
     '/api/catalog/movie/603',
   ];
 
@@ -328,6 +347,139 @@ describe('catalog routes', () => {
     const res = await authedGet('/api/catalog/movie/abc');
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('browse filters (T2)', () => {
+  it('forwards the year range as a primary-release-date window', async () => {
+    const res = await authedGet('/api/catalog/movies?yearFrom=2000&yearTo=2024');
+    expect(res.statusCode).toBe(200);
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('primary_release_date.gte')).toBe('2000-01-01');
+    expect(call.searchParams.get('primary_release_date.lte')).toBe('2024-12-31');
+  });
+
+  it('forwards castId as with_cast and directorId as with_crew', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?castId=17279&directorId=138',
+    );
+    expect(res.statusCode).toBe(200);
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('with_cast')).toBe('17279');
+    expect(call.searchParams.get('with_crew')).toBe('138');
+  });
+
+  it('sends every filter in one discover call', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?genreId=53&originCountry=KR&yearFrom=2000' +
+        '&yearTo=2024&castId=17279&directorId=138&page=2',
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ page: 2 });
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('with_genres')).toBe('53');
+    expect(call.searchParams.get('with_origin_country')).toBe('KR');
+    expect(call.searchParams.get('primary_release_date.gte')).toBe('2000-01-01');
+    expect(call.searchParams.get('primary_release_date.lte')).toBe('2024-12-31');
+    expect(call.searchParams.get('with_cast')).toBe('17279');
+    expect(call.searchParams.get('with_crew')).toBe('138');
+    expect(call.searchParams.get('page')).toBe('2');
+  });
+
+  it('treats empty year/cast/director filters as absent', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?yearFrom=&yearTo=&castId=&directorId=',
+    );
+    expect(res.statusCode).toBe(200);
+    const call = lastCall();
+    expect(call.searchParams.has('primary_release_date.gte')).toBe(false);
+    expect(call.searchParams.has('primary_release_date.lte')).toBe(false);
+    expect(call.searchParams.has('with_cast')).toBe(false);
+    expect(call.searchParams.has('with_crew')).toBe(false);
+  });
+
+  it.each([
+    '/api/catalog/movies?yearFrom=19',
+    '/api/catalog/movies?yearFrom=20001',
+    '/api/catalog/movies?yearFrom=abcd',
+    '/api/catalog/movies?yearTo=20x4',
+    '/api/catalog/movies?yearFrom=2020&yearTo=1999',
+    '/api/catalog/movies?castId=abc',
+    '/api/catalog/movies?castId=0',
+    '/api/catalog/movies?directorId=-3',
+    '/api/catalog/movies?directorId=1.5',
+  ])('rejects %s without calling TMDB', async (url) => {
+    const res = await authedGet(url);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('accepts a single-sided year range', async () => {
+    const from = await authedGet('/api/catalog/movies?yearFrom=2000');
+    expect(from.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.gte')).toBe(
+      '2000-01-01',
+    );
+    expect(lastCall().searchParams.has('primary_release_date.lte')).toBe(false);
+
+    const to = await authedGet('/api/catalog/movies?yearTo=2024');
+    expect(to.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.lte')).toBe(
+      '2024-12-31',
+    );
+    expect(lastCall().searchParams.has('primary_release_date.gte')).toBe(false);
+  });
+
+  it('accepts an equal from and to year', async () => {
+    const res = await authedGet('/api/catalog/movies?yearFrom=1999&yearTo=1999');
+    expect(res.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.gte')).toBe(
+      '1999-01-01',
+    );
+    expect(lastCall().searchParams.get('primary_release_date.lte')).toBe(
+      '1999-12-31',
+    );
+  });
+});
+
+describe('people search (T2)', () => {
+  it('searches TMDB people and maps the typeahead fields', async () => {
+    const res = await authedGet('/api/catalog/people?q=song+kang-ho');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      results: [
+        {
+          id: 17279,
+          name: 'Song Kang-ho',
+          knownForDepartment: 'Acting',
+          profilePath: '/song.jpg',
+        },
+      ],
+    });
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/search/person');
+    expect(call.searchParams.get('query')).toBe('song kang-ho');
+    expect(call.searchParams.get('api_key')).toBe(API_KEY);
+    expect(call.searchParams.get('include_adult')).toBe('false');
+  });
+
+  it.each([
+    '/api/catalog/people',
+    '/api/catalog/people?q=',
+    '/api/catalog/people?q=+++',
+  ])('rejects %s without calling TMDB', async (url) => {
+    const res = await authedGet(url);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(calls).toHaveLength(0);
   });
 });
 

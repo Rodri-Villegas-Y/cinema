@@ -14,6 +14,7 @@ import {
   mePath,
   movieListPath,
   moviePath,
+  peoplePath,
   playbackStartPath,
   searchPath,
   subtitleListPath,
@@ -54,6 +55,7 @@ describe('api paths', () => {
       ...Object.values(API_PATHS),
       movieListPath({}),
       searchPath('hope'),
+      peoplePath('song'),
       moviePath(603),
       playbackStartPath(7),
       availabilityPath(603),
@@ -90,6 +92,33 @@ describe('api paths', () => {
     expect(path).toContain('originCountry=KR');
   });
 
+  it('builds the year range and people filters (T2)', () => {
+    expect(
+      movieListPath({
+        yearFrom: 2000,
+        yearTo: 2024,
+        castId: 17279,
+        directorId: 138,
+        page: 2,
+      }),
+    ).toBe(
+      '/api/catalog/movies?yearFrom=2000&yearTo=2024' +
+        '&castId=17279&directorId=138&page=2',
+    );
+  });
+
+  it('leaves unset filters out of the movie list query', () => {
+    expect(movieListPath({ yearFrom: null, castId: null })).toBe(
+      '/api/catalog/movies?page=1',
+    );
+  });
+
+  it('builds the people search path (T2)', () => {
+    expect(peoplePath('song kang-ho')).toBe(
+      '/api/catalog/people?q=song%20kang-ho',
+    );
+  });
+
   it('encodes search terms', () => {
     expect(searchPath('hope 2026 & co')).toBe(
       '/api/catalog/search?q=hope%202026%20%26%20co',
@@ -121,6 +150,23 @@ describe('api paths', () => {
 });
 
 describe('api client', () => {
+  it('searches people for the browse typeahead (T2)', async () => {
+    const calls = stubFetch({
+      results: [
+        {
+          id: 17279,
+          name: 'Song Kang-ho',
+          knownForDepartment: 'Acting',
+          profilePath: '/song.jpg',
+        },
+      ],
+    });
+    const people = await api.searchPeople('song');
+    expect(people.results).toHaveLength(1);
+    expect(people.results[0].id).toBe(17279);
+    expect(calls[0].url).toBe('/api/catalog/people?q=song');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
   it('reads the library as a same-origin list', async () => {
     const calls = stubFetch({ items: [] });
     await expect(api.libraryItems()).resolves.toEqual({ items: [] });

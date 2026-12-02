@@ -103,9 +103,23 @@ Screens:
   `with_release_type=4`, i.e. digital releases — this is what actually
   exists on indexers; theatrical "now playing" would surface mostly cams),
   trending, and the user's library.
-- **Browse** — genres, origin country (e.g. Korean thriller: TMDB
-  `with_origin_country=KR&with_genres=53`), search. **Phase 1 lists movies
-  only**; series appear in phase 1.5.
+- **Browse** — genre, origin country, year range, one actor/actress, one
+  director, or a title search; active filters are removable chips. Every
+  filter *and the page* lives in the `/browse` query string (`genreId`,
+  `originCountry`, `yearFrom`, `yearTo`, `cast`, `director`, `q`, `page`; a
+  person travels as `<tmdbId>:<name>`), so opening a movie and pressing
+  Back returns to the same filtered page instead of page 1.
+  - `GET /api/catalog/movies?genreId&originCountry&yearFrom&yearTo&castId&directorId&page`
+    → TMDB `/discover/movie` (`with_genres`, `with_origin_country`,
+    `primary_release_date.gte=YYYY-01-01` / `primary_release_date.lte=YYYY-12-31`,
+    `with_cast`, `with_crew`). Years must be 4-digit and `yearFrom <= yearTo`,
+    person ids positive integers; anything else is a `400 invalid_request`
+    without calling TMDB.
+  - `GET /api/catalog/people?q=` → TMDB `/search/person`, for the cast and
+    director typeaheads; returns `{ results: [{ id, name,
+    knownForDepartment, profilePath }] }`.
+
+  **Phase 1 lists movies only**; series appear in phase 1.5.
 - **Detail** — metadata + "Available to download". Availability is checked
   **only here, on demand**, never for every card in a list: indexers
   rate-limit and ban aggressive clients.

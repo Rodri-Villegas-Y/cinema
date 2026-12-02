@@ -520,6 +520,9 @@ button {
 }
 
 .dropdown__option {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
   width: 100%;
   padding: 0.6rem 0.8rem;
   border-radius: 8px;
@@ -535,6 +538,105 @@ button {
 .dropdown__option--active {
   color: #fff;
   background: rgba(229, 9, 20, 0.28);
+}
+
+.dropdown__hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* --- browse: year range, people pickers, active filters (T2) ----------- */
+
+.range {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.field__input--year {
+  width: 4.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.range__dash {
+  color: var(--muted);
+}
+
+.picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 12rem;
+}
+
+.picker__value {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+}
+
+.picker__note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0 0.9rem;
+}
+
+.fchip {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.25rem 0.35rem 0.25rem 0.8rem;
+  color: var(--text);
+  font-size: 0.85rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.fchip--inline {
+  padding-right: 0.35rem;
+}
+
+.fchip__remove {
+  min-width: 1.6rem;
+  min-height: 1.6rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+}
+
+.fchip__remove:hover,
+.fchip__remove:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.linkbtn {
+  padding: 0.25rem 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+}
+
+.linkbtn:hover,
+.linkbtn:focus-visible {
+  color: var(--text);
 }
 
 .results__count {

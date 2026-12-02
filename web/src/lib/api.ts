@@ -44,7 +44,24 @@ export interface HomeFeed {
 export interface MovieListQuery {
   genreId?: number | null;
   originCountry?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  castId?: number | null;
+  directorId?: number | null;
   page?: number;
+}
+
+/** One hit of `/api/catalog/people` (cast/director typeahead). */
+export interface Person {
+  id: number;
+  name: string;
+  /** `Acting` or `Directing`. */
+  knownForDepartment: string;
+  profilePath: string | null;
+}
+
+export interface PeopleResults {
+  results: Person[];
 }
 
 export const QUALITY_PROFILES = ['auto', 'max', 'minimal', 'manual'] as const;
@@ -201,6 +218,7 @@ export const capabilitiesPath = '/api/capabilities';
 
 const moviesPath = '/api/catalog/movies';
 const searchBasePath = '/api/catalog/search';
+const peopleBasePath = '/api/catalog/people';
 const movieBasePath = '/api/catalog/movie';
 
 export const API_PATHS = {
@@ -211,6 +229,7 @@ export const API_PATHS = {
   genres: genresPath,
   movies: moviesPath,
   search: searchBasePath,
+  people: peopleBasePath,
   movie: movieBasePath,
   playback: playbackBasePath,
   libraryItems: libraryItemsPath,
@@ -225,12 +244,21 @@ export function movieListPath(query: MovieListQuery): string {
   if (query.originCountry) {
     search.set('originCountry', query.originCountry.toUpperCase());
   }
+  if (query.yearFrom) search.set('yearFrom', String(query.yearFrom));
+  if (query.yearTo) search.set('yearTo', String(query.yearTo));
+  if (query.castId) search.set('castId', String(query.castId));
+  if (query.directorId) search.set('directorId', String(query.directorId));
   search.set('page', String(query.page ?? 1));
   return `${moviesPath}?${search.toString()}`;
 }
 
 export function searchPath(term: string): string {
   return `${searchBasePath}?q=${encodeURIComponent(term)}`;
+}
+
+/** Person typeahead for the cast/director filters (T2). */
+export function peoplePath(term: string): string {
+  return `${peopleBasePath}?q=${encodeURIComponent(term)}`;
 }
 
 export function moviePath(tmdbId: number): string {
@@ -410,6 +438,7 @@ export const api = {
   genres: () => request<Genre[]>(genresPath),
   movies: (query: MovieListQuery) => request<MoviePage>(movieListPath(query)),
   search: (term: string) => request<MoviePage>(searchPath(term)),
+  searchPeople: (term: string) => request<PeopleResults>(peoplePath(term)),
   movie: (tmdbId: number) => request<Movie>(moviePath(tmdbId)),
   libraryItems: () => request<{ items: LibraryItem[] }>(libraryItemsPath),
   availability: (tmdbId: number) =>

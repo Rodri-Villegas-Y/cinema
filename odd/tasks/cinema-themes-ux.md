@@ -58,7 +58,7 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1 | inline — design artifact `design/cinema-themes/` for validation | done | (this commit) |
-| T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | pending | — |
+| T2 | S4, S12, S13, S16, S17 | Browse: page+filters in URL, drop KR shortcut, year range, cast/director filters (backend catalog + TMDB person search + web) | done | — |
 | T3 | S9, S10, S11, S14, S15 | Detail: original title, runtime, main cast, director, collapsible synopsis, drop Browse button (TMDB `append_to_response=credits`) | pending | — |
 | T4 | S18 | Player: back to `/movie/{tmdbId}`, drop Library button | pending | — |
 | T5 | S5, S3 | Library: posters (persist `poster_path`), separate badges | pending | — |
@@ -134,3 +134,29 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   (generator kept in `design/cinema-themes/_src/`). User answer: "Fondos con
   arte real" — the user will supply clean background images (no UI); until
   then the SVG backgrounds are the fallback. Layout and components accepted.
+- **L6** — T2 execution (S4, S12, S13, S16, S17), no commit yet. The `/browse`
+  query string is the only state: `genreId`, `originCountry`, `yearFrom`,
+  `yearTo`, `cast`, `director`, `q`, `page`. A person travels as
+  `<tmdbId>:<name>` (`cast=17279:Song%20Kang-ho`), the name URL-encoded so the
+  id alone is enough to filter and a person with no known name still works;
+  `browseHref` writes `page` only when it is > 1, and `parseRoute` drops
+  unknown/invalid values (non-4-digit years, an inverted range, a person
+  value without a positive id, page < 1). The component-state page and its
+  reset effect are gone: the page comes from the URL, a filter change
+  navigates with `page: 1`, a page change keeps the filters (the reset bug of
+  S4). S12: the "Korean thrillers" button and its preset are removed; the
+  genre+country combination is still reachable by hand. S13: backend
+  `GET /api/catalog/movies` takes `yearFrom`/`yearTo` (4-digit ints, empty =
+  absent, `yearFrom > yearTo` → 400 `invalid_request` with no TMDB call) and
+  sends `primary_release_date.gte=YYYY-01-01` / `.lte=YYYY-12-31`. S16/S17:
+  `castId` → `with_cast`, `directorId` → `with_crew` (positive ints), and the
+  new `GET /api/catalog/people?q=` (same `requireAuth` preHandler and TMDB
+  error mapping) → `/search/person`, mapped to
+  `{ results: [{ id, name, knownForDepartment, profilePath }] }`; the web
+  typeahead is `web/src/components/PersonPicker.tsx`. Active filters render as
+  removable chips with *Clear all*; *Reset* navigates to bare `/browse`.
+  Docs: README Browse features and the ARCHITECTURE Browse bullet (params and
+  both endpoints). Note: `docs/INSTALL.md` still says "Browse → Korean →
+  Thriller" in its acceptance checklist — outside this task's edit surface and
+  still reachable by typing `KR` + picking Thriller, so it was left for a
+  follow-up.

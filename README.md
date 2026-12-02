@@ -21,8 +21,12 @@ networks entirely — use at your own risk.
 ## Features
 
 **Browse**
-- Catalog from TMDB: new digital releases, trending, genres, origin country
-  (e.g. *Korea → Thriller*) and search.
+- Catalog from TMDB: new digital releases, trending, and a filter panel with
+  genre, origin country, year range, one actor/actress and one director, plus
+  a title search.
+- Filters **and the page** travel in the URL (`/browse?…`), so opening a movie
+  and pressing the browser's Back returns to exactly the same filtered page.
+  Active filters show as removable chips with a *Clear all* action.
 - Pointer-first UI built for TV remotes that move a cursor (no key events
   needed): large hit targets, edge-scrolling rows, on-screen keyboard.
 
