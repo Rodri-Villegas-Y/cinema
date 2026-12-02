@@ -53,14 +53,6 @@ export function MovieCard({
         <span className="card__meta">{year}</span>
       </button>
 
-      {inLibrary && (
-        <span className="card__flags">
-          <span className="card__pill">
-            <span aria-hidden="true">✓</span> In library
-          </span>
-        </span>
-      )}
-
       {onToggleLibrary && (
         <LibraryToggle
           inLibrary={inLibrary}

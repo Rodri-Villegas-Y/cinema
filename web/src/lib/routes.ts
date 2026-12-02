@@ -171,3 +171,34 @@ export function movieHref(tmdbId: number): string {
 export function watchHref(itemId: number): string {
   return `/watch/${itemId}`;
 }
+
+/**
+ * In-app history depth. `navigate()` stamps every entry it pushes with how
+ * many app entries sit behind it, so the detail "Back" button can tell an
+ * in-app arrival (go back and keep the Browse filters/page, S4) from a deep
+ * link (nothing of ours behind: open Browse instead of leaving the app).
+ */
+export interface AppHistoryState {
+  cinemaDepth: number;
+}
+
+function depthOf(state: unknown): number {
+  const depth = (state as Partial<AppHistoryState> | null)?.cinemaDepth;
+  return typeof depth === 'number' && Number.isInteger(depth) && depth > 0
+    ? depth
+    : 0;
+}
+
+/** The state to push on top of `current`. */
+export function nextHistoryState(current: unknown): AppHistoryState {
+  return { cinemaDepth: depthOf(current) + 1 };
+}
+
+export type BackAction = { kind: 'history' } | { kind: 'navigate'; to: string };
+
+/** What the detail "Back" does from the current history entry. */
+export function backAction(current: unknown): BackAction {
+  return depthOf(current) > 0
+    ? { kind: 'history' }
+    : { kind: 'navigate', to: browseHref({}) };
+}

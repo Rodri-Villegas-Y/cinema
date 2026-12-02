@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  backAction,
   browseHref,
+  nextHistoryState,
   movieHref,
   parseRoute,
   watchHref,
@@ -68,12 +70,15 @@ describe('parseRoute', () => {
     });
   });
 
-  it.each(['0', '-2', 'abc', '', '1.5'])('falls back to page 1 for page=%s', (raw) => {
-    expect(parseRoute(`/browse?page=${raw}`)).toEqual({
-      name: 'browse',
-      filters: noFilters,
-    });
-  });
+  it.each(['0', '-2', 'abc', '', '1.5'])(
+    'falls back to page 1 for page=%s',
+    (raw) => {
+      expect(parseRoute(`/browse?page=${raw}`)).toEqual({
+        name: 'browse',
+        filters: noFilters,
+      });
+    },
+  );
 
   it('reads the year range (S13)', () => {
     expect(parseRoute('/browse?yearFrom=2000&yearTo=2024')).toEqual({
@@ -118,7 +123,7 @@ describe('parseRoute', () => {
     });
   });
 
-  it.each(['abc', '0:Song', ':Song', '-5:Song', 'Song%20Kang-ho']) (
+  it.each(['abc', '0:Song', ':Song', '-5:Song', 'Song%20Kang-ho'])(
     'drops the unparsable person value %s',
     (raw) => {
       expect(parseRoute(`/browse?cast=${raw}&director=${raw}`)).toEqual({
@@ -167,9 +172,9 @@ describe('route builders', () => {
   it('builds browse hrefs with only the active filters', () => {
     expect(browseHref({})).toBe('/browse');
     expect(browseHref(noFilters)).toBe('/browse');
-    expect(
-      browseHref({ ...noFilters, genreId: 53, originCountry: 'KR' }),
-    ).toBe('/browse?genreId=53&originCountry=KR');
+    expect(browseHref({ ...noFilters, genreId: 53, originCountry: 'KR' })).toBe(
+      '/browse?genreId=53&originCountry=KR',
+    );
     expect(browseHref({ ...noFilters, q: 'hope 2026' })).toBe(
       '/browse?q=hope%202026',
     );
@@ -230,5 +235,25 @@ describe('route builders', () => {
 
   it('round-trips a watch href through parseRoute', () => {
     expect(parseRoute(watchHref(7))).toEqual({ name: 'player', itemId: 7 });
+  });
+});
+
+describe('in-app history (detail Back)', () => {
+  it('counts the in-app depth of each pushed entry', () => {
+    expect(nextHistoryState(null)).toEqual({ cinemaDepth: 1 });
+    expect(nextHistoryState({ cinemaDepth: 1 })).toEqual({ cinemaDepth: 2 });
+    expect(nextHistoryState({ cinemaDepth: 'x' })).toEqual({ cinemaDepth: 1 });
+  });
+
+  it('goes back in history only when the previous entry is ours', () => {
+    expect(backAction({ cinemaDepth: 2 })).toEqual({ kind: 'history' });
+    expect(backAction({ cinemaDepth: 1 })).toEqual({ kind: 'history' });
+    // Opened directly (deep link, new tab, TV bookmark): no app entry behind.
+    expect(backAction(null)).toEqual({ kind: 'navigate', to: '/browse' });
+    expect(backAction({ cinemaDepth: 0 })).toEqual({
+      kind: 'navigate',
+      to: '/browse',
+    });
+    expect(backAction('junk')).toEqual({ kind: 'navigate', to: '/browse' });
   });
 });

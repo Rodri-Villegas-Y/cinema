@@ -482,3 +482,16 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   `docker compose up -d --build backend`. Backend healthy, schema 9 → 13, 11
   items intact; `/` is `no-store`, theme images under `/assets/` are
   `immutable` `image/jpeg`.
+- **L20** — User feedback after deploy (verbatim): "1- en browser no debe estar
+  el badge abajo de `in library` porque ya esta el check de agregar o quitar
+  de library asi esta demas el badges abajo. 2- en /movie/{id} falta el btn
+  back, si estoy en browser entro a una peli ya no tengo back para regresar y
+  volver al browser con los filtros o pagina. 3- en redundante en /movie/{id}
+  en badge de `In library — Ready · Subtitles ready` [...] creo haber indicado
+  la separacion de esto. 4- [...] si le doy download sale otro badge `add to
+  the library - search....` y luego open library este btn igual esta demas."
+  Fixed: Browse cards drop the "In library" pill; Detail gets "‹ Back"
+  (history back when the previous entry is in-app, else `/browse`; `navigate`
+  now stamps an in-app depth on history entries); Detail shows separate
+  media/subtitle pills (shared `StatePill`) with the error explanation as its
+  own line; the "Added to the library … / Open Library" block is gone.

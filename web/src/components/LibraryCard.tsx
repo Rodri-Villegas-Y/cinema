@@ -6,24 +6,12 @@ import {
   needsDownload,
   subtitleBadge,
   upgradeLabel,
-  type StateBadge,
 } from '../lib/library';
 import { movieHref, watchHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { DownloadProgressBar } from './DownloadProgress';
+import { StatePill } from './StatePill';
 import { WatchedPill } from './WatchedPill';
-
-/** One status pill: icon + label + tone, never colour alone (S3). */
-function BadgePill({ badge }: { badge: StateBadge }) {
-  return (
-    <span className={`badge badge--${badge.tone}`}>
-      <span className="badge__icon" aria-hidden="true">
-        {badge.icon}
-      </span>
-      {badge.label}
-    </span>
-  );
-}
 
 interface LibraryCardProps {
   item: LibraryItem;
@@ -83,8 +71,8 @@ export function LibraryCard({
         </button>
 
         <div className="libcard__states">
-          <BadgePill badge={mediaBadge(item.mediaState)} />
-          <BadgePill badge={subtitleBadge(item.subtitleState)} />
+          <StatePill badge={mediaBadge(item.mediaState)} />
+          <StatePill badge={subtitleBadge(item.subtitleState)} />
         </div>
 
         {item.progress && <DownloadProgressBar progress={item.progress} />}

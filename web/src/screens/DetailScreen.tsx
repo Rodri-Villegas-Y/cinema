@@ -10,9 +10,9 @@ import {
   canRetrySubtitles,
   findLibraryItem,
   errorLabel,
-  mediaStateLabel,
+  mediaBadge,
   readyLibraryItem,
-  subtitleStateLabel,
+  subtitleBadge,
   upgradeLabel,
 } from '../lib/library';
 import {
@@ -22,13 +22,14 @@ import {
 } from '../lib/movie-details';
 import { isWatched } from '../lib/watched';
 import { watchHref } from '../lib/routes';
-import { navigate } from '../lib/use-route';
+import { goBack, navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
 import { DownloadProgressBar } from '../components/DownloadProgress';
 import { LibraryToggle } from '../components/LibraryToggle';
 import { MainCast } from '../components/MainCast';
+import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
 import { Synopsis } from '../components/Synopsis';
 import { WatchedPill } from '../components/WatchedPill';
@@ -100,7 +101,6 @@ interface MovieDetailProps {
   onRetrySubtitles: () => void;
   onToggleLibrary: () => void;
   onToggleWatched: () => void;
-  onOpenLibrary: () => void;
 }
 
 function MovieDetail({
@@ -121,7 +121,6 @@ function MovieDetail({
   onRetrySubtitles,
   onToggleLibrary,
   onToggleWatched,
-  onOpenLibrary,
 }: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
   const genres =
@@ -151,6 +150,13 @@ function MovieDetail({
         {watched && <WatchedPill className="detail__watched" />}
       </div>
       <div className="detail__info">
+        <button
+          type="button"
+          className="btn btn--ghost detail__back"
+          onClick={goBack}
+        >
+          ‹ Back
+        </button>
         <h1 className="detail__title">{movie.title}</h1>
         {originalTitle && <p className="detail__original">{originalTitle}</p>}
         <dl className="facts">
@@ -205,11 +211,13 @@ function MovieDetail({
         </p>
         {tracked && (
           <div className="detail__tracked" role="status">
-            <p className="hint hint--muted">
-              In library — {mediaStateLabel(tracked.mediaState)}
-              {tracked.error ? ` — ${errorLabel(tracked.error)}` : ''} ·{' '}
-              {subtitleStateLabel(tracked.subtitleState)}
-            </p>
+            <div className="badges">
+              <StatePill badge={mediaBadge(tracked.mediaState)} />
+              <StatePill badge={subtitleBadge(tracked.subtitleState)} />
+            </div>
+            {tracked.error && (
+              <p className="hint hint--muted">{errorLabel(tracked.error)}</p>
+            )}
             {tracked.progress && (
               <DownloadProgressBar progress={tracked.progress} />
             )}
@@ -225,8 +233,8 @@ function MovieDetail({
         )}
         {upgrade.state === 'none' && (
           <p className="hint hint--muted" role="status">
-            No better version found — the file you have is the best release
-            the indexers know right now.
+            No better version found — the file you have is the best release the
+            indexers know right now.
           </p>
         )}
 
@@ -290,21 +298,6 @@ function MovieDetail({
           )}
         </div>
 
-        {request.state === 'done' && (
-          <div className="detail__request" role="status">
-            <p className="hint hint--muted">
-              Added to the library — {mediaStateLabel(request.item.mediaState)}.
-              Progress shows up in the Library.
-            </p>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={onOpenLibrary}
-            >
-              Open Library
-            </button>
-          </div>
-        )}
         {request.state === 'failed' && <ErrorNotice error={request.error} />}
         {retry.state === 'failed' && <ErrorNotice error={retry.error} />}
         {upgrade.state === 'failed' && <ErrorNotice error={upgrade.error} />}
@@ -462,7 +455,6 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
             onRetrySubtitles={retrySubtitles}
             onToggleLibrary={toggleLibrary}
             onToggleWatched={toggleWatched}
-            onOpenLibrary={() => navigate('/library')}
           />
           <MainCast cast={movieState.data.cast} />
         </>
