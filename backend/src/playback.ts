@@ -447,6 +447,14 @@ export function createPlayback(options: PlaybackOptions): Playback {
 
   return {
     async getStream(itemId, capabilities = {}) {
+      // A new playback session always asks Jellyfin which item it is now: a
+      // better version (T8) replaces the file, so Jellyfin drops the old item
+      // and indexes a new one under a new id. Remembering the old id answered
+      // 502 `upstream` for the rest of the process lifetime. Segment and file
+      // requests of a running session keep using the ids this negotiation
+      // stores below.
+      jellyfinIds.delete(itemId);
+      mediaSources.delete(itemId);
       const id = await jellyfinItemId(itemId);
       const source = await jellyfin.playbackInfo(
         id,

@@ -66,6 +66,8 @@ let calls: Call[];
 let upstream: Upstream;
 let app: ReturnType<typeof buildApp>;
 let cookie: string;
+/** The id Jellyfin currently lists the movie under; a file swap changes it. */
+let listedId: string;
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -82,7 +84,7 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
       Items: [
         { Id: 'other', Name: 'Hope 2', ProviderIds: { Tmdb: '999' } },
         {
-          Id: JF_ITEM_ID,
+          Id: listedId,
           Name: 'Hope',
           ProviderIds: { Tmdb: String(TMDB_ID) },
         },
@@ -95,7 +97,7 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
       { Id: 'admin-user', Policy: { IsAdministrator: true } },
     ]);
   }
-  if (parsed.pathname === `/Items/${JF_ITEM_ID}/PlaybackInfo`) {
+  if (parsed.pathname === `/Items/${listedId}/PlaybackInfo`) {
     return json({ MediaSources: [upstream.playback ?? {}] });
   }
   if (/^\/videos\//i.test(parsed.pathname)) {
@@ -178,6 +180,7 @@ beforeEach(async () => {
   });
 
   calls = [];
+  listedId = JF_ITEM_ID;
   upstream = {
     playback: { TranscodingUrl: HLS_URL, DirectStreamUrl: DIRECT_URL },
   };
@@ -301,6 +304,24 @@ describe('POST /api/playback/:itemId/start', () => {
     expect(status).toBe(200);
     expect(streamUrl).toContain(`/api/playback/${itemId}/stream/stream?`);
     expect(streamUrl).toContain('static=true');
+  });
+
+  it('follows the movie to its new Jellyfin id after a file swap (T8)', async () => {
+    const first = await startStream();
+    expect(first.status).toBe(200);
+
+    // The better version replaced the file: Jellyfin dropped the old item and
+    // indexed the new one under a new id; the old id now answers 404.
+    listedId = 'jf-upgraded';
+    calls = [];
+    const second = await startStream();
+
+    expect(second.status).toBe(200);
+    expect(
+      calls.filter((entry) => entry.url.includes('/PlaybackInfo')).map(
+        (entry) => new URL(entry.url).pathname,
+      ),
+    ).toEqual(['/Items/jf-upgraded/PlaybackInfo']);
   });
 
   it('answers 502 upstream when Jellyfin offers no stream', async () => {
