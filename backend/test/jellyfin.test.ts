@@ -287,7 +287,96 @@ describe('playbackInfo', () => {
       videoBitDepth: 0,
       videoProfile: '',
       audioCodec: '',
+      audioStreams: [],
     });
+  });
+});
+
+describe('playbackInfo audio streams (S2)', () => {
+  const MULTI = {
+    TranscodingUrl: '/videos/jf1/master.m3u8?DeviceId=tv1',
+    Container: 'mkv',
+    Id: 'ms1',
+    MediaStreams: [
+      { Type: 'Video', Index: 0, Codec: 'h264', BitDepth: 8, Profile: 'High' },
+      {
+        Type: 'Audio',
+        Index: 1,
+        Codec: 'aac',
+        Channels: 2,
+        Language: 'eng',
+        DisplayTitle: 'English AAC - Stereo',
+        IsDefault: true,
+      },
+      {
+        Type: 'Audio',
+        Index: 2,
+        Codec: 'ac3',
+        Channels: 6,
+        Language: 'spa',
+        Title: 'Español AC-3 5.1',
+      },
+    ],
+  };
+
+  function infoFetch(body: unknown): { calls: Call[]; fetch: JellyfinFetch } {
+    const calls: Call[] = [];
+    const fetch: JellyfinFetch = async (url, init) => {
+      calls.push({ url, init });
+      const path = new URL(url).pathname;
+      if (path === '/Users') {
+        return new Response(
+          JSON.stringify([
+            { Id: 'admin-user', Policy: { IsAdministrator: true } },
+          ]),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify(body), { status: 200 });
+    };
+    return { calls, fetch };
+  }
+
+  it('lists every audio stream of the media source', async () => {
+    const { fetch } = infoFetch({ MediaSources: [MULTI] });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const source = await jellyfin.playbackInfo('jf1', {});
+
+    expect(source.audioStreams).toEqual([
+      {
+        index: 1,
+        language: 'eng',
+        title: '',
+        displayTitle: 'English AAC - Stereo',
+        codec: 'aac',
+        channels: 2,
+        isDefault: true,
+      },
+      {
+        index: 2,
+        language: 'spa',
+        title: 'Español AC-3 5.1',
+        displayTitle: '',
+        codec: 'ac3',
+        channels: 6,
+        isDefault: false,
+      },
+    ]);
+  });
+
+  it('sends AudioStreamIndex only when one was requested', async () => {
+    const { calls, fetch } = infoFetch({ MediaSources: [MULTI] });
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await jellyfin.playbackInfo('jf1', {});
+    await jellyfin.playbackInfo('jf1', {}, 2);
+
+    const bodies = calls
+      .filter((call) => call.url.includes('/PlaybackInfo'))
+      .map((call) => JSON.parse(String(call.init?.body)) as Record<string, unknown>);
+    expect(bodies[0]).not.toHaveProperty('AudioStreamIndex');
+    expect(bodies[1].AudioStreamIndex).toBe(2);
   });
 });
 

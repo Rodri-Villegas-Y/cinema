@@ -245,9 +245,50 @@ export interface Availability {
   candidates: ReleaseCandidate[];
 }
 
+/**
+ * One release of the advanced-download list (S1). Everything the picker shows
+ * and nothing the browser must not have: no magnet, no Prowlarr url, no api
+ * key — the backend resolves those from the chosen `id`.
+ */
+export interface ReleaseOption {
+  /**
+   * Opaque id of the release: its lowercase info hash. `null` when the
+   * indexer sent none, which makes the release impossible to choose.
+   */
+  id: string | null;
+  /** The release name, as the indexer reported it. */
+  name: string;
+  resolution: string | null;
+  source: string | null;
+  codec: string | null;
+  bitDepth: number | null;
+  audio: string | null;
+  /** Total size in bytes. */
+  sizeBytes: number;
+  seeders: number;
+  leechers: number;
+  /** Readable language labels read from the name (`Korean`, `Multi`…). */
+  languages: string[];
+  /** The release the automatic pick would download. */
+  recommended: boolean;
+  /** T2: the release the item's file on disk came from (`Current`). */
+  current: boolean;
+  /** False when the quality profile would never pick it by itself. */
+  eligible: boolean;
+  /** Why it is not eligible, or `null`. */
+  rejectedReason: string | null;
+}
+
+/** `GET /api/library/releases?tmdbId=` (S1), best first. */
+export interface ReleaseList {
+  releases: ReleaseOption[];
+}
+
 export interface DownloadRequest {
   tmdbId: number;
   qualityProfile?: QualityProfile;
+  /** S1: the release the user picked, from the `ReleaseOption` id. */
+  releaseId?: string;
 }
 
 /** `selected` is absent when no release matched the quality profile. */
@@ -259,7 +300,10 @@ export interface DownloadAccepted {
 /** What `POST /api/library/:itemId/upgrade` answers (S8). */
 export interface UpgradeAnswer {
   upgraded: boolean;
-  /** Why nothing was started: `no_better_release` | `upgrade_in_progress`. */
+  /**
+   * Why nothing was started: `no_better_release` | `upgrade_in_progress`.
+   * (`release_not_found` and `already_current` are HTTP errors, not answers.)
+   */
   reason?: 'no_better_release' | 'upgrade_in_progress';
   item: LibraryItem;
   /** The release the upgrade will download, when one was found. */
@@ -273,6 +317,22 @@ export interface WatchedEntry {
   watchedAt: number;
 }
 
+/** One audio track Jellyfin reports for the movie's file (S2). */
+export interface AudioTrack {
+  /** Jellyfin stream index: what a renegotiation sends back. */
+  index: number;
+  /** ISO language code (`eng`, `spa`…); `null` when the file says nothing. */
+  language: string | null;
+  /** Human label from the backend (Jellyfin's title, else the language). */
+  label: string;
+  /** Codec (`aac`, `ac3`, `dts`…), lower-case; `''` when unknown. */
+  codec: string;
+  /** Channel count; `0` when unknown. */
+  channels: number;
+  /** Jellyfin's default audio stream for this file. */
+  isDefault: boolean;
+}
+
 export interface PlaybackStream {
   /** Same-origin URL: a `/api/playback/.../file` direct stream or HLS. */
   streamUrl: string;
@@ -281,6 +341,10 @@ export interface PlaybackStream {
    * Jellyfin's HLS through hls.js or the element's native HLS (T9d).
    */
   delivery: PlaybackDelivery;
+  /** Every audio track of the file, in Jellyfin's order (S2, optional). */
+  audioTracks?: AudioTrack[];
+  /** The track this negotiation plays; `null` when the file has no audio. */
+  selectedAudioIndex?: number | null;
 }
 
 /** One subtitle track of an item, as the backend lists it. */
@@ -336,6 +400,8 @@ export const playbackBasePath = '/api/playback';
 export const libraryItemsPath = '/api/library/items';
 export const libraryRequestPath = '/api/library/request';
 export const libraryAvailabilityPath = '/api/library/availability';
+/** S1: the releases the advanced-download picker lists. */
+export const libraryReleasesPath = '/api/library/releases';
 /** S19: the local watched marks, independent of the library rows. */
 export const watchedPath = '/api/library/watched';
 export const subtitlesBasePath = '/api/subtitles';
@@ -362,6 +428,7 @@ export const API_PATHS = {
   libraryItems: libraryItemsPath,
   libraryRequest: libraryRequestPath,
   libraryAvailability: libraryAvailabilityPath,
+  libraryReleases: libraryReleasesPath,
   watched: watchedPath,
   subtitles: subtitlesBasePath,
 } as const;
@@ -401,6 +468,11 @@ export function playbackStartPath(itemId: number): string {
 /** On-demand indexer check for the detail page. */
 export function availabilityPath(tmdbId: number): string {
   return `${libraryAvailabilityPath}?tmdbId=${tmdbId}`;
+}
+
+/** S1: every release the indexers found for one movie, best first. */
+export function releasesPath(tmdbId: number): string {
+  return `${libraryReleasesPath}?tmdbId=${tmdbId}`;
 }
 
 /** Track list of one library item. */
@@ -589,15 +661,32 @@ export const api = {
   libraryItems: () => request<{ items: LibraryItem[] }>(libraryItemsPath),
   availability: (tmdbId: number) =>
     request<Availability>(availabilityPath(tmdbId)),
+  /**
+   * S1: the releases the advanced-download picker lists. `no-store`: the list
+   * is a live indexer answer, and a cached one could offer a release the
+   * backend no longer resolves.
+   */
+  releases: (tmdbId: number) =>
+    request<ReleaseList>(releasesPath(tmdbId), { cache: 'no-store' }),
   requestDownload: (body: DownloadRequest) =>
     request<DownloadAccepted>(libraryRequestPath, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-  startPlayback: (itemId: number, capabilities?: PlaybackCapabilities) =>
+  startPlayback: (
+    itemId: number,
+    capabilities?: PlaybackCapabilities,
+    audioStreamIndex?: number | null,
+  ) =>
     request<PlaybackStream>(playbackStartPath(itemId), {
       method: 'POST',
-      body: JSON.stringify({ capabilities: capabilities ?? {} }),
+      // S2: a chosen audio stream is a new negotiation; without one the body
+      // stays exactly what it was before the selector existed.
+      body: JSON.stringify(
+        audioStreamIndex === undefined || audioStreamIndex === null
+          ? { capabilities: capabilities ?? {} }
+          : { capabilities: capabilities ?? {}, audioStreamIndex },
+      ),
     }),
   // `no-store`: the stored offset must always be the server's current one
   // (a cached list kept an old offset after Reset, L31).
@@ -633,8 +722,16 @@ export const api = {
    * S8: search for a strictly better release and download it while the
    * current file stays playable. `upgraded: false` is a normal answer.
    */
-  upgradeItem: (itemId: number) =>
-    request<UpgradeAnswer>(upgradePath(itemId), { method: 'POST' }),
+  /**
+   * S8/T2: start the upgrade run of one item. Without `releaseId` it searches
+   * for a strictly better release; with it the chosen release replaces the
+   * current file, even at a lower resolution.
+   */
+  upgradeItem: (itemId: number, releaseId?: string) =>
+    request<UpgradeAnswer>(upgradePath(itemId), {
+      method: 'POST',
+      ...(releaseId ? { body: JSON.stringify({ releaseId }) } : {}),
+    }),
   /** S19: the TMDB ids marked watched (never cached: it is a live mark). */
   watchedIds: () =>
     request<{ tmdbIds: number[] }>(watchedPath, { cache: 'no-store' }),

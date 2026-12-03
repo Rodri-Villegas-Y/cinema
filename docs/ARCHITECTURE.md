@@ -148,6 +148,61 @@ Screens:
     request. The payload is the list row plus `originalTitle`, `runtime`
     (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
     (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
+  - **Advanced download** (S1): on a movie that is not playable yet a regular
+    *Advanced download* button sits next to *Download* and opens a picker with
+    every release the indexers found — the quality label (`1080p WEB-DL
+    H.265`), the size, the seeders, the language tags read from the name, the
+    release name small and truncated — so the user downloads the release they
+    choose instead of the automatic pick. The classic case is exactly this:
+    the default 1080p carries only English audio while the 720p has the
+    original Korean track. The row marked *Recommended* is what the plain
+    *Download* takes; releases the profile would always reject are listed with
+    a muted "not eligible for your profile" note so they can still be chosen.
+    The dialog reuses the remove dialog's markup (`scrim`/`dialog`/`rmopts`),
+    so it needs no per-theme rules of its own: a `fieldset` with native radios
+    keeps it keyboard accessible and every row is a large hit target.
+    - `GET /api/library/releases?tmdbId=` → `{ releases: [{ id, name,
+      resolution, source, codec, bitDepth, audio, sizeBytes, seeders, leechers,
+      languages, recommended, current, eligible, rejectedReason }] }`, best
+      first by the item's saved (else default) quality profile, with the
+      automatic pick flagged. `id` is the only handle: the lowercase info
+      hash. Magnet urls, Prowlarr proxy urls and api keys never appear in the
+      payload.
+    - `current: true` (T2) marks the release the movie's file on disk came
+      from — the item of that TMDB id exists, has a `filePath` and its stored
+      `selectedInfoHash` matches the row's id, case-insensitively — so the
+      picker of a playable movie can label it *Current* and refuse to
+      download it again. A movie without a file flags nothing: the hash a
+      failed attempt stored is not a current release, so that row stays
+      chooseable for the retry.
+    - `POST /api/library/request` accepts that `id` as `releaseId`: the backend
+      resolves the magnet itself from a fresh (short-cached) indexer search,
+      never from the body, and answers `404 release_not_found` — changing
+      nothing — for an id it no longer knows. Free-space guard and the no-op on
+      `ready`/`downloading`/`importing` items are unchanged, and a request
+      without `releaseId` behaves exactly as before.
+  - **Replace the current version** (S1, T2): on a movie that is already
+    playable a regular *Choose another version* button sits next to *Look for a
+    better version* and opens the same picker, in replace mode: the copy says
+    the current file stays playable until the new one is downloaded and that
+    subtitles are kept and re-synced, the row flagged `current` shows a
+    *Current* pill and cannot be chosen, a lower resolution is allowed (with a
+    muted "lower resolution than your current file" note) and the confirm
+    button reads *Replace with this release*. This is how the user takes the
+    720p that carries the original audio over the 1080p they already have; the
+    detail screen then shows the same upgrading label and progress bar the
+    better-version flow uses.
+    - `POST /api/library/:itemId/upgrade { releaseId }` starts the same
+      upgrade run (the `upgrade_*` fields, `startUpgrade`, the same atomic
+      claim, the free-space guard, `ready`-only, archived items refused) with
+      exactly that release. The search includes the releases the profile
+      rejects and the **strictly-better filter is skipped on purpose**: a
+      lower resolution is the point. The magnet is resolved server-side from
+      the id, never accepted from the client. An unknown id answers
+      `404 release_not_found` and the release the file came from answers
+      `409 already_current` (both change nothing); without a `releaseId` the
+      better-version search is byte-identical to before. The activity log says
+      `Chosen version: <title> (<quality>)` instead of "Better version found".
 - **Library** — items with independent media and subtitle status, play
   button as soon as the media is ready. **Membership is independent of the
   download** (S6): a movie added from Browse or Detail is listed with a
@@ -220,9 +275,18 @@ Screens:
     poll draws the bar even when the WebSocket channel misses events.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
   stream proxied by the backend; subtitle tracks loaded as WebVTT from the
-  backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
-  the library item once to resolve its TMDB id and returns to
-  `/movie/{tmdbId}` (there is no Library button, the top menu has Library).
+  backend; offset correction (±0.5 s steps) persisted per file. **Audio track
+  selector** (S2): the overlay's *Audio* button (next to CC) lists the audio
+  streams Jellyfin reports — label, language, codec and channels — and
+  switching one re-negotiates the stream with Jellyfin's `AudioStreamIndex`,
+  swapping the source and resuming at the same position with the same
+  play/pause state and volume; the picture and the subtitles keep their own
+  timeline, so cue timing and the seek bar are unaffected. The choice is
+  remembered per movie (one `localStorage` key each, guarded) and a
+  remembered index the file no longer has falls back to the default. A
+  single-track file hides the control. *Back* reads the library item once to
+  resolve its TMDB id and returns to `/movie/{tmdbId}` (there is no Library
+  button, the top menu has Library).
 - **Settings** — disk usage, minimum free space, quality profile, subtitle
   languages, capability tier, and the **Appearance** section (S1) with one
   card per theme (label, description, live preview).
@@ -285,7 +349,12 @@ The orchestrator and the **only** component the client talks to.
     movie, not by the item, so it outlives the library row.
 - **Indexer service** — Prowlarr search by TMDB/IMDb id and title; returns
   candidates with seeders, size, codecs, source group. Results are cached
-  briefly; per-indexer rate limits are respected.
+  briefly; per-indexer rate limits are respected. The release-name parser also
+  reads the language tags the name carries (`MULTi`, `DUAL`, `KOREAN`/`KOR`,
+  `LATINO`, `PT-BR`…) as readable labels; they are **display only** — ranking,
+  the automatic pick and the better-version comparison never look at them — and
+  the same search can optionally return the releases the always-reject rules
+  drop, flagged with a reason, which is what feeds the release picker (S1).
 - **Torrent service** — qBittorrent Web API:
   - **pre-download safety check:** add the magnet paused, wait for
     metadata, inspect the file list; reject (state `rejected`, try the next
@@ -316,6 +385,20 @@ The orchestrator and the **only** component the client talks to.
     profiles/levels, HEVC, AAC, AC3…);
   - the backend builds a Jellyfin **DeviceProfile** from them and calls
     `PlaybackInfo`, so Jellyfin decides remux vs transcode for *this* TV;
+  - **audio tracks** (S2): the negotiation answers the file's audio streams
+    (`MediaSources[0].MediaStreams` where `Type = Audio`) as
+    `audioTracks: [{ index, language, label, codec, channels, isDefault }]`
+    plus the `selectedAudioIndex` it negotiated (Jellyfin's default stream
+    unless one was requested). The label is Jellyfin's own title/display title
+    or the language name, never a path. `POST /api/playback/:itemId/start`
+    accepts an optional `audioStreamIndex`: a non-negative integer that must
+    be one of those indexes (`400 invalid_request` otherwise) which is passed
+    to `PlaybackInfo` as Jellyfin's `AudioStreamIndex`, so the HLS session
+    plays that track. A non-default choice **forces HLS** — a progressive
+    `<video src>` of a multi-audio MP4 always plays the file's default track —
+    and the requested index is also appended to the proxied URL when Jellyfin
+    leaves it out. Without the field the negotiation is byte-identical to
+    before, including the direct-play decision;
   - **direct play first** (T9d): an MP4/M4V/MOV whose video (H.264 8-bit,
     or HEVC when the browser claims it) and audio (AAC/MP3, or AC3/E-AC3
     when claimed) the browser can decode is streamed as the **original
@@ -327,7 +410,8 @@ The orchestrator and the **only** component the client talks to.
     re-bases its timeline by several seconds and subtitles drift (L32);
   - everything else (MKV, DTS/TrueHD, unsupported codecs) uses **HLS**;
     the backend **proxies** the playlist/segments, so the Jellyfin token
-    never reaches the browser and there is no CORS issue;
+    never reaches the browser and there is no CORS issue. A chosen non-default
+    audio track also uses HLS for the reason above (S2);
   - subtitles are **not** burned in and **not** served by Jellyfin: the
     backend converts the `.srt` to WebVTT, applies the user's stored offset
     and serves it as a side track. This avoids a forced full video
@@ -437,6 +521,20 @@ The comparison (`isBetterRelease`) is lexicographic over three ranks:
 Size, seeders and the swarm decide *which* of the better candidates is taken
 (`pickRelease`), never *whether* an upgrade happens — and the torrent the item
 already plays is never a candidate, however its name parses.
+
+**Choosing the release instead (S1, T2).** The comparison above answers "is
+there something better?". The other question — "I want *that* release" — is
+answered by the same run with a `releaseId` in the body: the release is
+resolved from the picker's own search (rejected releases included), the
+strictly-better filter is skipped and the chosen torrent starts the upgrade
+run. A lower resolution is therefore allowed; what the user gains is whatever
+the name says (the original-language audio the sharper file lacks). The file
+on disk stays playable, the swap and its guards are exactly the ones
+(`importUpgrade`) — the swap never looks at the resolution — the subtitle
+tracks are kept and re-validated, and the old torrent is removed after the
+swap. Two answers change nothing: `404 release_not_found` for an id the
+indexers no longer return, `409 already_current` when the chosen id is the
+torrent the item plays today (`sameInfoHash`, case-insensitive).
 
 A run left in `searching` by a restart is recovered by the upgrade poller:
 outside a live start in this process the state can never advance (and the

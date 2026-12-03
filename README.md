@@ -67,8 +67,22 @@ networks entirely — use at your own risk.
   replaces the old one only once it is fully imported, the subtitle tracks are
   kept (the subtitle job re-validates them against the new timing) and the old
   torrent is removed after the swap. "No better release" changes nothing.
+- Next to it, **Choose another version** opens the same release picker to
+  replace the file with the release *you* pick — a lower resolution included.
+  The row marked *Current* is the release on disk (it cannot be chosen), the
+  copy says the current file stays playable until the new one is downloaded
+  and that subtitles are kept and re-synced, and a lower resolution is allowed
+  and flagged — that is how you take the 720p that carries the original audio
+  instead of the 1080p you have. The swap is the same safe one, so a failed or
+  stalled replacement leaves the old file playable.
 
 **Download**
+- **Advanced download** — pick the release yourself when the automatic choice
+  is wrong, for example the 720p that carries the original audio instead of
+  the default 1080p. The picker lists every release the indexers found with
+  its quality, size, seeders and the language tags read from its name, marks
+  the one the normal Download would take, and starts the one you choose. The
+  same picker replaces the file of a movie you already play (see Detail).
 - Availability is checked **per movie, on demand** through Prowlarr (never for
   whole lists — indexers rate-limit).
 - **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only
@@ -113,6 +127,11 @@ networks entirely — use at your own risk.
   Jellyfin as HLS (remux, or transcode only when the codec is unsupported).
 - Player with auto-hiding controls, seek bar, ±10/30 s, volume, fullscreen.
   *Back* returns to the movie's detail page.
+- **Audio tracks.** A multi-language file lists its audio tracks (language,
+  codec, channels) behind the *Audio* button; picking one switches the sound
+  mid-film and keeps the position, the play/pause state and the volume. The
+  original-language track is often the second one, so this is how it gets
+  heard. The choice is remembered per movie.
 
 **Subtitles** — the differentiator. For every movie, in order, stopping as
 soon as the wanted language is covered:

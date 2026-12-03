@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { ApiError, api, type SubtitleTrack } from '../lib/api';
+import { ApiError, api, type AudioTrack, type SubtitleTrack } from '../lib/api';
 import { LoadingNotice } from '../components/Status';
 import {
   FullscreenExitIcon,
@@ -19,6 +19,13 @@ import {
   VolumeOffIcon,
   VolumeOnIcon,
 } from '../components/PlayerIcons';
+import { AudioMenu } from '../components/AudioMenu';
+import {
+  audioTrackStore,
+  readAudioIndex,
+  resolveAudioIndex,
+  saveAudioIndex,
+} from '../lib/audio-tracks';
 import {
   CONTROLS_HIDE_AFTER_MS,
   controlsVisible,
@@ -83,6 +90,13 @@ type PlayerStatus =
   | { state: 'starting' }
   | { state: 'ready' }
   | { state: 'error'; message: string };
+
+/** The audio track request in flight, tagged with the movie it belongs to. */
+interface AudioChoice {
+  itemId: number;
+  /** Jellyfin stream index; `null` asks for the file's default track. */
+  index: number | null;
+}
 
 /** Turn the backend's `{ error }` answer into a message a person can read. */
 function streamError(error: unknown): string {
@@ -182,6 +196,12 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const paintedSignatureRef = useRef<string | null>(null);
   const volumeDraggingRef = useRef(false);
   const lastActivityRef = useRef(0);
+  /** The track the element plays now, readable from effect closures (S2). */
+  const selectedAudioRef = useRef<number | null>(null);
+  /** Position to restore after an audio switch, captured before the swap. */
+  const resumeRef = useRef<{ time: number; playing: boolean } | null>(null);
+  /** One automatic fallback per choice: a stale index must not loop. */
+  const audioRevertedRef = useRef(false);
 
   const [capabilities] = useState<PlaybackCapabilities>(
     detectBrowserCapabilities,
@@ -215,6 +235,31 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [subtitleMenuOpen, setSubtitleMenuOpen] = useState(false);
   const [offsetBusy, setOffsetBusy] = useState(false);
 
+  // Audio tracks (S2): Jellyfin lists them, the pick is a renegotiation and
+  // the choice is remembered per movie. The audio choice is tagged with the
+  // movie it was made for, so opening another one never reuses it.
+  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
+  const [selectedAudioIndex, setSelectedAudioIndex] = useState<number | null>(
+    null,
+  );
+  const [audioChoice, setAudioChoice] = useState<AudioChoice>(() => ({
+    itemId,
+    index: readAudioIndex(audioTrackStore(), itemId),
+  }));
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false);
+  const [audioSwitching, setAudioSwitching] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
+
+  /** What the next negotiation asks for: `null` = the file's own default. */
+  const requestedAudioIndex =
+    audioChoice.itemId === itemId
+      ? audioChoice.index
+      : readAudioIndex(audioTrackStore(), itemId);
+  const chooseAudio = useCallback(
+    (index: number | null) => setAudioChoice({ itemId, index }),
+    [itemId],
+  );
+
   const hasDuration = Number.isFinite(duration) && duration > 0;
   /** Playing *and* able to hide: paused, buffering and errors keep controls. */
   const hideable = playing && status.state === 'ready' && !waiting;
@@ -222,7 +267,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     playing: hideable,
     lastActivityMs,
     nowMs,
-    pointerOverControls: pointerOverControls || subtitleMenuOpen,
+    pointerOverControls:
+      pointerOverControls || subtitleMenuOpen || audioMenuOpen,
     hideAfterMs: CONTROLS_HIDE_AFTER_MS,
   });
 
@@ -388,6 +434,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     /** How the element ended up being fed, so cleanup knows what to undo. */
     let mode: PlayerMode = 'unsupported';
     let onMediaError: (() => void) | null = null;
+    let onLoadedMetadata: (() => void) | null = null;
     // A new stream starts with no shift of its own: hls.js reports the first
     // one with INIT_PTS_FOUND (native HLS and direct play keep 0).
     timelineRef.current.clear();
@@ -395,14 +442,57 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     deliveryRef.current = null;
     setStatus({ state: 'starting' });
 
+    // An audio switch (S2) is a new negotiation with a new source: the picture
+    // has to come back exactly where it was, so the moment is captured before
+    // the swap and restored once the new source has metadata.
+    const resume = resumeRef.current;
+    resumeRef.current = null;
+
     // In-app navigation keeps the click's sticky activation, so this usually
     // starts right away; when the browser refuses, the big Play button is the
     // way in.
     const autoplay = () => void video.play().catch(() => undefined);
 
-    api.startPlayback(itemId, capabilities).then(
+    /**
+     * Resume the position (and the play state) an audio switch interrupted.
+     * `currentTime` cannot be set before metadata, so every feeding mode calls
+     * this from its own ready moment. The seek it causes repaints the cues.
+     */
+    const restorePosition = () => {
+      if (!resume) return;
+      const end = video.duration;
+      const target =
+        Number.isFinite(end) && end > 0
+          ? Math.min(resume.time, Math.max(end - 0.25, 0))
+          : Math.max(resume.time, 0);
+      try {
+        video.currentTime = target;
+      } catch {
+        // The element refused the seek; playback still starts from the top.
+      }
+      setCurrentTime(target);
+      if (resume.playing) autoplay();
+    };
+
+    api.startPlayback(itemId, capabilities, requestedAudioIndex).then(
       (stream) => {
         if (!alive) return;
+        // The negotiation always answers the whole track list, so the menu is
+        // right after a switch too. A remembered index the file no longer has
+        // resolves to the default here (S2).
+        const tracks = stream.audioTracks ?? [];
+        const playing = resolveAudioIndex(tracks, stream.selectedAudioIndex);
+        setAudioTracks(tracks);
+        setSelectedAudioIndex(playing);
+        setAudioSwitching(false);
+        selectedAudioRef.current = playing;
+        // A track the user picked is remembered once the backend accepted it;
+        // the default negotiation is not a choice, so a later release of the
+        // film is never pinned to an index nobody chose.
+        if (requestedAudioIndex !== null) {
+          saveAudioIndex(audioTrackStore(), itemId, playing);
+        }
+
         mode = choosePlayerMode({
           delivery: stream.delivery,
           hlsSupported: Hls.isSupported(),
@@ -418,9 +508,15 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             setStatus({ state: 'error', message: PLAYBACK_FAILED });
           };
           video.addEventListener('error', onMediaError);
+          if (resume) {
+            onLoadedMetadata = restorePosition;
+            video.addEventListener('loadedmetadata', onLoadedMetadata, {
+              once: true,
+            });
+          }
           video.src = stream.streamUrl;
           setStatus({ state: 'ready' });
-          autoplay();
+          if (!resume) autoplay();
           return;
         }
 
@@ -433,9 +529,15 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         }
 
         if (mode === 'native') {
+          if (resume) {
+            onLoadedMetadata = restorePosition;
+            video.addEventListener('loadedmetadata', onLoadedMetadata, {
+              once: true,
+            });
+          }
           video.src = stream.streamUrl;
           setStatus({ state: 'ready' });
-          autoplay();
+          if (!resume) autoplay();
           return;
         }
 
@@ -471,7 +573,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           if (!alive) return;
           disableTextTracks();
           setStatus({ state: 'ready' });
-          autoplay();
+          if (resume) restorePosition();
+          else autoplay();
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!alive || !data.fatal) return;
@@ -481,7 +584,31 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         hls.attachMedia(video);
       },
       (error: unknown) => {
-        if (alive) setStatus({ state: 'error', message: streamError(error) });
+        if (!alive) return;
+        // A chosen track the file does not have — a remembered index from an
+        // older version of the file, or a Jellyfin answer that changed: fall
+        // back to what was playing (else the default) instead of dying. The
+        // previous stream is gone by then, so the fallback is negotiated too.
+        const playing = selectedAudioRef.current;
+        if (
+          requestedAudioIndex !== null &&
+          requestedAudioIndex !== playing &&
+          !audioRevertedRef.current
+        ) {
+          audioRevertedRef.current = true;
+          setAudioSwitching(false);
+          if (playing !== null) {
+            setAudioError(streamError(error));
+          } else {
+            // A remembered index the file no longer has: forget it, so the
+            // next play starts on the default without another failed attempt.
+            saveAudioIndex(audioTrackStore(), itemId, null);
+          }
+          chooseAudio(playing);
+          return;
+        }
+        setAudioSwitching(false);
+        setStatus({ state: 'error', message: streamError(error) });
       },
     );
 
@@ -489,10 +616,20 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       alive = false;
       hls?.destroy();
       if (onMediaError) video.removeEventListener('error', onMediaError);
+      if (onLoadedMetadata) {
+        video.removeEventListener('loadedmetadata', onLoadedMetadata);
+      }
       // Direct and native HLS both live on the element's own `src`.
       if (mode !== 'hls.js') video.removeAttribute('src');
     };
-  }, [itemId, capabilities, disableTextTracks, paintSubtitleCues]);
+  }, [
+    itemId,
+    capabilities,
+    disableTextTracks,
+    paintSubtitleCues,
+    requestedAudioIndex,
+    chooseAudio,
+  ]);
 
   // Re-evaluate the idle rule only while it can actually hide something.
   useEffect(() => {
@@ -749,6 +886,29 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   );
 
   /**
+   * S2: switching audio is a new negotiation with the movie's position kept.
+   * The source is swapped by the stream effect; this only records the moment
+   * to come back to, so the pause state and the seek bar survive the switch.
+   */
+  const selectAudioTrack = useCallback(
+    (index: number) => {
+      setAudioMenuOpen(false);
+      markActivity();
+      const video = videoRef.current;
+      if (!video || index === selectedAudioRef.current) return;
+      audioRevertedRef.current = false;
+      setAudioError(null);
+      setAudioSwitching(true);
+      resumeRef.current = {
+        time: video.currentTime,
+        playing: !video.paused && !video.ended,
+      };
+      chooseAudio(index);
+    },
+    [chooseAudio, markActivity],
+  );
+
+  /**
    * The offset is stored on the backend, which applies it when serving the
    * file; the changed `?v=` then makes the browser reload the cues.
    */
@@ -975,9 +1135,17 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         />
 
         {(status.state === 'starting' ||
-          (waiting && status.state === 'ready')) && (
-          <div className="player__spinner" role="status" aria-label="Buffering">
+          (waiting && status.state === 'ready') ||
+          audioSwitching) && (
+          <div
+            className="player__spinner"
+            role="status"
+            aria-label={audioSwitching ? 'Switching audio' : 'Buffering'}
+          >
             <span className="player__spinner-ring" aria-hidden="true" />
+            {audioSwitching && (
+              <span className="player__spinner-label">Switching audio…</span>
+            )}
           </div>
         )}
 
@@ -1136,10 +1304,25 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
                 offsetBusy={offsetBusy}
                 onToggle={() => {
                   setSubtitleMenuOpen((open) => !open);
+                  setAudioMenuOpen(false);
                   markActivity();
                 }}
                 onSelect={selectSubtitle}
                 onShiftOffset={shiftSubtitleOffset}
+              />
+
+              {/* Audio track: only for a multi-audio file (S2). */}
+              <AudioMenu
+                tracks={audioTracks}
+                selectedIndex={selectedAudioIndex}
+                open={audioMenuOpen}
+                switching={audioSwitching}
+                onToggle={() => {
+                  setAudioMenuOpen((open) => !open);
+                  setSubtitleMenuOpen(false);
+                  markActivity();
+                }}
+                onSelect={selectAudioTrack}
               />
 
               <button
@@ -1160,6 +1343,13 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       {status.state === 'error' && (
         <p className="notice notice--error" role="alert">
           {status.message}
+        </p>
+      )}
+      {audioError !== null && (
+        // An audio switch that failed back to the previous track: the film
+        // keeps playing, so this is a notice and not a dead end (S2).
+        <p className="notice notice--error" role="alert">
+          {audioError}
         </p>
       )}
     </div>

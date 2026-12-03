@@ -17,6 +17,7 @@ import {
   peoplePath,
   playbackStartPath,
   removalPreviewPath,
+  releasesPath,
   searchPath,
   subtitleListPath,
   subtitleOffsetPath,
@@ -62,6 +63,7 @@ describe('api paths', () => {
       moviePath(603),
       playbackStartPath(7),
       availabilityPath(603),
+      releasesPath(603),
       subtitleListPath(7),
       subtitleUrl(7, 3, -500),
       subtitleOffsetPath(7, 3),
@@ -142,6 +144,10 @@ describe('api paths', () => {
     expect(playbackStartPath(7)).toBe('/api/playback/7/start');
   });
 
+  it('builds the advanced-download release list path (S1)', () => {
+    expect(releasesPath(603)).toBe('/api/library/releases?tmdbId=603');
+  });
+
   it('builds the per-item activity log path (T17)', () => {
     expect(itemEventsPath(7)).toBe('/api/library/7/events');
   });
@@ -203,6 +209,24 @@ describe('api client', () => {
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ tmdbId: 603 });
   });
 
+  it('sends the chosen release id with a download request (S1)', async () => {
+    const calls = stubFetch({ item: { id: 3 } });
+    await api.requestDownload({ tmdbId: 603, releaseId: 'fff666' });
+    expect(calls[0].url).toBe('/api/library/request');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      tmdbId: 603,
+      releaseId: 'fff666',
+    });
+  });
+
+  it('reads the release list of one movie bypassing the cache (S1)', async () => {
+    const calls = stubFetch({ releases: [] });
+    await expect(api.releases(603)).resolves.toEqual({ releases: [] });
+    expect(calls[0].url).toBe('/api/library/releases?tmdbId=603');
+    expect(calls[0].init?.cache).toBe('no-store');
+  });
+
   it('starts playback with the detected capabilities', async () => {
     const calls = stubFetch({
       streamUrl: '/api/playback/7/stream/master.m3u8',
@@ -222,6 +246,35 @@ describe('api client', () => {
     expect(stream).toEqual({
       streamUrl: '/api/playback/7/file',
       delivery: 'direct',
+    });
+  });
+
+  it('renegotiates with the chosen audio stream (S2)', async () => {
+    const calls = stubFetch({
+      streamUrl: '/api/playback/7/stream/master.m3u8?AudioStreamIndex=2',
+      delivery: 'hls',
+      audioTracks: [{ index: 2, label: 'Español AC-3 5.1' }],
+      selectedAudioIndex: 2,
+    });
+
+    const stream = await api.startPlayback(7, { hevc: true, ac3: true }, 2);
+
+    expect(calls[0].url).toBe('/api/playback/7/start');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      capabilities: { hevc: true, ac3: true },
+      audioStreamIndex: 2,
+    });
+    expect(stream.selectedAudioIndex).toBe(2);
+    expect(stream.audioTracks).toHaveLength(1);
+  });
+
+  it('leaves the index out when no track was chosen (S2)', async () => {
+    const calls = stubFetch({ streamUrl: '/api/playback/7/file' });
+
+    await api.startPlayback(7, undefined, undefined);
+
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      capabilities: {},
     });
   });
 
@@ -397,6 +450,18 @@ describe('look for a better version (S8) and watched (S19)', () => {
     expect(calls[0].url).toBe('/api/library/7/upgrade');
     expect(calls[0].init?.method).toBe('POST');
     expect(body).toEqual({ upgraded: false, reason: 'no_better_release' });
+  });
+
+  it('posts the chosen release when replacing the current file (T2)', async () => {
+    const calls = stubFetch({ upgraded: true, item: { id: 7 } });
+
+    await api.upgradeItem(7, 'fff666');
+
+    expect(calls[0].url).toBe('/api/library/7/upgrade');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      releaseId: 'fff666',
+    });
   });
 
   it('lists the watched TMDB ids without a stale cache', async () => {

@@ -39,17 +39,38 @@ export const SIZE_CAPS: Record<Resolution, number> = {
   '480p': 2 * GB,
 };
 
-const REJECTED_SOURCES: ReleaseSource[] = ['CAM', 'TS', 'TC', 'SCR'];
+/** Why a source is never downloaded, phrased for the UI (S1). */
+const REJECTED_SOURCES: Partial<Record<ReleaseSource, string>> = {
+  CAM: 'CAM release',
+  TS: 'Telesync release',
+  TC: 'Telecine release',
+  SCR: 'Screener release',
+};
+
+/**
+ * Why the always-reject rules drop this release, or `null` when they keep it.
+ *
+ * The release picker (S1) lists the rejected ones too, so the user can decide
+ * anyway; this is the reason it shows there. `undefined` is not used as the
+ * "fine" answer so a caller can never conflate it with "no opinion".
+ */
+export function rejectionReason(release: ParsedRelease): string | null {
+  if (release.source) {
+    const reason = REJECTED_SOURCES[release.source];
+    if (reason) return reason;
+  }
+  if (release.codec === 'H.264' && release.bitDepth === 10) {
+    return 'H.264 10-bit is not playable';
+  }
+  return null;
+}
 
 /**
  * Always-reject: cams/telesyncs/screeners are unusable fakes, and H.264
  * 10-bit (Hi10P) cannot be decoded by any browser.
  */
 export function isRejected(release: ParsedRelease): boolean {
-  if (release.source && REJECTED_SOURCES.includes(release.source)) {
-    return true;
-  }
-  return release.codec === 'H.264' && release.bitDepth === 10;
+  return rejectionReason(release) !== null;
 }
 
 const AUTO_RESOLUTION: Record<Resolution, number> = {

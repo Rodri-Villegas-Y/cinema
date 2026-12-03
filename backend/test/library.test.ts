@@ -356,6 +356,7 @@ describe('library auth', () => {
         url: '/api/library/request',
         payload: { tmdbId: 603 },
       }),
+      app.inject({ method: 'GET', url: '/api/library/releases?tmdbId=603' }),
       app.inject({ method: 'GET', url: '/api/library/7/removal' }),
       app.inject({
         method: 'DELETE',
@@ -1587,5 +1588,598 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
       url: '/api/library/7/upgrade',
     });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+// --- S1: advanced download ------------------------------------------------
+
+/**
+ * The case from the request: the 720p release carries the original audio and
+ * the automatic 1080p pick does not. The user chooses it by hand.
+ */
+const KOREAN_720 = {
+  title: 'The.Matrix.1999.720p.WEB-DL.KOREAN.x264.AAC-NTb',
+  size: 2 * GB,
+  seeders: 40,
+  leechers: 4,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/10',
+  magnetUrl: 'https://prowlarr.test/1/download?apikey=key&link=korean',
+  infoHash: 'fff666',
+  indexer: 'TestIndexer',
+};
+
+/** Every fixture of this block, so the listing can be checked as a whole. */
+function withKorean(): void {
+  respond = (url) =>
+    url.pathname === '/api/v1/search'
+      ? { body: [WEB_DL_720, KOREAN_720, CAM, WEB_DL_1080] }
+      : defaultResponder(url);
+}
+
+describe('GET /api/library/releases (S1)', () => {
+  it('lists every candidate best first and flags the automatic pick', async () => {
+    withKorean();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    expect(res.statusCode).toBe(200);
+
+    const releases = res.json().releases as Record<string, unknown>[];
+    expect(releases.map((r) => r.id)).toEqual([
+      'aaa111',
+      'fff666',
+      'bbb222',
+      'ccc333',
+    ]);
+    expect(releases[0]).toMatchObject({
+      id: 'aaa111',
+      name: WEB_DL_1080.title,
+      resolution: '1080p',
+      source: 'WEB-DL',
+      codec: 'H.264',
+      bitDepth: null,
+      audio: 'E-AC3',
+      sizeBytes: 4 * GB,
+      seeders: 30,
+      leechers: 2,
+      languages: [],
+      recommended: true,
+      eligible: true,
+      rejectedReason: null,
+    });
+    expect(releases.filter((r) => r.recommended)).toHaveLength(1);
+  });
+
+  it('keeps the releases the profile rejects and says why', async () => {
+    withKorean();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const cam = (res.json().releases as Record<string, unknown>[]).find(
+      (release) => release.id === 'ccc333',
+    );
+
+    expect(cam).toMatchObject({
+      name: CAM.title,
+      recommended: false,
+      eligible: false,
+      rejectedReason: 'CAM release',
+    });
+  });
+
+  it('reads the language tags of the name', async () => {
+    withKorean();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const korean = (res.json().releases as Record<string, unknown>[]).find(
+      (release) => release.id === 'fff666',
+    );
+
+    expect(korean?.languages).toEqual(['Korean']);
+  });
+
+  it('never sends a magnet, a proxy url or an api key', async () => {
+    withKorean();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const text = res.body;
+    for (const secret of [
+      'apikey',
+      'magnet',
+      'prowlarr.test',
+      'downloadUrl',
+      'selectedMagnetUrl',
+    ]) {
+      expect(text, secret).not.toContain(secret);
+    }
+    expect(res.json().releases[0]).not.toHaveProperty('magnetUrl');
+  });
+
+  it('never echoes the indexer download url when a release is chosen', async () => {
+    withKorean();
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    for (const secret of ['downloadUrl', 'prowlarr.test', 'apikey', 'magnet']) {
+      expect(res.body, secret).not.toContain(secret);
+    }
+    expect(res.json().selected).not.toHaveProperty('downloadUrl');
+  });
+
+  it('recommends what the item quality profile would pick', async () => {
+    withKorean();
+    // The profile is stored on the item by its own request.
+    await authedPost('/api/library/request', {
+      tmdbId: 603,
+      qualityProfile: 'minimal',
+    });
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const recommended = (
+      res.json().releases as Record<string, unknown>[]
+    ).filter((release) => release.recommended);
+
+    expect(recommended).toHaveLength(1);
+    // Minimal is a size policy: both 720p files are 2 GB, the healthier swarm
+    // decides.
+    expect(recommended[0].id).toBe('fff666');
+  });
+
+  it('answers an empty list when the indexer knows nothing', async () => {
+    respond = (url) =>
+      url.pathname === '/api/v1/search' ? { body: [] } : defaultResponder(url);
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ releases: [] });
+  });
+
+  it('rejects a missing or invalid tmdbId', async () => {
+    for (const url of [
+      '/api/library/releases',
+      '/api/library/releases?tmdbId=abc',
+      '/api/library/releases?tmdbId=0',
+    ]) {
+      const res = await authedGet(url);
+      expect(res.statusCode, url).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe('POST /api/library/request with a chosen release (S1)', () => {
+  it('stores and downloads the chosen release, not the automatic pick', async () => {
+    withKorean();
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'fff666',
+    });
+    expect(res.statusCode).toBe(200);
+
+    const body = res.json();
+    expect(body.item).toMatchObject({
+      mediaState: 'searching',
+      selectedTitle: KOREAN_720.title,
+      selectedInfoHash: 'fff666',
+      selectedQuality: '720p WEB-DL H.264',
+    });
+    expect(body.selected).toMatchObject({
+      infoHash: 'fff666',
+      resolution: '720p',
+    });
+
+    const stored = library.get(body.item.id);
+    expect(stored?.selectedMagnetUrl).toBe(KOREAN_720.magnetUrl);
+    expect(downloadsStarted).toEqual([body.item.id]);
+  });
+
+  it('resolves the magnet itself and ignores one sent by the client', async () => {
+    withKorean();
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'fff666',
+      magnetUrl: 'magnet:?xt=urn:btih:EVIL',
+      selectedMagnetUrl: 'magnet:?xt=urn:btih:EVIL',
+    });
+    expect(res.statusCode).toBe(200);
+
+    const stored = library.get(res.json().item.id);
+    expect(stored?.selectedMagnetUrl).toBe(KOREAN_720.magnetUrl);
+  });
+
+  it('lets the user choose a release the profile would reject', async () => {
+    withKorean();
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'ccc333',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item).toMatchObject({
+      selectedTitle: CAM.title,
+      selectedInfoHash: 'ccc333',
+      selectedQuality: 'CAM H.264',
+    });
+    expect(downloadsStarted).toEqual([res.json().item.id]);
+  });
+
+  it('answers 404 release_not_found and stores nothing for an unknown id', async () => {
+    withKorean();
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'deadbeef',
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'release_not_found' });
+    expect(library.list()).toEqual([]);
+    expect(downloadsStarted).toEqual([]);
+  });
+
+  it('keeps the ready no-op when a release is sent (replacing is T2)', async () => {
+    withKorean();
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const id = first.json().item.id;
+    library.update(id, {
+      mediaState: 'ready',
+      filePath: '/library/media/movies/x/x.mp4',
+    });
+    const searchesBefore = searchCalls().length;
+    downloadsStarted.length = 0;
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.mediaState).toBe('ready');
+    expect(library.get(id)?.selectedInfoHash).toBe('aaa111');
+    expect(searchCalls().length).toBe(searchesBefore);
+    expect(downloadsStarted).toEqual([]);
+  });
+
+  it('refuses below the free-space guard before searching or storing', async () => {
+    withKorean();
+    hasSpace = false;
+
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(507);
+    expect(res.json()).toEqual({ error: 'insufficient_storage' });
+    expect(library.list()).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+    expect(downloadsStarted).toEqual([]);
+  });
+
+  it('rejects a releaseId that is not a string', async () => {
+    const res = await authedPost('/api/library/request', {
+      tmdbId: 603,
+      releaseId: 42,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(library.list()).toEqual([]);
+  });
+});
+
+// --- T2: replacing the file of a playable movie (S1) ----------------------
+
+/** A playable movie whose file is the 1080p release the normal Download takes. */
+function readyItem1080() {
+  const dir = path.join(libraryDir, 'media', 'movies', 'The Matrix (1999)');
+  fs.mkdirSync(dir, { recursive: true });
+  const video = path.join(dir, 'The Matrix (1999).mkv');
+  fs.writeFileSync(video, 'video-bytes');
+  const created = library.create({
+    tmdbId: 603,
+    imdbId: 'tt0133093',
+    title: 'The Matrix',
+    year: 1999,
+    qualityProfile: 'auto',
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'aaa111',
+    selectedTitle: WEB_DL_1080.title,
+    selectedQuality: '1080p WEB-DL H.264',
+  });
+  return { item: library.get(created.id)!, dir, video };
+}
+
+describe('GET /api/library/releases current release (S1, T2)', () => {
+  it('flags the release the file on disk came from and nothing else', async () => {
+    withKorean();
+    readyItem1080();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+
+    expect(res.statusCode).toBe(200);
+    expect(
+      (res.json().releases as { id: string; current: boolean }[]).map(
+        (release) => [release.id, release.current],
+      ),
+    ).toEqual([
+      ['aaa111', true],
+      ['fff666', false],
+      ['bbb222', false],
+      ['ccc333', false],
+    ]);
+  });
+
+  it('compares the stored info hash whatever its case', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+    library.update(item.id, { selectedInfoHash: 'FFF666' });
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const current = (
+      res.json().releases as { id: string; current: boolean }[]
+    ).filter((release) => release.current);
+
+    expect(current.map((release) => release.id)).toEqual(['fff666']);
+  });
+
+  it('flags nothing when the movie has no library item', async () => {
+    withKorean();
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+
+    expect(
+      (res.json().releases as { current: boolean }[]).every(
+        (release) => !release.current,
+      ),
+    ).toBe(true);
+  });
+
+  it('flags nothing for an item without a file on disk', async () => {
+    withKorean();
+    // A failed attempt stored its release, but there is no current file: the
+    // same release must stay chooseable for the retry.
+    const created = library.create({ tmdbId: 603, title: 'The Matrix' });
+    library.update(created.id, {
+      mediaState: 'failed',
+      selectedInfoHash: 'fff666',
+      selectedTitle: KOREAN_720.title,
+    });
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+
+    expect(
+      (res.json().releases as { current: boolean }[]).every(
+        (release) => !release.current,
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('POST /api/library/:itemId/upgrade with a chosen release (S1, T2)', () => {
+  it('starts the run of the chosen release even at a lower resolution', async () => {
+    withKorean();
+    const { item, video } = readyItem1080();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().upgraded).toBe(true);
+    expect(res.json().selected).toMatchObject({
+      infoHash: 'fff666',
+      resolution: '720p',
+    });
+    expect(upgradesStarted).toEqual([item.id]);
+
+    const stored = library.get(item.id)!;
+    // The old file stays the playable one until the swap.
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'aaa111',
+      upgradeState: 'searching',
+      upgradeTitle: KOREAN_720.title,
+      upgradeInfoHash: 'fff666',
+      upgradeQuality: '720p WEB-DL H.264',
+    });
+    // The magnet was resolved server-side from the id the client sent.
+    expect(stored.upgradeMagnetUrl).toBe(KOREAN_720.magnetUrl);
+    expect(res.json().item.upgrade).toEqual({
+      state: 'searching',
+      quality: '720p WEB-DL H.264',
+      progress: null,
+    });
+    expect(downloadsStarted).toEqual([]);
+    expect(itemEvents.list(item.id).map((event) => event.message)).toContain(
+      `Chosen version: ${KOREAN_720.title} (720p WEB-DL H.264)`,
+    );
+  });
+
+  it('lets the user choose a release the profile rejects', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'ccc333',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().upgraded).toBe(true);
+    expect(library.get(item.id)).toMatchObject({
+      upgradeInfoHash: 'ccc333',
+      upgradeTitle: CAM.title,
+      upgradeQuality: 'CAM H.264',
+    });
+    expect(upgradesStarted).toEqual([item.id]);
+  });
+
+  it('answers 404 release_not_found for an unknown id and changes nothing', async () => {
+    withKorean();
+    const { item, video } = readyItem1080();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'deadbeef',
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'release_not_found' });
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'aaa111',
+      upgradeState: null,
+      upgradeInfoHash: null,
+      upgradeTitle: null,
+      upgradeQuality: null,
+    });
+    expect(upgradesStarted).toEqual([]);
+  });
+
+  it('answers 409 already_current for the release on disk, whatever its case', async () => {
+    withKorean();
+    const { item, video } = readyItem1080();
+
+    for (const releaseId of ['aaa111', 'AAA111']) {
+      const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+        releaseId,
+      });
+
+      expect(res.statusCode, releaseId).toBe(409);
+      expect(res.json()).toEqual({ error: 'already_current' });
+    }
+
+    expect(library.get(item.id)).toMatchObject({
+      filePath: video,
+      selectedInfoHash: 'aaa111',
+      upgradeState: null,
+      upgradeInfoHash: null,
+    });
+    expect(upgradesStarted).toEqual([]);
+  });
+
+  it('refuses a chosen release for an item that is not playable yet', async () => {
+    withKorean();
+    const { item } = readyItem720();
+    library.update(item.id, { mediaState: 'downloading', filePath: null });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'not_ready' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
+  it('refuses a chosen release for an archived item', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+    library.update(item.id, { archivedAt: Date.now() });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
+  it('refuses a chosen release below the free-space guard before searching', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+    hasSpace = false;
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'fff666',
+    });
+
+    expect(res.statusCode).toBe(507);
+    expect(res.json()).toEqual({ error: 'insufficient_storage' });
+    expect(searchCalls()).toEqual([]);
+    expect(upgradesStarted).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
+  it('starts a single run when the same chosen release is posted twice', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+    let release!: () => void;
+    searchHold = new Promise<void>((done) => (release = done));
+    const url = `/api/library/${item.id}/upgrade`;
+    const tick = () => new Promise((next) => setTimeout(next, 2));
+
+    const first = authedPost(url, { releaseId: 'fff666' });
+    while (searchCalls().length === 0) await tick();
+    const second = authedPost(url, { releaseId: 'bbb222' });
+    for (let n = 0; n < 50 && searchCalls().length < 2; n += 1) await tick();
+    release();
+    const answers = (await Promise.all([first, second])).map((r) => r.json());
+
+    expect(answers.map((body) => body.upgraded)).toEqual([true, false]);
+    expect(answers[1].reason).toBe('upgrade_in_progress');
+    expect(upgradesStarted).toEqual([item.id]);
+    expect(library.get(item.id)?.upgradeInfoHash).toBe('fff666');
+  });
+
+  it('never sends a magnet or the api key with a chosen upgrade', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+
+    const started = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 'fff666',
+    });
+    const listed = await authedGet('/api/library/items');
+
+    for (const body of [started.json(), listed.json()]) {
+      const text = JSON.stringify(body);
+      expect(text).not.toContain('apikey');
+      expect(text).not.toContain('magnet');
+    }
+  });
+
+  it('keeps the strictly-better search when no release is sent', async () => {
+    withKorean();
+    const { item } = readyItem720();
+
+    // An empty id means "let the backend pick", exactly like omitting it.
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: '',
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().upgraded).toBe(true);
+    expect(res.json().selected.infoHash).toBe('aaa111');
+    expect(itemEvents.list(item.id).map((event) => event.message)).toContain(
+      `Better version found: ${WEB_DL_1080.title} (1080p WEB-DL H.264)`,
+    );
+  });
+
+  it('rejects a releaseId that is not a string', async () => {
+    withKorean();
+    const { item } = readyItem1080();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {
+      releaseId: 42,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+    expect(upgradesStarted).toEqual([]);
   });
 });

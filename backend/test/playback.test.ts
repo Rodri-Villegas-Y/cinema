@@ -66,6 +66,8 @@ let calls: Call[];
 let upstream: Upstream;
 let app: ReturnType<typeof buildApp>;
 let cookie: string;
+/** The id Jellyfin currently lists the movie under; a file swap changes it. */
+let listedId: string;
 
 function json(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -82,7 +84,7 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
       Items: [
         { Id: 'other', Name: 'Hope 2', ProviderIds: { Tmdb: '999' } },
         {
-          Id: JF_ITEM_ID,
+          Id: listedId,
           Name: 'Hope',
           ProviderIds: { Tmdb: String(TMDB_ID) },
         },
@@ -95,7 +97,7 @@ const fetchImpl: JellyfinFetch = async (url, init) => {
       { Id: 'admin-user', Policy: { IsAdministrator: true } },
     ]);
   }
-  if (parsed.pathname === `/Items/${JF_ITEM_ID}/PlaybackInfo`) {
+  if (parsed.pathname === `/Items/${listedId}/PlaybackInfo`) {
     return json({ MediaSources: [upstream.playback ?? {}] });
   }
   if (/^\/videos\//i.test(parsed.pathname)) {
@@ -178,6 +180,7 @@ beforeEach(async () => {
   });
 
   calls = [];
+  listedId = JF_ITEM_ID;
   upstream = {
     playback: { TranscodingUrl: HLS_URL, DirectStreamUrl: DIRECT_URL },
   };
@@ -301,6 +304,24 @@ describe('POST /api/playback/:itemId/start', () => {
     expect(status).toBe(200);
     expect(streamUrl).toContain(`/api/playback/${itemId}/stream/stream?`);
     expect(streamUrl).toContain('static=true');
+  });
+
+  it('follows the movie to its new Jellyfin id after a file swap (T8)', async () => {
+    const first = await startStream();
+    expect(first.status).toBe(200);
+
+    // The better version replaced the file: Jellyfin dropped the old item and
+    // indexed the new one under a new id; the old id now answers 404.
+    listedId = 'jf-upgraded';
+    calls = [];
+    const second = await startStream();
+
+    expect(second.status).toBe(200);
+    expect(
+      calls.filter((entry) => entry.url.includes('/PlaybackInfo')).map(
+        (entry) => new URL(entry.url).pathname,
+      ),
+    ).toEqual(['/Items/jf-upgraded/PlaybackInfo']);
   });
 
   it('answers 502 upstream when Jellyfin offers no stream', async () => {
@@ -776,9 +797,22 @@ describe('POST /api/playback/:itemId/start delivery (T9d)', () => {
 
     expect(status).toBe(200);
     expect(streamUrl).toBe(`/api/playback/${itemId}/file`);
+    // S2 added the audio track list to every negotiation; the URL and the
+    // delivery decision are byte-identical to before.
     expect(JSON.parse(raw)).toEqual({
       streamUrl: `/api/playback/${itemId}/file`,
       delivery: 'direct',
+      audioTracks: [
+        {
+          index: 0,
+          language: null,
+          label: 'Track 0',
+          codec: 'aac',
+          channels: 0,
+          isDefault: false,
+        },
+      ],
+      selectedAudioIndex: 0,
     });
     for (const leaked of ['jellyfin.test', 'api_key', JELLYFIN_KEY]) {
       expect(raw).not.toContain(leaked);
@@ -816,6 +850,243 @@ describe('POST /api/playback/:itemId/start delivery (T9d)', () => {
     });
 
     expect(JSON.parse(raw).delivery).toBe('hls');
+  });
+});
+
+/** A multi-language MP4: the original (Spanish AC-3 5.1) is the 2nd track. */
+const MULTI_AUDIO_SOURCE = {
+  TranscodingUrl: `${HLS_URL}&AudioStreamIndex=2`,
+  DirectStreamUrl: DIRECT_URL,
+  Container: 'mov,mp4,m4a,3gp,3g2,mj2',
+  Id: 'ms1',
+  MediaStreams: [
+    { Type: 'Video', Index: 0, Codec: 'h264', BitDepth: 8, Profile: 'High' },
+    {
+      Type: 'Audio',
+      Index: 1,
+      Codec: 'aac',
+      Channels: 2,
+      Language: 'eng',
+      DisplayTitle: 'English AAC - Stereo',
+      IsDefault: true,
+    },
+    {
+      Type: 'Audio',
+      Index: 2,
+      Codec: 'ac3',
+      Channels: 6,
+      Language: 'spa',
+      Title: 'Español AC-3 5.1',
+    },
+  ],
+};
+
+const MULTI_AUDIO_TRACKS = [
+  {
+    index: 1,
+    language: 'eng',
+    label: 'English AAC - Stereo',
+    codec: 'aac',
+    channels: 2,
+    isDefault: true,
+  },
+  {
+    index: 2,
+    language: 'spa',
+    label: 'Español AC-3 5.1',
+    codec: 'ac3',
+    channels: 6,
+    isDefault: false,
+  },
+];
+
+describe('POST /api/playback/:itemId/start audio tracks (S2)', () => {
+  it('lists the audio tracks Jellyfin reports and marks the default', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { status, raw } = await startStream();
+    const body = JSON.parse(raw);
+
+    expect(status).toBe(200);
+    expect(body.audioTracks).toEqual(MULTI_AUDIO_TRACKS);
+    expect(body.selectedAudioIndex).toBe(1);
+  });
+
+  it('forwards the chosen index to PlaybackInfo and into the stream URL', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { status, streamUrl, raw } = await startStream({
+      audioStreamIndex: 2,
+    });
+    const body = JSON.parse(raw);
+
+    expect(status).toBe(200);
+    expect(
+      JSON.parse(String(playbackInfoCall().init?.body)).AudioStreamIndex,
+    ).toBe(2);
+    expect(streamUrl).toContain('AudioStreamIndex=2');
+    expect(body.selectedAudioIndex).toBe(2);
+    expect(body.audioTracks).toEqual(MULTI_AUDIO_TRACKS);
+    for (const leaked of ['jellyfin.test', 'api_key', JELLYFIN_KEY]) {
+      expect(raw).not.toContain(leaked);
+    }
+  });
+
+  it('forces HLS for a non-default track of a direct-playable file', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { streamUrl, raw } = await startStream({ audioStreamIndex: 2 });
+
+    // A progressive <video src> of a multi-audio MP4 always plays the file's
+    // default track, so a chosen one must come from Jellyfin's HLS.
+    expect(JSON.parse(raw).delivery).toBe('hls');
+    expect(streamUrl).toContain(`/api/playback/${itemId}/stream/`);
+    expect(streamUrl).not.toContain('/file');
+  });
+
+  it('keeps direct play when the chosen track is the default one', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { streamUrl, raw } = await startStream({ audioStreamIndex: 1 });
+
+    expect(JSON.parse(raw).delivery).toBe('direct');
+    expect(streamUrl).toBe(`/api/playback/${itemId}/file`);
+  });
+
+  it('adds the index to the URL when Jellyfin leaves it out', async () => {
+    upstream.playback = { ...MULTI_AUDIO_SOURCE, TranscodingUrl: HLS_URL };
+
+    const { streamUrl } = await startStream({ audioStreamIndex: 2 });
+
+    expect(streamUrl).toContain('AudioStreamIndex=2');
+  });
+
+  it('negotiates exactly as before without an audioStreamIndex', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { streamUrl, raw } = await startStream();
+
+    expect(streamUrl).toBe(`/api/playback/${itemId}/file`);
+    expect(JSON.parse(raw).delivery).toBe('direct');
+    const sent = JSON.parse(String(playbackInfoCall().init?.body));
+    expect(sent).not.toHaveProperty('AudioStreamIndex');
+  });
+
+  it('treats a null audioStreamIndex as “no choice”', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { status, raw } = await startStream({ audioStreamIndex: null });
+
+    expect(status).toBe(200);
+    expect(JSON.parse(raw).selectedAudioIndex).toBe(1);
+    expect(
+      JSON.parse(String(playbackInfoCall().init?.body)),
+    ).not.toHaveProperty('AudioStreamIndex');
+  });
+
+  it('answers 400 invalid_request for an index the file does not have', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    const { status, raw } = await startStream({ audioStreamIndex: 3 });
+
+    expect(status).toBe(400);
+    expect(JSON.parse(raw)).toEqual({ error: 'invalid_request' });
+  });
+
+  it('answers 400 invalid_request for a malformed audioStreamIndex', async () => {
+    upstream.playback = MULTI_AUDIO_SOURCE;
+
+    for (const audioStreamIndex of [-1, 1.5, '2', true]) {
+      const { status, raw } = await startStream({ audioStreamIndex });
+      expect(status, String(audioStreamIndex)).toBe(400);
+      expect(JSON.parse(raw)).toEqual({ error: 'invalid_request' });
+    }
+  });
+
+  it('answers 400 invalid_request when the file has no audio stream', async () => {
+    upstream.playback = {
+      ...MP4_SOURCE,
+      MediaStreams: [
+        { Type: 'Video', Index: 0, Codec: 'h264', BitDepth: 8, Profile: 'High' },
+      ],
+    };
+
+    const { status } = await startStream({ audioStreamIndex: 0 });
+
+    expect(status).toBe(400);
+  });
+
+  it('returns the list for a single track and for no track at all', async () => {
+    upstream.playback = MP4_SOURCE;
+    const single = JSON.parse((await startStream()).raw);
+    expect(single.audioTracks).toHaveLength(1);
+    expect(single.selectedAudioIndex).toBe(0);
+
+    upstream.playback = {
+      TranscodingUrl: HLS_URL,
+      Container: 'mkv',
+      Id: 'ms1',
+      MediaStreams: [{ Type: 'Video', Codec: 'h264', BitDepth: 8 }],
+    };
+    const none = JSON.parse((await startStream()).raw);
+    expect(none.audioTracks).toEqual([]);
+    expect(none.selectedAudioIndex).toBeNull();
+    expect(none.delivery).toBe('hls');
+  });
+
+  it('tolerates missing fields and never uses a path as a label', async () => {
+    upstream.playback = {
+      ...MP4_SOURCE,
+      MediaStreams: [
+        { Type: 'Video', Index: 0, Codec: 'h264', BitDepth: 8, Profile: 'High' },
+        {
+          Type: 'Audio',
+          Index: 1,
+          Codec: 'ac3',
+          Channels: 6,
+          DisplayTitle: '/data/media/movies/Hope (2026)/Hope (2026).eng.ac3',
+        },
+        { Type: 'Audio' },
+      ],
+    };
+
+    const { raw } = await startStream();
+    const body = JSON.parse(raw);
+
+    expect(body.audioTracks[0]).toEqual({
+      index: 1,
+      language: null,
+      label: 'Track 1',
+      codec: 'ac3',
+      channels: 6,
+      isDefault: false,
+    });
+    expect(body.audioTracks[1]).toEqual({
+      index: 1,
+      language: null,
+      label: 'Track 1',
+      codec: '',
+      channels: 0,
+      isDefault: false,
+    });
+    expect(raw).not.toContain('/data/media');
+    // No stream is flagged default: the first one is what gets played.
+    expect(body.selectedAudioIndex).toBe(1);
+  });
+
+  it('falls back to the language name when Jellyfin has no label', async () => {
+    upstream.playback = {
+      ...MP4_SOURCE,
+      MediaStreams: [
+        { Type: 'Video', Index: 0, Codec: 'h264', BitDepth: 8, Profile: 'High' },
+        { Type: 'Audio', Index: 1, Codec: 'aac', Channels: 2, Language: 'kor' },
+      ],
+    };
+
+    const body = JSON.parse((await startStream()).raw);
+
+    expect(body.audioTracks[0].label).toBe('Korean');
+    expect(body.audioTracks[0].language).toBe('kor');
   });
 });
 
