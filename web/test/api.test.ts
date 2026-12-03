@@ -14,12 +14,16 @@ import {
   mePath,
   movieListPath,
   moviePath,
+  peoplePath,
   playbackStartPath,
+  removalPreviewPath,
   searchPath,
   subtitleListPath,
   subtitleOffsetPath,
   subtitleRetryPath,
   subtitleUrl,
+  upgradePath,
+  watchedPath,
 } from '../src/lib/api';
 import { onSessionExpired } from '../src/lib/session';
 
@@ -54,6 +58,7 @@ describe('api paths', () => {
       ...Object.values(API_PATHS),
       movieListPath({}),
       searchPath('hope'),
+      peoplePath('song'),
       moviePath(603),
       playbackStartPath(7),
       availabilityPath(603),
@@ -62,6 +67,9 @@ describe('api paths', () => {
       subtitleOffsetPath(7, 3),
       subtitleRetryPath(7),
       itemEventsPath(7),
+      removalPreviewPath(7),
+      upgradePath(7),
+      watchedPath,
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -88,6 +96,33 @@ describe('api paths', () => {
     const path = movieListPath({ genreId: 53, originCountry: 'KR' });
     expect(path).toContain('genreId=53');
     expect(path).toContain('originCountry=KR');
+  });
+
+  it('builds the year range and people filters (T2)', () => {
+    expect(
+      movieListPath({
+        yearFrom: 2000,
+        yearTo: 2024,
+        castId: 17279,
+        directorId: 138,
+        page: 2,
+      }),
+    ).toBe(
+      '/api/catalog/movies?yearFrom=2000&yearTo=2024' +
+        '&castId=17279&directorId=138&page=2',
+    );
+  });
+
+  it('leaves unset filters out of the movie list query', () => {
+    expect(movieListPath({ yearFrom: null, castId: null })).toBe(
+      '/api/catalog/movies?page=1',
+    );
+  });
+
+  it('builds the people search path (T2)', () => {
+    expect(peoplePath('song kang-ho')).toBe(
+      '/api/catalog/people?q=song%20kang-ho',
+    );
   });
 
   it('encodes search terms', () => {
@@ -121,6 +156,23 @@ describe('api paths', () => {
 });
 
 describe('api client', () => {
+  it('searches people for the browse typeahead (T2)', async () => {
+    const calls = stubFetch({
+      results: [
+        {
+          id: 17279,
+          name: 'Song Kang-ho',
+          knownForDepartment: 'Acting',
+          profilePath: '/song.jpg',
+        },
+      ],
+    });
+    const people = await api.searchPeople('song');
+    expect(people.results).toHaveLength(1);
+    expect(people.results[0].id).toBe(17279);
+    expect(calls[0].url).toBe('/api/catalog/people?q=song');
+    expect(calls[0].init?.credentials).toBe('same-origin');
+  });
   it('reads the library as a same-origin list', async () => {
     const calls = stubFetch({ items: [] });
     await expect(api.libraryItems()).resolves.toEqual({ items: [] });
@@ -258,6 +310,63 @@ describe('api client', () => {
   });
 });
 
+describe('library membership and removal (S6, S7)', () => {
+  it('adds a movie to the library with a POST of its TMDB id', async () => {
+    const calls = stubFetch({ item: { id: 1 } });
+    const res = await api.addToLibrary(603);
+    expect(res).toEqual({ item: { id: 1 } });
+    expect(calls[0].url).toBe('/api/library/items');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ tmdbId: 603 });
+  });
+
+  it('asks for the removal preview of one item', async () => {
+    const preview = {
+      video: { sizeBytes: 10 },
+      tracks: [],
+    };
+    const calls = stubFetch({ preview });
+    await expect(api.removalPreview(7)).resolves.toEqual({ preview });
+    expect(calls[0].url).toBe('/api/library/7/removal');
+  });
+
+  it('removes an item with the chosen groups in the DELETE body', async () => {
+    const selection = {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    };
+    const calls = stubFetch({
+      item: { id: 7 },
+      removal: { archived: true, keptTrackIds: [3], deletedTrackIds: [1, 2], deletedVideo: true },
+    });
+
+    const res = await api.removeItem(7, selection);
+
+    expect(calls[0].url).toBe('/api/library/7');
+    expect(calls[0].init?.method).toBe('DELETE');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual(selection);
+    expect(res?.removal.archived).toBe(true);
+  });
+
+  it('keeps the plain DELETE without options for a full removal', async () => {
+    const calls: FetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url, init });
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    await expect(api.removeItem(7)).resolves.toBeUndefined();
+
+    expect(calls[0].url).toBe('/api/library/7');
+    expect(calls[0].init?.method).toBe('DELETE');
+    expect(calls[0].init?.body).toBeUndefined();
+  });
+});
+
 describe('session expiry', () => {
   it('tells the app shell when a call answers 401', async () => {
     stubFetch({ error: 'unauthorized' }, 401);
@@ -275,5 +384,47 @@ describe('session expiry', () => {
     await expect(api.login('nope')).rejects.toBeInstanceOf(ApiError);
     stop();
     expect(expiries).toHaveLength(0);
+  });
+});
+
+describe('look for a better version (S8) and watched (S19)', () => {
+  it('posts to the upgrade endpoint of one item', async () => {
+    const calls = stubFetch({ upgraded: false, reason: 'no_better_release' });
+
+    const body = await api.upgradeItem(7);
+
+    expect(upgradePath(7)).toBe('/api/library/7/upgrade');
+    expect(calls[0].url).toBe('/api/library/7/upgrade');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(body).toEqual({ upgraded: false, reason: 'no_better_release' });
+  });
+
+  it('lists the watched TMDB ids without a stale cache', async () => {
+    const calls = stubFetch({ tmdbIds: [603] });
+
+    const watched = await api.watchedIds();
+
+    expect(watchedPath).toBe('/api/library/watched');
+    expect(calls[0].url).toBe('/api/library/watched');
+    expect(calls[0].init?.cache).toBe('no-store');
+    expect(watched.tmdbIds).toEqual([603]);
+  });
+
+  it('marks and unmarks a movie', async () => {
+    const marked = stubFetch({ tmdbId: 603, watchedAt: 1 });
+
+    await api.markWatched(603);
+
+    expect(marked[0].url).toBe('/api/library/watched');
+    expect(marked[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(marked[0].init?.body))).toEqual({ tmdbId: 603 });
+
+    vi.unstubAllGlobals();
+    const cleared = stubFetch(undefined, 204);
+
+    await api.unmarkWatched(603);
+
+    expect(cleared[0].url).toBe('/api/library/watched/603');
+    expect(cleared[0].init?.method).toBe('DELETE');
   });
 });

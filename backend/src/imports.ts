@@ -15,8 +15,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Jellyfin } from './jellyfin.js';
-import type { LibraryItem, LibraryStore } from './library.js';
+import type { LibraryItem, LibraryStore, UpdateItemInput } from './library.js';
 import { VIDEO_EXTENSIONS } from './safety.js';
+import { createMovieFolderGuard } from './media-folder.js';
+import { resolveLibraryPath } from './subtitles.js';
+import type { TorrentClient } from './torrent.js';
 import type { Events } from './events.js';
 
 const DEFAULT_JELLYFIN_TRIES = 5;
@@ -65,12 +68,25 @@ export interface ImportsOptions {
   getuid?: () => number;
   /** Injectable for tests; defaults to `fs.chownSync`. */
   chown?: (target: string, uid: number, gid: number) => void;
+  /**
+   * S8: the torrent client, used to drop the old torrent after an upgrade
+   * swapped the file. Absent → the old torrent is left to the retention sweep.
+   */
+  torrent?: TorrentClient;
+  /** Injectable for tests; defaults to `fs.realpathSync` (path guard, S8). */
+  realpath?: (file: string) => string;
   /** Per-item activity log (T17); absent → nothing is recorded. */
   events?: Events;
 }
 
 export interface Imports {
   importDownload(itemId: number): Promise<void>;
+  /**
+   * S8: the `importing` step of a better-version download. The new video takes
+   * the place of the old one **after** it is in place; the old file, its
+   * torrent and nothing else are removed, and the subtitle tracks stay.
+   */
+  importUpgrade(itemId: number): Promise<void>;
   pollImports(): Promise<void>;
 }
 
@@ -132,7 +148,13 @@ function targetFor(
 
 export function createImports(options: ImportsOptions): Imports {
   const { library, jellyfin } = options;
-  const mediaRoot = path.join(options.libraryDir, 'media', 'movies');
+  const realpath = options.realpath ?? fs.realpathSync;
+  // The movie folder guard (T7/S8): the item's own folder under
+  // `media/movies`, checked in both its lexical and its real form, so a
+  // symlinked/mounted `LIBRARY_DIR` is accepted while an escape is refused.
+  const guard = createMovieFolderGuard(options.libraryDir, realpath);
+  const mediaRoot = guard.root;
+  const torrent = options.torrent;
   const jellyfinTries = options.jellyfinTries ?? DEFAULT_JELLYFIN_TRIES;
   const jellyfinRetryMs = options.jellyfinRetryMs ?? DEFAULT_JELLYFIN_RETRY_MS;
   const sleep =
@@ -258,13 +280,218 @@ export function createImports(options: ImportsOptions): Imports {
   }
 
   async function pollImports(): Promise<void> {
-    const items = library
-      .list()
-      .filter((item) => item.mediaState === 'importing' && item.downloadPath);
-    for (const item of items) {
+    const items = library.list();
+    const media = items.filter(
+      (item) => item.mediaState === 'importing' && item.downloadPath,
+    );
+    for (const item of media) {
       await importDownload(item.id);
+    }
+    // S8: a better version is a second, independent import. It never changes
+    // `media_state`, so the playable item is untouched until it succeeds.
+    const upgrades = items.filter(
+      (item) => item.upgradeState === 'importing' && item.upgradeDownloadPath,
+    );
+    for (const item of upgrades) {
+      await importUpgrade(item.id);
     }
   }
 
-  return { importDownload, pollImports };
+  /** The upgrade fields, cleared whatever the outcome (S8). */
+  function idleUpgradeFields() {
+    return {
+      upgradeState: null,
+      upgradeTitle: null,
+      upgradeInfoHash: null,
+      upgradeMagnetUrl: null,
+      upgradeQuality: null,
+      upgradeDownloadPath: null,
+    } as const;
+  }
+
+  /**
+   * Give up on an upgrade without touching what the user can watch: the item
+   * stays `ready` with its own file, its own torrent and the quality it had.
+   */
+  async function giveUpUpgrade(
+    item: LibraryItem,
+    code: string,
+    warning: string,
+  ): Promise<void> {
+    // The downloaded copy is useless now (and nothing references it): drop
+    // it so it cannot linger in qBittorrent forever.
+    if (torrent && item.upgradeInfoHash) {
+      try {
+        await torrent.delete(item.upgradeInfoHash, true);
+      } catch (error) {
+        warn(
+          `cannot delete the failed upgrade torrent of item ${item.id}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+    library.update(item.id, idleUpgradeFields());
+    events?.add(item.id, 'import', `Upgrade failed: ${code}`, 'error');
+    warn(warning);
+  }
+
+  /**
+   * S8: swap the video of a `ready` item for the file of its better release.
+   *
+   * Data safety (risk item 1) shapes every step: the current video path is
+   * validated with `resolveLibraryPath` and must sit in a real movie folder
+   * under `media/movies` **before** anything is touched; the new file is
+   * linked/copied next to it and only then does the old one disappear; when
+   * both names are the same the swap is an atomic rename over the old file,
+   * so there is never a moment without a playable video. The subtitle tracks
+   * are not touched: the item is set back to `pending`, which is what makes
+   * the existing pipeline re-validate sync against the new file.
+   */
+  async function importUpgrade(itemId: number): Promise<void> {
+    const item = library.get(itemId);
+    if (!item) return;
+    if (item.upgradeState !== 'importing' || !item.upgradeDownloadPath) return;
+
+    events?.add(itemId, 'import', 'Importing the better version');
+
+    const folder = item.filePath ? guard.folderOf(item.filePath) : null;
+    const oldFile =
+      folder && item.filePath
+        ? resolveLibraryPath(options.libraryDir, item.filePath, realpath)
+        : null;
+    if (!folder || !oldFile) {
+      await giveUpUpgrade(
+        item,
+        'invalid_path',
+        `cannot upgrade item ${itemId}: its video is not inside media/movies`,
+      );
+      return;
+    }
+    // Every file operation below uses the real folder; the item keeps the
+    // spelling it already had, so the next upgrade passes the same guard.
+    const oldDir = folder.real;
+    const storedDir = folder.lexical;
+
+    let dest: string;
+    let mode: 'hardlink' | 'copy';
+    /** The file this attempt created, so a failure can clean it up again. */
+    let created: string | null = null;
+    try {
+      const main = pickMainVideo(listFiles(item.upgradeDownloadPath));
+      if (!main) {
+        await giveUpUpgrade(
+          item,
+          'no-video',
+          `cannot upgrade item ${itemId}: the download has no video file`,
+        );
+        return;
+      }
+      const ext = extensionOf(main.path);
+      const expected = targetFor(item, mediaRoot, ext);
+      // The new file lives in the *same* movie folder as the old one, even if
+      // the title changed: a swap must never move the movie.
+      dest = path.join(oldDir, path.basename(expected.file));
+
+      // Link beside the target under a unique name, then rename it into place:
+      // that single step either replaces the old video (same name) or adds the
+      // new one, and it never collides with a leftover of an earlier attempt.
+      const base = path.basename(dest, path.extname(dest));
+      const staging = path.join(
+        oldDir,
+        `.${base}.upgrade-${Date.now()}${ext}`,
+      );
+      const linked = linkIntoLibrary(main.path, { dir: oldDir, file: staging });
+      mode = linked.mode;
+      created = staging;
+      fs.renameSync(staging, dest);
+      created = dest;
+    } catch (error) {
+      onError?.(error);
+      // A half-done swap must not leave a second video in the movie folder:
+      // remove the file this attempt created (the old one was never touched).
+      if (created) {
+        try {
+          fs.rmSync(created, { force: true });
+        } catch {
+          /* best effort: the folder still holds the playable old file */
+        }
+      }
+      await giveUpUpgrade(
+        item,
+        'import_failed',
+        `cannot upgrade item ${itemId}: import failed`,
+      );
+      return;
+    }
+
+    // The new release becomes the item's own release; the tracks stay and the
+    // subtitle job re-validates them against the new timing (S8).
+    const swap: UpdateItemInput = {
+      filePath: path.join(storedDir, path.basename(dest)),
+      downloadPath: item.upgradeDownloadPath,
+      mediaState: 'ready',
+      mediaReadyAt: Date.now(),
+      subtitleState: 'pending',
+      selectedTitle: item.upgradeTitle,
+      selectedInfoHash: item.upgradeInfoHash,
+      selectedMagnetUrl: item.upgradeMagnetUrl,
+      selectedQuality: item.upgradeQuality,
+      error: null,
+      ...idleUpgradeFields(),
+    };
+    // Record the new path before the old file goes: a failure would orphan it.
+    let swapped: LibraryItem | null;
+    try {
+      swapped = library.update(itemId, swap);
+    } catch (error) {
+      onError?.(error);
+      // The old file (the item's own path) was never touched: drop the new one.
+      try {
+        if (dest !== oldFile) fs.rmSync(dest, { force: true });
+      } catch {
+        /* best effort: the item's own video is still on disk */
+      }
+      await giveUpUpgrade(item, 'import_failed', `cannot upgrade item ${itemId}`);
+      return;
+    }
+
+    // Only now, with the new path stored, may the old video go (a failure
+    // here is reported and does not undo the upgrade).
+    if (dest !== oldFile) {
+      try {
+        fs.rmSync(oldFile, { force: true });
+      } catch (error) {
+        onError?.(error);
+      }
+    }
+
+    events?.add(
+      itemId,
+      'import',
+      `Upgraded as ${path.basename(dest)} (${mode})`,
+    );
+
+    // The old torrent goes after a successful swap, never before it.
+    if (
+      torrent &&
+      item.selectedInfoHash &&
+      item.selectedInfoHash !== item.upgradeInfoHash
+    ) {
+      try {
+        await torrent.delete(item.selectedInfoHash, true);
+        events?.add(itemId, 'import', 'Old torrent removed');
+      } catch (error) {
+        warn(
+          `cannot delete the old torrent of item ${itemId}: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+
+    await announce(swapped ?? item);
+  }
+
+  return { importDownload, importUpgrade, pollImports };
 }

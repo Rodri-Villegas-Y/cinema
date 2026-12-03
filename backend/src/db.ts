@@ -134,6 +134,63 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_item_events_item ON item_events (item_id, id);
     `,
   },
+  {
+    version: 10,
+    name: 'item_poster_path',
+    sql: `
+      -- T5 (S5): the TMDB poster of the item, stored when the movie is
+      -- requested so the Library grid renders artwork without an upstream
+      -- call. Rows created before this migration keep NULL and are
+      -- backfilled lazily by GET /api/library/items.
+      ALTER TABLE items ADD COLUMN poster_path TEXT;
+    `,
+  },
+  {
+    version: 11,
+    name: 'item_archive',
+    sql: `
+      -- T7 (S6/S7): a movie can leave the library while some of its files stay
+      -- on disk (kept subtitles, or the video itself). The row survives as an
+      -- archived item so re-adding the movie reuses what was kept, but it is
+      -- not listed, not counted and gets no subtitle job.
+      ALTER TABLE items ADD COLUMN archived_at INTEGER;
+
+      -- A track the user chose to keep when the movie left the library: it is
+      -- offered again when the movie comes back and a later worker result can
+      -- never silently drop it.
+      ALTER TABLE subtitles ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 12,
+    name: 'item_upgrade',
+    sql: `
+      -- S8: "look for a better version" runs a second download while the
+      -- current video stays playable, so its state cannot live in the media
+      -- fields (media_state is 'ready' the whole time). When the new file is
+      -- imported the upgrade fields become the item's own, and the old file
+      -- and torrent are removed.
+      ALTER TABLE items ADD COLUMN upgrade_state TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_title TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_info_hash TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_magnet_url TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_quality TEXT;
+      ALTER TABLE items ADD COLUMN upgrade_download_path TEXT;
+    `,
+  },
+  {
+    version: 13,
+    name: 'watched',
+    sql: `
+      -- S19: watched lives in Cinema (not in a TMDB account) and is keyed by
+      -- the TMDB movie, so it works for a movie that is not in the library
+      -- and survives the item leaving it.
+      CREATE TABLE watched (
+        tmdb_id INTEGER PRIMARY KEY,
+        watched_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export type Db = Database.Database;

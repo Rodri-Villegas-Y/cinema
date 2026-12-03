@@ -1,0 +1,1104 @@
+/*
+ * Cinema — UI themes (T10, S1).
+ *
+ * Imported once from `main.tsx`, after `styles.css`. `styles.css` keeps the
+ * classic look and is the baseline: `classic` here only adds the tokens the
+ * themed components read, so the default theme is byte-for-byte the old app.
+ *
+ * The active theme is `data-theme="classic|biomech|videoclub"` on `<html>`,
+ * set by `activateTheme()` in `web/src/lib/themes.ts`.
+ *
+ * Adding an N-th theme:
+ *   1. one entry in `THEMES` (`web/src/lib/themes.ts`);
+ *   2. one `[data-theme='<id>']` token block here (+ `--backdrop-image` when
+ *      it has artwork, imported from `./assets/themes/` so Vite hashes it);
+ *   3. its component overrides under the same selector.
+ *
+ * Sizes come from the approved artboards (`design/cinema-themes/`), whose root
+ * font-size is 16px: `px / 16` becomes the rem value here, and the production
+ * 20px root scales the whole theme up for the TV.
+ *
+ * Backgrounds are a fixed layer, never `background-attachment: fixed` (it is
+ * unreliable on TV browsers): `body::before` holds the artwork with a dark
+ * scrim, so text and controls keep WCAG AA contrast over it, and panels stay
+ * opaque enough to read on their own.
+ */
+
+/* --- tokens: classic values (the default look) -------------------------- */
+
+:root {
+  --font-display:
+    'Segoe UI', 'Noto Sans', system-ui, -apple-system, sans-serif;
+  --font-title: var(--font-display);
+  --title-style: normal;
+  --title-color: var(--text);
+  --title-shadow: none;
+  --nav-transform: none;
+  --panel: #0f0f18;
+  --panel-text: var(--text);
+  --panel-muted: var(--muted);
+  --panel-line: var(--line);
+  --input-bg: #0a0a11;
+  --input-text: var(--text);
+  --card-bg: var(--bg-soft);
+  --card-line: var(--line);
+  --glow: none;
+  --brand-color: var(--accent);
+  --brand-spacing: 0.24em;
+  --backdrop-image: none;
+  --backdrop-tint: none;
+}
+
+/* --- the fixed background layer ----------------------------------------- */
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image: var(--backdrop-tint), var(--backdrop-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/*
+ * The artwork replaces the classic radial glows, so the body itself stops
+ * painting a background: the layer above sits over `html`'s `--bg`.
+ */
+[data-theme='biomech'] body,
+[data-theme='videoclub'] body {
+  background: none;
+}
+
+/* --- Biomech: organic sci-fi, gunmetal capsules, teal glow -------------- */
+
+[data-theme='biomech'] {
+  color-scheme: dark;
+  --bg: #040708;
+  --bg-soft: rgba(10, 18, 20, 0.86);
+  --bg-hover: rgba(30, 48, 50, 0.92);
+  --line: rgba(110, 190, 180, 0.3);
+  --text: #e8f1ef;
+  --muted: #a3b8b5;
+  --accent: #d4121e;
+  --accent-hover: #f02331;
+  --focus: #5ff0dc;
+  --radius: 12px;
+  --shadow: 0 18px 50px rgba(0, 0, 0, 0.8);
+  --font-display: 'Segoe UI Semibold', 'Segoe UI', system-ui, sans-serif;
+  --font-title: 'Segoe UI', system-ui, sans-serif;
+  --title-color: #f2f6f5;
+  --title-shadow: 0 2px 18px rgba(0, 0, 0, 0.9);
+  --panel: rgba(6, 13, 15, 0.86);
+  --panel-text: #e8f1ef;
+  --panel-muted: #a3b8b5;
+  --panel-line: rgba(110, 190, 180, 0.32);
+  --input-bg: rgba(2, 6, 8, 0.9);
+  --input-text: #e8f1ef;
+  --card-bg: rgba(11, 17, 19, 0.92);
+  --card-line: rgba(150, 180, 175, 0.26);
+  --glow: 0 0 18px rgba(212, 18, 30, 0.55);
+  --brand-color: #e0202c;
+  --brand-spacing: 0.45em;
+  --backdrop-image: url('./assets/themes/biomech.jpg');
+  --backdrop-tint: linear-gradient(
+    180deg,
+    rgba(2, 5, 6, 0.86),
+    rgba(2, 5, 6, 0.52) 38%,
+    rgba(2, 5, 6, 0.88)
+  );
+}
+
+/* Frame and brand. */
+[data-theme='biomech'] .topbar {
+  background: linear-gradient(180deg, rgba(3, 6, 7, 0.94), rgba(3, 6, 7, 0.6));
+  border-bottom: 1px solid rgba(110, 190, 180, 0.25);
+}
+
+[data-theme='biomech'] .topbar__brand {
+  color: var(--brand-color);
+  font-family: var(--font-display);
+  letter-spacing: var(--brand-spacing);
+  text-shadow: var(--glow);
+}
+
+[data-theme='biomech'] .navbtn {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+}
+
+[data-theme='biomech'] .navbtn--active {
+  color: var(--text);
+  background: rgba(212, 18, 30, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(212, 18, 30, 0.7), var(--glow);
+}
+
+/* Gunmetal capsule buttons. */
+[data-theme='biomech'] .btn {
+  border-radius: 0.625rem;
+  border: 1px solid #55696b;
+  background: linear-gradient(180deg, #2c3739, #0d1315 55%, #182123);
+  font-size: 0.8125rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.65),
+    0 3px 10px rgba(0, 0, 0, 0.6);
+}
+
+[data-theme='biomech'] .btn:hover:not(:disabled),
+[data-theme='biomech'] .btn:focus-visible:not(:disabled) {
+  border-color: #5ff0dc;
+  background: linear-gradient(180deg, #33413f, #101a1c 55%, #1d2a2c);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 0 14px rgba(95, 240, 220, 0.35);
+}
+
+[data-theme='biomech'] .btn--primary {
+  border-color: #ff7a80;
+  background: linear-gradient(180deg, #ff4b55, #b30d18 48%, #6e0610);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.4),
+    0 0 20px rgba(212, 18, 30, 0.65);
+}
+
+[data-theme='biomech'] .btn--primary:hover:not(:disabled),
+[data-theme='biomech'] .btn--primary:focus-visible:not(:disabled) {
+  background: linear-gradient(180deg, #ff6069, #c8121f 48%, #7d0712);
+}
+
+[data-theme='biomech'] .btn--ghost {
+  background: linear-gradient(180deg, #1a2325, #0b1113);
+}
+
+[data-theme='biomech'] .btn--watched[aria-pressed='true'] {
+  border-color: #5ff0b8;
+  color: #d8fff0;
+  background: linear-gradient(180deg, #1f5c4a, #0a2a20);
+}
+
+/* Chamfered bezel cards. */
+[data-theme='biomech'] .card,
+[data-theme='biomech'] .libcard {
+  border: 2px solid transparent;
+  border-radius: 0;
+  background:
+    linear-gradient(var(--card-bg), var(--card-bg)) padding-box,
+    linear-gradient(160deg, #8aa3a1, #1b2426 35%, #0b1012 60%, #5d7273)
+      border-box;
+  box-shadow: none;
+  clip-path: polygon(
+    1rem 0,
+    100% 0,
+    100% calc(100% - 1rem),
+    calc(100% - 1rem) 100%,
+    0 100%,
+    0 1rem
+  );
+}
+
+[data-theme='biomech'] .card:hover,
+[data-theme='biomech'] .libcard:hover {
+  background:
+    linear-gradient(var(--card-bg), var(--card-bg)) padding-box,
+    linear-gradient(160deg, #5ff0dc, #1b2426 40%, #d4121e) border-box;
+}
+
+[data-theme='biomech'] .libcard {
+  padding: 0.9rem 1rem 1rem;
+}
+
+[data-theme='biomech'] .card__poster,
+[data-theme='biomech'] .libcard__poster,
+[data-theme='biomech'] .detail__art {
+  border-radius: 0.5rem;
+}
+
+[data-theme='biomech'] .card__title {
+  letter-spacing: 0.02em;
+}
+
+[data-theme='biomech'] .badge {
+  border-radius: 0.25rem;
+  background: rgba(0, 0, 0, 0.7);
+  font-size: 0.6875rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  box-shadow:
+    inset 0 0 8px color-mix(in srgb, currentColor 30%, transparent),
+    0 0 6px color-mix(in srgb, currentColor 25%, transparent);
+}
+
+[data-theme='biomech'] .card--library .card__poster {
+  box-shadow:
+    0 0 0 2px rgba(95, 240, 220, 0.55),
+    var(--shadow);
+}
+
+/* Panels, filters and dialogs share one chamfered bezel. */
+[data-theme='biomech'] .filters,
+[data-theme='biomech'] .settings__section,
+[data-theme='biomech'] .settings__form,
+[data-theme='biomech'] .activity,
+[data-theme='biomech'] .dialog {
+  border-radius: 1rem;
+  border-color: rgba(130, 170, 165, 0.35);
+  box-shadow:
+    inset 0 0 40px rgba(95, 240, 220, 0.06),
+    0 10px 40px rgba(0, 0, 0, 0.7);
+}
+
+[data-theme='biomech'] .settings__section,
+[data-theme='biomech'] .settings__form,
+[data-theme='biomech'] .activity,
+[data-theme='biomech'] .filters {
+  background: var(--panel);
+  color: var(--panel-text);
+}
+
+[data-theme='biomech'] .filters .field__label,
+[data-theme='biomech'] .settings__section .field__label,
+[data-theme='biomech'] .settings__form .field__label {
+  color: var(--panel-muted);
+}
+
+[data-theme='biomech'] .dialog {
+  border-color: #55696b;
+  box-shadow:
+    0 0 0 1px rgba(95, 240, 220, 0.15),
+    0 30px 80px #000;
+}
+
+/* Recessed inputs. */
+[data-theme='biomech'] .field__input,
+[data-theme='biomech'] .dropdown__button,
+[data-theme='biomech'] .dropdown__panel,
+[data-theme='biomech'] .login__input,
+[data-theme='biomech'] .keypad__key,
+[data-theme='biomech'] .picker__value {
+  border-radius: 0.5rem;
+  border-color: rgba(95, 240, 220, 0.22);
+  background: var(--input-bg);
+  color: var(--input-text);
+  box-shadow:
+    inset 0 2px 8px rgba(0, 0, 0, 0.9),
+    inset 0 0 0 1px rgba(95, 240, 220, 0.08);
+}
+
+[data-theme='biomech'] .login__panel {
+  background: var(--panel);
+  border-color: var(--panel-line);
+}
+
+/* Hexagon library toggle; teal segmented progress. */
+[data-theme='biomech'] .libtoggle.card__toggle {
+  border: 0;
+  border-radius: 0;
+  background: rgba(8, 14, 15, 0.9);
+  box-shadow: inset 0 0 0 2px #7d908d;
+  clip-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
+}
+
+[data-theme='biomech'] .libtoggle[aria-pressed='true'] {
+  color: #d8fff0;
+  background: #0f4a36;
+  border-color: #5ff0b8;
+}
+
+[data-theme='biomech'] .prog__bar,
+[data-theme='biomech'] .storagebar {
+  height: 0.56rem;
+  border-radius: 0.125rem;
+  border-color: rgba(95, 240, 220, 0.2);
+  background: repeating-linear-gradient(
+    90deg,
+    #0c1416 0 0.375rem,
+    #071011 0.375rem 0.5rem
+  );
+}
+
+[data-theme='biomech'] .prog__fill,
+[data-theme='biomech'] .storagebar__fill {
+  border-radius: 0.125rem;
+  background: linear-gradient(90deg, #1aa89a, #5ff0dc);
+  box-shadow: 0 0 10px #5ff0dc;
+}
+
+[data-theme='biomech'] .pagehead__title,
+[data-theme='biomech'] .detail__title,
+[data-theme='biomech'] .row__title,
+[data-theme='biomech'] .dialog__title {
+  font-family: var(--font-display);
+  color: var(--title-color);
+  text-shadow: var(--title-shadow);
+  letter-spacing: 0.01em;
+}
+
+[data-theme='biomech'] .cast__avatar {
+  border-color: #7d908d;
+  box-shadow:
+    0 0 0 4px rgba(0, 0, 0, 0.8),
+    0 0 16px rgba(95, 240, 220, 0.25);
+}
+
+/* --- Videoclub: 80s rental store, print buttons, VHS cases -------------- */
+
+[data-theme='videoclub'] {
+  color-scheme: dark;
+  --bg: #130e22;
+  --bg-soft: #211a38;
+  --bg-hover: #2e2550;
+  --line: #4a3d72;
+  --text: #fbf3e4;
+  --muted: #cfc3e6;
+  --accent: #c8102e;
+  --accent-hover: #e5203f;
+  --focus: #ffd23f;
+  --radius: 6px;
+  --shadow: 0 14px 30px rgba(0, 0, 0, 0.6);
+  --font-display: Impact, Haettenschweiler, 'Arial Narrow Bold', 'Segoe UI',
+    sans-serif;
+  --font-title: 'Brush Script MT', 'Segoe Script', cursive;
+  --title-style: italic;
+  --title-color: #ff4f6d;
+  --title-shadow:
+    0 0 6px rgba(255, 60, 100, 0.9), 0 0 22px rgba(255, 40, 90, 0.6);
+  --nav-transform: uppercase;
+  --panel: #efe3c8;
+  --panel-text: #2a2018;
+  --panel-muted: #5b4a36;
+  --panel-line: #b9a682;
+  --input-bg: #fffaf0;
+  --input-text: #2a2018;
+  --card-bg: #f4ead2;
+  --card-line: #0b0716;
+  --glow: 0 0 14px rgba(255, 60, 120, 0.6);
+  --brand-color: #fff;
+  --brand-spacing: 0.06em;
+  --backdrop-image: url('./assets/themes/videoclub.jpg');
+  --backdrop-tint: linear-gradient(
+    180deg,
+    rgba(13, 9, 25, 0.9),
+    rgba(13, 9, 25, 0.6) 40%,
+    rgba(13, 9, 25, 0.92)
+  );
+}
+
+[data-theme='videoclub'] .topbar {
+  background: #0d0919;
+  border-bottom: 3px solid var(--accent);
+}
+
+[data-theme='videoclub'] .topbar__brand {
+  display: inline-flex;
+  gap: 0.6rem;
+  align-items: center;
+  color: var(--brand-color);
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 400;
+  letter-spacing: var(--brand-spacing);
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .topbar__brand::before {
+  content: '';
+  width: 2.2rem;
+  height: 1.1rem;
+  background: repeating-linear-gradient(
+    180deg,
+    #ff3b3b 0 0.25rem,
+    transparent 0.25rem 0.375rem,
+    #ff9a1f 0.375rem 0.625rem,
+    transparent 0.625rem 0.75rem,
+    #ffd23f 0.75rem 1rem,
+    transparent 1rem 1.375rem
+  );
+}
+
+[data-theme='videoclub'] .navbtn {
+  border: 1px solid transparent;
+  border-radius: 0.375rem;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-transform: var(--nav-transform);
+}
+
+[data-theme='videoclub'] .navbtn--active {
+  color: #fff;
+  background: var(--accent);
+  border-color: #0b0716;
+  box-shadow: 0 0 14px rgba(255, 60, 120, 0.5);
+}
+
+/* Chunky print buttons with a hard shadow. */
+[data-theme='videoclub'] .btn {
+  border: 2px solid #0b0716;
+  border-radius: 0.25rem;
+  background: #fbf3e4;
+  color: #1d1530;
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 400;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  box-shadow: 3px 3px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .btn:hover:not(:disabled),
+[data-theme='videoclub'] .btn:focus-visible:not(:disabled) {
+  background: #ffd23f;
+  color: #201600;
+}
+
+[data-theme='videoclub'] .btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .btn--primary {
+  background: var(--accent);
+  color: #fff;
+}
+
+[data-theme='videoclub'] .btn--primary:hover:not(:disabled),
+[data-theme='videoclub'] .btn--primary:focus-visible:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+[data-theme='videoclub'] .btn--ghost {
+  background: #1d1530;
+  color: #fbf3e4;
+  border-color: #fbf3e4;
+  box-shadow: 3px 3px 0 #000;
+}
+
+[data-theme='videoclub'] .btn--watched[aria-pressed='true'] {
+  background: #2f9e5a;
+  color: #fff;
+}
+
+[data-theme='videoclub'] .topbar__user .btn {
+  font-size: 0.9375rem;
+}
+
+/* VHS-case cards: cream label, hard edges. */
+[data-theme='videoclub'] .card {
+  padding: 0.3rem;
+  border: 3px solid var(--card-line);
+  border-radius: 0.25rem;
+  background: #f4ead2;
+  box-shadow: 6px 6px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .card:hover,
+[data-theme='videoclub'] .card:focus-visible {
+  border-color: #ffd23f;
+}
+
+[data-theme='videoclub'] .card__poster {
+  border: 2px solid #0b0716;
+  border-radius: 0.125rem;
+}
+
+[data-theme='videoclub'] .card__title {
+  color: #1d1530;
+  font-family: var(--font-display);
+  font-size: 1.125rem;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .card__meta {
+  color: #5b4a36;
+}
+
+[data-theme='videoclub'] .libcard {
+  border: 3px solid var(--card-line);
+  border-radius: 0.25rem;
+  background: #f4ead2;
+  color: #2a2018;
+  box-shadow: 6px 6px 0 #0b0716;
+  --text: #2a2018;
+  --muted: #5b4a36;
+  --line: #b9a682;
+  --bg-soft: #fbf3e4;
+  --bg-hover: #efe0bf;
+}
+
+[data-theme='videoclub'] .libcard__poster {
+  border: 2px solid #0b0716;
+  border-radius: 0.125rem;
+  background: #ddd2b8;
+}
+
+[data-theme='videoclub'] .libcard__name {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 400;
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .libcard__hint {
+  color: #5b4a36;
+}
+
+[data-theme='videoclub'] .libcard__upgrade {
+  background: rgba(0, 0, 0, 0.06);
+  border-color: #b9a682;
+}
+
+/* Sticker badges. */
+[data-theme='videoclub'] .badge {
+  border: 2px solid #0b0716;
+  border-radius: 0.1875rem;
+  color: #fff;
+  background: #6a6478;
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .badge--muted {
+  color: #2a2018;
+  background: #ddd2b8;
+}
+
+[data-theme='videoclub'] .badge--ready {
+  color: #fff;
+  background: #23854a;
+}
+
+[data-theme='videoclub'] .badge--busy {
+  color: #fff;
+  background: #c86a0a;
+}
+
+[data-theme='videoclub'] .badge--warn {
+  color: #201600;
+  background: #ffd23f;
+}
+
+[data-theme='videoclub'] .badge--error {
+  color: #fff;
+  background: var(--accent);
+}
+
+[data-theme='videoclub'] .hint {
+  border: 2px solid #0b0716;
+  border-radius: 0.1875rem;
+  background: #fbf3e4;
+  color: #1d1530;
+  font-family: var(--font-display);
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .hint--ok {
+  color: #fff;
+  background: #23854a;
+}
+
+[data-theme='videoclub'] .hint--warn {
+  color: #201600;
+  background: #ffd23f;
+}
+
+/* Paper panels: cream stock, dark ink. */
+[data-theme='videoclub'] .filters,
+[data-theme='videoclub'] .settings__section,
+[data-theme='videoclub'] .settings__form,
+[data-theme='videoclub'] .activity,
+[data-theme='videoclub'] .dialog {
+  border: 3px solid #0b0716;
+  border-radius: 0.25rem;
+  background: var(--panel);
+  color: var(--panel-text);
+  --text: #2a2018;
+  --muted: #5b4a36;
+  --line: #b9a682;
+  --bg: #fbf3e4;
+  --bg-soft: #fbf3e4;
+  --bg-hover: #efe0bf;
+  box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55);
+}
+
+[data-theme='videoclub'] .filters {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.25),
+    transparent
+  );
+}
+
+[data-theme='videoclub'] .activity__row--warn {
+  color: #7a4a00;
+  background: rgba(255, 210, 63, 0.35);
+}
+
+[data-theme='videoclub'] .activity__row--error {
+  color: #8f0b14;
+  background: rgba(200, 16, 46, 0.14);
+}
+
+[data-theme='videoclub'] .rmsummary {
+  background: rgba(0, 0, 0, 0.07);
+}
+
+[data-theme='videoclub'] .rmopt {
+  border: 2px solid var(--panel-line);
+}
+
+[data-theme='videoclub'] .rmopt--keep {
+  background: rgba(122, 47, 176, 0.12);
+  border-color: rgba(122, 47, 176, 0.55);
+}
+
+[data-theme='videoclub'] .scrim {
+  background: rgba(11, 7, 22, 0.82);
+}
+
+[data-theme='videoclub'] .dialog__title,
+[data-theme='videoclub'] .settings__section .field__label,
+[data-theme='videoclub'] .settings__form .field__label,
+[data-theme='videoclub'] .filters .field__label {
+  color: var(--panel-muted);
+  font-family: var(--font-display);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Cream inputs with a dark outline. */
+[data-theme='videoclub'] .field__input,
+[data-theme='videoclub'] .dropdown__button,
+[data-theme='videoclub'] .picker__value,
+[data-theme='videoclub'] .login__input {
+  border: 2px solid #5b4a36;
+  border-radius: 0.1875rem;
+  background: var(--input-bg);
+  color: var(--input-text);
+  box-shadow: inset 2px 2px 0 rgba(0, 0, 0, 0.08);
+}
+
+[data-theme='videoclub'] .dropdown__panel {
+  background: #fbf3e4;
+  border: 2px solid #0b0716;
+  color: #2a2018;
+  --text: #2a2018;
+  --muted: #5b4a36;
+  --bg-hover: #efe0bf;
+}
+
+[data-theme='videoclub'] .keypad__key {
+  border: 2px solid #0b0716;
+  border-radius: 0.1875rem;
+  background: #fbf3e4;
+  color: #1d1530;
+  font-family: var(--font-display);
+  box-shadow: 2px 2px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .keypad__key--on {
+  background: #ffd23f;
+  color: #201600;
+}
+
+[data-theme='videoclub'] .login__panel {
+  border: 3px solid #0b0716;
+  background: #efe3c8;
+  color: #2a2018;
+}
+
+[data-theme='videoclub'] .login__brand {
+  color: #c8102e;
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+}
+
+[data-theme='videoclub'] .login__hint {
+  color: #5b4a36;
+}
+
+[data-theme='videoclub'] .fchip {
+  border: 2px solid #0b0716;
+  border-radius: 0.1875rem;
+  background: #fbf3e4;
+  color: #1d1530;
+  font-weight: 700;
+}
+
+[data-theme='videoclub'] .libtoggle.card__toggle {
+  border: 3px solid #0b0716;
+  background: #ffd23f;
+  color: #0b0716;
+  box-shadow: 2px 2px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .libtoggle[aria-pressed='true'] {
+  background: #2f9e5a;
+  color: #fff;
+  border-color: #0b0716;
+}
+
+[data-theme='videoclub'] .watched {
+  border: 2px solid #0b0716;
+  border-radius: 0.1875rem;
+  background: #ffd23f;
+  color: #201600;
+  font-family: var(--font-display);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  text-transform: uppercase;
+  transform: rotate(-4deg);
+}
+
+/* Red stripe progress on a dark-edged cream track. */
+[data-theme='videoclub'] .prog__bar,
+[data-theme='videoclub'] .storagebar {
+  height: 0.75rem;
+  border: 2px solid #0b0716;
+  border-radius: 0;
+  background: #ddd2b8;
+}
+
+[data-theme='videoclub'] .prog__fill,
+[data-theme='videoclub'] .storagebar__fill {
+  border-radius: 0;
+  background: repeating-linear-gradient(
+    90deg,
+    #c8102e 0 0.5rem,
+    #e5203f 0.5rem 0.625rem
+  );
+}
+
+[data-theme='videoclub'] .pagehead__title,
+[data-theme='videoclub'] .detail__title,
+[data-theme='videoclub'] .row__title {
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-style: var(--title-style);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  text-shadow: var(--title-shadow);
+}
+
+/* A dialog is paper: its heading is ink, not neon (the artboards agree). */
+[data-theme='videoclub'] .dialog__title {
+  color: var(--panel-text);
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+/* Small print: the muted theme colour keeps it readable (AA). */
+[data-theme='biomech'] .attribution,
+[data-theme='videoclub'] .attribution {
+  color: var(--muted);
+}
+
+[data-theme='videoclub'] .pagehead__title {
+  font-size: 2.875rem;
+}
+
+[data-theme='videoclub'] .detail__title {
+  font-size: 3.375rem;
+}
+
+[data-theme='videoclub'] .pagehead__sub,
+[data-theme='videoclub'] .results__count {
+  color: #f1e6cf;
+  font-style: italic;
+}
+
+[data-theme='videoclub'] .cast__avatar {
+  border: 3px solid #0b0716;
+  box-shadow: 4px 4px 0 #0b0716;
+}
+
+[data-theme='videoclub'] .pager__state {
+  color: #f1e6cf;
+}
+
+/* --- Appearance cards (Settings, revised 06-settings-appearance) -------- */
+
+.appearance {
+  display: grid;
+  gap: 0.9rem;
+  margin-bottom: 1rem;
+}
+
+.appearance__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.9rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.themes__legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.tcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text);
+  cursor: pointer;
+  background: var(--bg-soft);
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.tcard:hover {
+  border-color: var(--muted);
+}
+
+.tcard--selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(229, 9, 20, 0.32);
+}
+
+.tcard:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.tcard__input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.tcard__mini {
+  position: relative;
+  height: 10rem;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-position: center;
+  background-size: cover;
+}
+
+/* A live preview: the theme's own artwork, its nav strip and four posters. */
+.tcard__mini::before {
+  content: '';
+  position: absolute;
+  top: 0.55rem;
+  right: 0.6rem;
+  left: 0.6rem;
+  height: 0.55rem;
+  border-radius: 0.25rem;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.tcard__mini::after {
+  content: '';
+  position: absolute;
+  top: 42%;
+  left: 15%;
+  width: 7.1rem;
+  height: 46%;
+  background:
+    linear-gradient(160deg, #2b4a3a, #111 65%) 0 0 / 1.55rem 100% no-repeat,
+    linear-gradient(160deg, #6b1010, #111 65%) 1.85rem 0 / 1.55rem 100%
+      no-repeat,
+    linear-gradient(160deg, #8a7a3a, #111 65%) 3.7rem 0 / 1.55rem 100%
+      no-repeat,
+    linear-gradient(160deg, #3a2a5a, #111 65%) 5.55rem 0 / 1.55rem 100%
+      no-repeat;
+  border-radius: 0.2rem;
+}
+
+.tcard__mini--classic {
+  background-image:
+    radial-gradient(
+      8rem 4.5rem at 15% 0,
+      rgba(229, 9, 20, 0.45),
+      transparent 70%
+    ),
+    radial-gradient(
+      7rem 4rem at 100% 0,
+      rgba(70, 110, 255, 0.3),
+      transparent 65%
+    ),
+    linear-gradient(#08080c, #08080c);
+}
+
+.tcard__mini--biomech {
+  background-image:
+    linear-gradient(180deg, rgba(2, 5, 6, 0.35), rgba(2, 5, 6, 0.75)),
+    url('./assets/themes/biomech.jpg');
+}
+
+.tcard__mini--videoclub {
+  background-image:
+    linear-gradient(180deg, rgba(13, 9, 25, 0.35), rgba(13, 9, 25, 0.8)),
+    url('./assets/themes/videoclub.jpg');
+}
+
+.tcard__body {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.7rem;
+}
+
+.tcard__name {
+  display: block;
+  font-size: 1rem;
+}
+
+.tcard__desc {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.tcard__radio {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.tcard--selected .tcard__radio::after {
+  content: '';
+  width: 0.65rem;
+  height: 0.65rem;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+[data-theme='videoclub'] .tcard {
+  background: #fbf3e4;
+  color: #1d1530;
+  border: 2px solid #0b0716;
+  --muted: #5b4a36;
+  --accent: #c8102e;
+}
+
+[data-theme='videoclub'] .tcard .tcard__name {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .tcard--selected {
+  box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.4);
+}
+
+/* Motion is a garnish: anything that moves must stop when asked. */
+@media (prefers-reduced-motion: no-preference) {
+  .tcard {
+    transition: border-color 120ms ease;
+  }
+}
+
+@media (max-width: 900px) {
+  .themes {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- compact library grid (preview: 1.5x cards per row) ----------------- */
+
+.libgrid {
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.7rem;
+}
+
+.libgrid .libcard {
+  gap: 0.45rem;
+  padding: 0.5rem 0.55rem 0.65rem;
+}
+
+.libgrid .libcard__body,
+.libgrid .libcard__states,
+.libgrid .libcard__actions {
+  gap: 0.3rem;
+}
+
+.libgrid .libcard__title {
+  padding: 0.15rem 0.2rem;
+}
+
+.libgrid .libcard__name {
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.libgrid .libcard__meta,
+.libgrid .libcard__hint {
+  font-size: 0.72rem;
+}
+
+.libgrid .libcard__hint {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.libgrid .badge {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.7rem;
+}
+
+.libgrid .libcard .btn {
+  min-height: 2.1rem;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+/* Compact cards stack their actions: quality, then a full-width button. */
+.libgrid .libcard__actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.libgrid .libcard__actions .btn {
+  width: 100%;
+}
+
+.libgrid .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.libgrid .prog__meta {
+  flex-wrap: wrap;
+  gap: 0 0.4rem;
+  font-size: 0.68rem;
+}

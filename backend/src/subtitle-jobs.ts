@@ -101,6 +101,8 @@ export interface SubtitleJobsOptions {
   now?: () => number;
   /** Injectable for tests; defaults to `fs.realpathSync`. */
   realpath?: (file: string) => string;
+  /** Injectable for tests; defaults to `fs.existsSync`. */
+  fileExists?: (file: string) => boolean;
 }
 
 export interface SubtitleJobs {
@@ -137,6 +139,22 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
   const events = options.events;
   const now = options.now ?? (() => Date.now());
   const realpath = options.realpath ?? fs.realpathSync;
+  const exists = options.fileExists ?? fs.existsSync;
+
+  /**
+   * Languages whose track the user kept when the movie left the library, and
+   * whose file is still on disk (S7). A kept track whose file vanished is not
+   * coverage: the language has to be produced again.
+   */
+  function keptLanguages(itemId: number): Set<string> {
+    const languages = new Set<string>();
+    for (const track of library.listTracks(itemId)) {
+      if (track.kept && exists(track.path)) {
+        languages.add(track.language.trim().toLowerCase());
+      }
+    }
+    return languages;
+  }
 
   function currentLanguages(): string[] {
     return typeof languages === 'function' ? languages() : languages;
@@ -185,7 +203,38 @@ export function createSubtitleJobs(options: SubtitleJobsOptions): SubtitleJobs {
         staleBefore: timestamp - STALE_CLAIM_MS,
         now: timestamp,
       });
-      return claimed ? dto(claimed) : null;
+      if (!claimed) return null;
+
+      // S7: the languages already covered by a track the user kept when the
+      // movie left the library are not regenerated. When nothing is left to
+      // do the item simply becomes `ready` again instead of being claimed.
+      const targets = currentLanguages();
+      const covered = keptLanguages(claimed.id);
+      const missing = targets.filter(
+        (code) => !covered.has(code.trim().toLowerCase()),
+      );
+      if (targets.length > 0 && missing.length === 0) {
+        library.update(claimed.id, {
+          subtitleState: 'ready',
+          subtitleClaimedAt: null,
+          subtitleRetryAt: null,
+          error: null,
+        });
+        events?.add(
+          claimed.id,
+          'subtitles',
+          `Subtitles reused: ${targets.join(', ')}`,
+        );
+        broadcast?.({
+          type: 'item.subtitles',
+          itemId: claimed.id,
+          state: 'ready',
+          detail: null,
+        });
+        return null;
+      }
+
+      return { ...dto(claimed), languages: missing };
     },
 
     progress(itemId, input) {

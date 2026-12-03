@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  backAction,
   browseHref,
+  nextHistoryState,
   movieHref,
   parseRoute,
   watchHref,
@@ -10,7 +12,12 @@ import {
 const noFilters: BrowseFilters = {
   genreId: null,
   originCountry: null,
+  yearFrom: null,
+  yearTo: null,
+  cast: null,
+  director: null,
   q: null,
+  page: 1,
 };
 
 describe('parseRoute', () => {
@@ -38,14 +45,14 @@ describe('parseRoute', () => {
   it('reads the Korean thriller filters back from the query string', () => {
     expect(parseRoute('/browse?genreId=53&originCountry=kr')).toEqual({
       name: 'browse',
-      filters: { genreId: 53, originCountry: 'KR', q: null },
+      filters: { ...noFilters, genreId: 53, originCountry: 'KR' },
     });
   });
 
   it('reads a search term', () => {
     expect(parseRoute('/browse?q=parasite')).toEqual({
       name: 'browse',
-      filters: { genreId: null, originCountry: null, q: 'parasite' },
+      filters: { ...noFilters, q: 'parasite' },
     });
   });
 
@@ -53,6 +60,83 @@ describe('parseRoute', () => {
     expect(parseRoute('/browse?genreId=abc&originCountry=KOR&q=++')).toEqual({
       name: 'browse',
       filters: noFilters,
+    });
+  });
+
+  it('reads the page together with the filters (S4)', () => {
+    expect(parseRoute('/browse?genreId=53&originCountry=KR&page=3')).toEqual({
+      name: 'browse',
+      filters: { ...noFilters, genreId: 53, originCountry: 'KR', page: 3 },
+    });
+  });
+
+  it.each(['0', '-2', 'abc', '', '1.5'])(
+    'falls back to page 1 for page=%s',
+    (raw) => {
+      expect(parseRoute(`/browse?page=${raw}`)).toEqual({
+        name: 'browse',
+        filters: noFilters,
+      });
+    },
+  );
+
+  it('reads the year range (S13)', () => {
+    expect(parseRoute('/browse?yearFrom=2000&yearTo=2024')).toEqual({
+      name: 'browse',
+      filters: { ...noFilters, yearFrom: 2000, yearTo: 2024 },
+    });
+  });
+
+  it('drops a year that is not a 4-digit number', () => {
+    expect(parseRoute('/browse?yearFrom=19&yearTo=20x4')).toEqual({
+      name: 'browse',
+      filters: noFilters,
+    });
+  });
+
+  it('drops an inverted year range but keeps the other filters', () => {
+    expect(parseRoute('/browse?yearFrom=2024&yearTo=2000&genreId=53')).toEqual({
+      name: 'browse',
+      filters: { ...noFilters, genreId: 53 },
+    });
+  });
+
+  it('reads cast and director with their display names (S16, S17)', () => {
+    expect(
+      parseRoute(
+        '/browse?cast=17279:Song%20Kang-ho&director=138:Park%20Chan-wook',
+      ),
+    ).toEqual({
+      name: 'browse',
+      filters: {
+        ...noFilters,
+        cast: { id: 17279, name: 'Song Kang-ho' },
+        director: { id: 138, name: 'Park Chan-wook' },
+      },
+    });
+  });
+
+  it('keeps a bare person id without a display name', () => {
+    expect(parseRoute('/browse?cast=17279')).toEqual({
+      name: 'browse',
+      filters: { ...noFilters, cast: { id: 17279, name: '' } },
+    });
+  });
+
+  it.each(['abc', '0:Song', ':Song', '-5:Song', 'Song%20Kang-ho'])(
+    'drops the unparsable person value %s',
+    (raw) => {
+      expect(parseRoute(`/browse?cast=${raw}&director=${raw}`)).toEqual({
+        name: 'browse',
+        filters: noFilters,
+      });
+    },
+  );
+
+  it('keeps a name that contains a colon', () => {
+    expect(parseRoute('/browse?cast=9:A%3AB')).toEqual({
+      name: 'browse',
+      filters: { ...noFilters, cast: { id: 9, name: 'A:B' } },
     });
   });
 
@@ -88,23 +172,56 @@ describe('route builders', () => {
   it('builds browse hrefs with only the active filters', () => {
     expect(browseHref({})).toBe('/browse');
     expect(browseHref(noFilters)).toBe('/browse');
-    expect(browseHref({ genreId: 53, originCountry: 'KR', q: null })).toBe(
+    expect(browseHref({ ...noFilters, genreId: 53, originCountry: 'KR' })).toBe(
       '/browse?genreId=53&originCountry=KR',
     );
-    expect(
-      browseHref({ genreId: null, originCountry: null, q: 'hope 2026' }),
-    ).toBe('/browse?q=hope%202026');
+    expect(browseHref({ ...noFilters, q: 'hope 2026' })).toBe(
+      '/browse?q=hope%202026',
+    );
+  });
+
+  it('writes the page only when it is past the first one (S4)', () => {
+    expect(browseHref({ ...noFilters, page: 1 })).toBe('/browse');
+    expect(browseHref({ ...noFilters, genreId: 53, page: 3 })).toBe(
+      '/browse?genreId=53&page=3',
+    );
+  });
+
+  it('writes the year range and the people filters', () => {
+    const href = browseHref({
+      ...noFilters,
+      yearFrom: 2000,
+      yearTo: 2024,
+      cast: { id: 17279, name: 'Song Kang-ho' },
+      director: { id: 138, name: 'Park Chan-wook' },
+    });
+    expect(href).toBe(
+      '/browse?yearFrom=2000&yearTo=2024' +
+        '&cast=17279:Song%20Kang-ho&director=138:Park%20Chan-wook',
+    );
   });
 
   it('round-trips through parseRoute', () => {
     const filters: BrowseFilters = {
       genreId: 53,
       originCountry: 'KR',
-      q: null,
+      yearFrom: 2000,
+      yearTo: 2024,
+      cast: { id: 17279, name: 'Song Kang-ho' },
+      director: { id: 138, name: 'Park Chan-wook' },
+      q: 'thriller & co',
+      page: 4,
     };
     expect(parseRoute(browseHref(filters))).toEqual({
       name: 'browse',
       filters,
+    });
+  });
+
+  it('round-trips a bare href and keeps page 1 out of the URL', () => {
+    expect(parseRoute(browseHref(noFilters))).toEqual({
+      name: 'browse',
+      filters: noFilters,
     });
   });
 
@@ -118,5 +235,25 @@ describe('route builders', () => {
 
   it('round-trips a watch href through parseRoute', () => {
     expect(parseRoute(watchHref(7))).toEqual({ name: 'player', itemId: 7 });
+  });
+});
+
+describe('in-app history (detail Back)', () => {
+  it('counts the in-app depth of each pushed entry', () => {
+    expect(nextHistoryState(null)).toEqual({ cinemaDepth: 1 });
+    expect(nextHistoryState({ cinemaDepth: 1 })).toEqual({ cinemaDepth: 2 });
+    expect(nextHistoryState({ cinemaDepth: 'x' })).toEqual({ cinemaDepth: 1 });
+  });
+
+  it('goes back in history only when the previous entry is ours', () => {
+    expect(backAction({ cinemaDepth: 2 })).toEqual({ kind: 'history' });
+    expect(backAction({ cinemaDepth: 1 })).toEqual({ kind: 'history' });
+    // Opened directly (deep link, new tab, TV bookmark): no app entry behind.
+    expect(backAction(null)).toEqual({ kind: 'navigate', to: '/browse' });
+    expect(backAction({ cinemaDepth: 0 })).toEqual({
+      kind: 'navigate',
+      to: '/browse',
+    });
+    expect(backAction('junk')).toEqual({ kind: 'navigate', to: '/browse' });
   });
 });

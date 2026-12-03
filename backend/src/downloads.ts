@@ -12,6 +12,13 @@
  * `maxAttempts` per session; the dead torrent is removed from qBittorrent so
  * the retry does not collide with it. Nothing here starts a timer: `index.ts`
  * calls `startPoller`, tests call `startDownload` / `pollDownloads` directly.
+ *
+ * S8 adds a second **run** on top of the same machinery: "look for a better
+ * version" downloads a strictly better release into the item's `upgrade_*`
+ * fields while the media fields keep pointing at the playable file, and falls
+ * back only to candidates that are still better than what the item has. A run
+ * is therefore either the media download (T7) or the upgrade (S8); both share
+ * the attempt/stall/safety code below and never touch each other's state.
  */
 
 import {
@@ -28,7 +35,8 @@ import {
 } from './quality.js';
 import { parseRelease } from './release.js';
 import { classifyFiles, type TorrentFile } from './safety.js';
-import { QbtError, type TorrentClient } from './torrent.js';
+import { QbtError, type QbtTorrentInfo, type TorrentClient } from './torrent.js';
+import { pickUpgrade, sameInfoHash } from './upgrade.js';
 import type { Events } from './events.js';
 
 const CATEGORY = 'movies';
@@ -82,6 +90,29 @@ export interface DownloadEvent {
 
 export type Broadcast = (event: DownloadEvent) => void;
 
+/**
+ * Latest download measurement of one item (S2).
+ *
+ * It lives **in memory only**: it is ephemeral polling data (a restart
+ * re-polls qBittorrent within seconds), no screen reads it once the download
+ * ends, and writing it to SQLite every poll tick would mean one write per
+ * item every 5 s for a value that is never historical. `GET
+ * /api/library/items` joins it into the item payload so the progress bar does
+ * not depend on the WebSocket channel.
+ */
+export interface ItemProgress {
+  /** 0..1. */
+  fraction: number;
+  downloadedBytes: number;
+  /** 0 when qBittorrent does not know the size yet (still fetching metadata). */
+  totalBytes: number;
+  /** Seconds; `null` while qBittorrent has no estimate. */
+  etaSeconds: number | null;
+}
+
+/** qBittorrent reports "infinite" eta as this many seconds. */
+const QBT_INFINITE_ETA = 8_640_000;
+
 /** Subset of `fetch` needed to resolve a Prowlarr proxy url. */
 export type DownloadsFetch = (
   url: string,
@@ -130,6 +161,21 @@ export interface DownloadsOptions {
 export interface Downloads {
   startDownload(itemId: number): Promise<void>;
   pollDownloads(): Promise<void>;
+  /** Latest measurement of a downloading item, `null` when there is none. */
+  progressFor(itemId: number): ItemProgress | null;
+  /**
+   * S8: start the better-version download the library route already picked a
+   * release for. It writes only the item's `upgrade_*` fields, so the media
+   * state stays `ready` and the current file stays playable.
+   */
+  startUpgrade(itemId: number): Promise<void>;
+  /**
+   * Drives the upgrade downloads and recovers a run a restart left in
+   * `searching` (its torrent is dropped and the item stays playable).
+   */
+  pollUpgrades(): Promise<void>;
+  /** Latest measurement of an upgrading item, `null` when there is none. */
+  upgradeProgressFor(itemId: number): ItemProgress | null;
 }
 
 type Failure = 'unsafe' | 'metadata_timeout' | 'stalled';
@@ -146,6 +192,13 @@ interface Session {
   /** Whether "waiting in qBittorrent's queue" was already logged. */
   queued: boolean;
 }
+
+/**
+ * Which pair of item fields a run advances: the media download (T7) or the
+ * better-version download (S8). Every difference between them is in this
+ * file's `storedSelection` / `mark*` helpers.
+ */
+type RunKind = 'media' | 'upgrade';
 
 /** Download percentages logged once per session, as the log milestones (T17). */
 const PROGRESS_MILESTONES = [25, 50, 75];
@@ -257,8 +310,51 @@ export function createDownloads(options: DownloadsOptions): Downloads {
   const onError = options.onError;
   const events = options.events;
 
-  /** Live sessions by item id (attempt budget, tried hashes, stall clock). */
-  const sessions = new Map<number, Session>();
+  /** Live sessions by run (attempt budget, tried hashes, stall clock). */
+  const sessionsByRun: Record<RunKind, Map<string, Session>> = {
+    media: new Map(),
+    upgrade: new Map(),
+  };
+
+  /** Latest measurement per item, read by the library route (S2, S8). */
+  const progressByRun: Record<RunKind, Map<number, ItemProgress>> = {
+    media: new Map(),
+    upgrade: new Map(),
+  };
+
+  function runKey(kind: RunKind, itemId: number): string {
+    return `${kind}:${itemId}`;
+  }
+
+  function sessionsOf(kind: RunKind): Map<string, Session> {
+    return sessionsByRun[kind];
+  }
+
+  function runProgress(kind: RunKind): Map<number, ItemProgress> {
+    return progressByRun[kind];
+  }
+
+  /** A download that ended (or restarted) must not keep a stale bar (S2). */
+  function clearProgress(kind: RunKind, itemId: number): void {
+    runProgress(kind).delete(itemId);
+  }
+
+  /** qBittorrent's measurement, normalised for the UI. */
+  function measure(fraction: number, info: QbtTorrentInfo): ItemProgress {
+    const totalBytes =
+      info.size > 0 ? info.size : info.completed + info.amount_left;
+    // `completed` is the honest number; an older/queued torrent may report 0
+    // while progress already moved, so the fraction is the fallback.
+    const downloadedBytes =
+      info.completed > 0
+        ? info.completed
+        : Math.round(fraction * totalBytes);
+    const etaSeconds =
+      info.eta > 0 && info.eta < QBT_INFINITE_ETA
+        ? Math.round(info.eta)
+        : null;
+    return { fraction, downloadedBytes, totalBytes, etaSeconds };
+  }
 
   function report(error: unknown): void {
     onError?.(error);
@@ -268,10 +364,51 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     return isQualityProfile(item.qualityProfile) ? item.qualityProfile : 'auto';
   }
 
-  function ensureSession(item: LibraryItem): Session {
-    const existing = sessions.get(item.id);
+  /** The release the run already holds (T6 stored it for media, S8 for S8). */
+  function storedSelection(
+    kind: RunKind,
+    item: LibraryItem,
+  ): {
+    infoHash: string | null;
+    title: string | null;
+    magnetUrl: string | null;
+    quality: string | null;
+  } {
+    return kind === 'upgrade'
+      ? {
+          infoHash: item.upgradeInfoHash,
+          title: item.upgradeTitle,
+          magnetUrl: item.upgradeMagnetUrl,
+          quality: item.upgradeQuality,
+        }
+      : {
+          infoHash: item.selectedInfoHash,
+          title: item.selectedTitle,
+          magnetUrl: item.selectedMagnetUrl,
+          quality: item.selectedQuality,
+        };
+  }
+
+  function hashOf(kind: RunKind, item: LibraryItem): string | null {
+    return kind === 'upgrade' ? item.upgradeInfoHash : item.selectedInfoHash;
+  }
+
+  /** Items this run is responsible for right now. */
+  function runningItems(kind: RunKind): LibraryItem[] {
+    return library
+      .list()
+      .filter((item) =>
+        kind === 'upgrade'
+          ? item.upgradeState === 'downloading'
+          : item.mediaState === 'downloading',
+      );
+  }
+
+  function ensureSession(kind: RunKind, item: LibraryItem): Session {
+    const key = runKey(kind, item.id);
+    const existing = sessionsOf(kind).get(key);
     if (existing) return existing;
-    const hash = item.selectedInfoHash;
+    const hash = hashOf(kind, item);
     const session: Session = {
       // A downloading item already spent the attempt that added it.
       attempts: hash ? 1 : 0,
@@ -282,15 +419,87 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       milestones: new Set(),
       queued: false,
     };
-    sessions.set(item.id, session);
+    sessionsOf(kind).set(key, session);
     return session;
   }
 
-  function terminal(
+  /**
+   * The upgrade run writes only the `upgrade_*` fields; `markIdle` clears them
+   * again, whatever went wrong. The media state and the playable file are
+   * never touched by an upgrade failure.
+   */
+  function idleUpgradeFields() {
+    return {
+      upgradeState: null,
+      upgradeTitle: null,
+      upgradeInfoHash: null,
+      upgradeMagnetUrl: null,
+      upgradeQuality: null,
+      upgradeDownloadPath: null,
+    } as const;
+  }
+
+  function markDownloading(
+    kind: RunKind,
+    itemId: number,
+    ref: CandidateRef,
+    hash: string,
+  ): void {
+    if (kind === 'upgrade') {
+      library.update(itemId, {
+        upgradeState: 'downloading',
+        upgradeTitle: ref.title,
+        upgradeInfoHash: hash,
+        upgradeMagnetUrl: ref.magnetUrl,
+        upgradeQuality: ref.quality,
+      });
+      return;
+    }
+    library.update(itemId, {
+      mediaState: 'downloading',
+      selectedTitle: ref.title,
+      selectedInfoHash: hash,
+      selectedMagnetUrl: ref.magnetUrl,
+      selectedQuality: ref.quality,
+      error: null,
+    });
+  }
+
+  function markSearching(kind: RunKind, itemId: number): void {
+    if (kind === 'upgrade') {
+      library.update(itemId, { upgradeState: 'searching' });
+      return;
+    }
+    library.update(itemId, { mediaState: 'searching' });
+  }
+
+  function markImporting(
+    kind: RunKind,
+    itemId: number,
+    downloadPath: string | null,
+  ): void {
+    if (kind === 'upgrade') {
+      library.update(itemId, {
+        upgradeState: 'importing',
+        upgradeDownloadPath: downloadPath,
+      });
+      return;
+    }
+    library.update(itemId, { mediaState: 'importing', downloadPath, error: null });
+  }
+
+  function markTerminal(
+    kind: RunKind,
     itemId: number,
     failure: Failure | null,
     reason?: string,
   ): void {
+    if (kind === 'upgrade') {
+      // Nothing about the item changes except that it is not upgrading: the
+      // file on disk is untouched and stays playable.
+      library.update(itemId, idleUpgradeFields());
+      return;
+    }
     let state: MediaState;
     let error: string | null;
     switch (failure) {
@@ -311,7 +520,22 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         error = null;
     }
     library.update(itemId, { mediaState: state, error });
-    sessions.delete(itemId);
+  }
+
+  /** Wording that must say what actually failed: media download or upgrade. */
+  function say(kind: RunKind, media: string, upgrade: string): string {
+    return kind === 'upgrade' ? upgrade : media;
+  }
+
+  function terminal(
+    kind: RunKind,
+    itemId: number,
+    failure: Failure | null,
+    reason?: string,
+  ): void {
+    markTerminal(kind, itemId, failure, reason);
+    sessionsOf(kind).delete(runKey(kind, itemId));
+    clearProgress(kind, itemId);
 
     // T17: the terminal line says what the state alone cannot. A run that
     // only rejected releases already logged each rejection.
@@ -320,39 +544,55 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       events?.add(
         itemId,
         'download',
-        `Download stalled: no metadata after ${seconds} s`,
+        say(
+          kind,
+          `Download stalled: no metadata after ${seconds} s`,
+          `Upgrade stalled: no metadata after ${seconds} s`,
+        ),
         'error',
       );
     } else if (failure === 'stalled') {
       events?.add(
         itemId,
         'download',
-        'Download stalled: no release left to try',
+        say(
+          kind,
+          'Download stalled: no release left to try',
+          'Upgrade stalled: no release left to try',
+        ),
         'error',
       );
     } else if (!failure) {
-      events?.add(itemId, 'download', 'No release found', 'warn');
+      events?.add(
+        itemId,
+        'download',
+        say(kind, 'No release found', 'Upgrade failed: no better release'),
+        'warn',
+      );
     }
   }
 
   async function nextCandidate(
+    kind: RunKind,
     item: LibraryItem,
     session: Session,
   ): Promise<CandidateRef | null> {
-    // The first attempt is the release T6 already selected.
+    const stored = storedSelection(kind, item);
+    // The first attempt is the release the route already selected (T6 for the
+    // media download, the upgrade search for S8).
     if (
       session.attempts === 0 &&
-      item.selectedInfoHash &&
-      !session.tried.has(item.selectedInfoHash)
+      stored.infoHash &&
+      !session.tried.has(stored.infoHash)
     ) {
-      const title = item.selectedTitle ?? item.title;
+      const title = stored.title ?? item.title;
       return {
-        key: item.selectedInfoHash,
-        infoHash: item.selectedInfoHash,
+        key: stored.infoHash,
+        infoHash: stored.infoHash,
         title,
-        magnetUrl: item.selectedMagnetUrl,
+        magnetUrl: stored.magnetUrl,
         downloadUrl: null,
-        quality: item.selectedQuality ?? qualityLabel(parseRelease(title)),
+        quality: stored.quality ?? qualityLabel(parseRelease(title)),
       };
     }
 
@@ -365,7 +605,13 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     const fresh = candidates.filter(
       (candidate) => !session.tried.has(candidateKey(candidate)),
     );
-    const picked = pickRelease(fresh, profileOf(item), { preferH264 });
+    const profile = profileOf(item);
+    // An upgrade fallback must still be strictly better than the file the
+    // item plays today (S8); a media retry takes the best of everything.
+    const picked =
+      kind === 'upgrade'
+        ? pickUpgrade(fresh, item, profile, { preferH264 })
+        : pickRelease(fresh, profile, { preferH264 });
     if (!picked) return null;
     return {
       key: candidateKey(picked),
@@ -477,7 +723,11 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
-  async function runAttempts(itemId: number, session: Session): Promise<void> {
+  async function runAttempts(
+    kind: RunKind,
+    itemId: number,
+    session: Session,
+  ): Promise<void> {
     const item = library.get(itemId);
     if (!item) return;
 
@@ -485,9 +735,9 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     let reason: string | undefined;
 
     while (session.attempts < maxAttempts) {
-      const candidate = await nextCandidate(item, session);
+      const candidate = await nextCandidate(kind, item, session);
       if (!candidate) {
-        terminal(itemId, failure, reason);
+        terminal(kind, itemId, failure, reason);
         return;
       }
 
@@ -567,38 +817,57 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       session.hash = hash;
       session.failure = null;
       session.zeroSince = now();
-      library.update(itemId, {
-        mediaState: 'downloading',
-        selectedTitle: candidate.title,
-        selectedInfoHash: hash,
-        selectedMagnetUrl: candidate.magnetUrl,
-        selectedQuality: candidate.quality,
-        error: null,
-      });
-      events?.add(itemId, 'download', 'Download started');
+      markDownloading(kind, itemId, candidate, hash);
+      events?.add(
+        itemId,
+        'download',
+        say(kind, 'Download started', 'Upgrade download started'),
+      );
       return;
     }
 
-    terminal(itemId, failure, reason);
+    terminal(kind, itemId, failure, reason);
   }
 
   async function stall(
+    kind: RunKind,
     item: LibraryItem,
     session: Session,
-    progress: number,
+    fraction: number,
     reason: string,
   ): Promise<void> {
-    const hash = session.hash ?? item.selectedInfoHash;
-    if (hash) await removeTorrent(hash, progress <= 0);
+    const hash = session.hash ?? hashOf(kind, item);
+    if (hash) await removeTorrent(hash, fraction <= 0);
     session.hash = null;
     session.failure = 'stalled';
     session.zeroSince = null;
-    events?.add(item.id, 'download', `Download stalled: ${reason}`, 'warn');
-    library.update(item.id, { mediaState: 'searching' });
+    clearProgress(kind, item.id);
+    events?.add(
+      item.id,
+      'download',
+      say(
+        kind,
+        `Download stalled: ${reason}`,
+        `Upgrade stalled: ${reason}`,
+      ),
+      'warn',
+    );
+    markSearching(kind, item.id);
     try {
-      await runAttempts(item.id, session);
+      await runAttempts(kind, item.id, session);
     } catch (error) {
-      sessions.delete(item.id);
+      sessionsOf(kind).delete(runKey(kind, item.id));
+      if (kind === 'upgrade') {
+        // The playable file and its torrent stay exactly as they were.
+        library.update(item.id, idleUpgradeFields());
+        events?.add(
+          item.id,
+          'download',
+          `Upgrade failed: ${errorCode(error)}`,
+          'error',
+        );
+        throw error;
+      }
       library.update(item.id, {
         mediaState: 'failed',
         error: errorCode(error),
@@ -611,6 +880,8 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     const item = library.get(itemId);
     if (!item || item.mediaState !== 'searching') return;
 
+    // A new attempt starts from zero: the previous bar is history (S2).
+    clearProgress('media', itemId);
     const session: Session = {
       attempts: 0,
       tried: new Set(),
@@ -620,12 +891,13 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       milestones: new Set(),
       queued: false,
     };
-    sessions.set(itemId, session);
+    sessionsOf('media').set(runKey('media', itemId), session);
 
     try {
-      await runAttempts(itemId, session);
+      await runAttempts('media', itemId, session);
     } catch (error) {
-      sessions.delete(itemId);
+      sessionsOf('media').delete(runKey('media', itemId));
+      clearProgress('media', itemId);
       library.update(itemId, {
         mediaState: 'failed',
         error: errorCode(error),
@@ -634,14 +906,92 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
-  async function pollDownloads(): Promise<void> {
-    const items = library
+  /**
+   * S8: the library route picked a strictly better release and stored it on
+   * the item. From here the flow is the media one with another set of fields.
+   */
+  async function startUpgrade(itemId: number): Promise<void> {
+    const item = library.get(itemId);
+    if (!item) return;
+    if (item.mediaState !== 'ready' || item.upgradeState !== 'searching') {
+      return;
+    }
+
+    clearProgress('upgrade', itemId);
+    const session: Session = {
+      attempts: 0,
+      tried: new Set(),
+      hash: null,
+      zeroSince: null,
+      failure: null,
+      milestones: new Set(),
+      queued: false,
+    };
+    sessionsOf('upgrade').set(runKey('upgrade', itemId), session);
+
+    try {
+      await runAttempts('upgrade', itemId, session);
+    } catch (error) {
+      sessionsOf('upgrade').delete(runKey('upgrade', itemId));
+      clearProgress('upgrade', itemId);
+      library.update(itemId, idleUpgradeFields());
+      events?.add(
+        itemId,
+        'download',
+        `Upgrade failed: ${errorCode(error)}`,
+        'error',
+      );
+      throw error;
+    }
+  }
+
+  /**
+   * S8 recovery: a `searching` upgrade is legitimate only while this process
+   * is still starting it (the route stores the state, then resolves the
+   * torrent and waits for its metadata, which lasts up to the metadata
+   * timeout). Without a live session the run is a leftover of a restart or of
+   * a start that never completed — nothing polls it again, and the route can
+   * only answer `upgrade_in_progress` while it is set.
+   *
+   * The cheap, safe side is taken: drop the half-added upgrade torrent (never
+   * the one the item plays) and clear the run. The playable file, its torrent
+   * and the item stay exactly as they were, and "Look for a better version"
+   * works again; resuming instead would have to reconcile whatever the dead
+   * process left in qBittorrent.
+   */
+  async function recoverStaleUpgrades(): Promise<void> {
+    const stale = library
       .list()
-      .filter((item) => item.mediaState === 'downloading');
+      .filter(
+        (item) =>
+          item.upgradeState === 'searching' &&
+          !sessionsOf('upgrade').has(runKey('upgrade', item.id)),
+      );
+    for (const item of stale) {
+      const hash = item.upgradeInfoHash;
+      // A release that is never imported has nothing worth keeping; the hash
+      // the item plays is not ours to delete even if a row says so.
+      if (hash && !sameInfoHash(hash, item.selectedInfoHash)) {
+        await removeTorrent(hash, true);
+      }
+      library.update(item.id, idleUpgradeFields());
+      clearProgress('upgrade', item.id);
+      events?.add(
+        item.id,
+        'download',
+        'Upgrade abandoned: the better version never started',
+        'warn',
+      );
+    }
+  }
+
+  /** The poll loop of one run; media and upgrade share it completely. */
+  async function pollRun(kind: RunKind): Promise<void> {
+    const items = runningItems(kind);
     if (items.length === 0) return;
 
     const hashes = items
-      .map((item) => item.selectedInfoHash)
+      .map((item) => hashOf(kind, item))
       .filter((hash): hash is string => Boolean(hash));
     if (hashes.length === 0) return;
 
@@ -651,42 +1001,58 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     );
 
     for (const item of items) {
-      const hash = item.selectedInfoHash;
+      const hash = hashOf(kind, item);
       if (!hash) continue;
       const info = byHash.get(hash.toLowerCase());
       if (!info) continue;
 
-      const progress = Math.max(0, Math.min(1, info.progress));
+      const fraction = Math.max(0, Math.min(1, info.progress));
       broadcast?.({
         type: 'item.progress',
         itemId: item.id,
-        progress,
+        progress: fraction,
         state: info.state,
       });
+      // The same measurement, kept readable over REST so a 5 s poll of the
+      // library is enough to draw the bar (S2).
+      runProgress(kind).set(item.id, measure(fraction, info));
 
-      if (progress >= 1 || COMPLETE_STATES.has(info.state)) {
+      if (fraction >= 1 || COMPLETE_STATES.has(info.state)) {
         const qbtPath = info.content_path || info.save_path || null;
-        library.update(item.id, {
-          mediaState: 'importing',
-          downloadPath: qbtPath
+        markImporting(
+          kind,
+          item.id,
+          qbtPath
             ? toBackendPath(qbtPath, options.savePath, options.downloadDir)
             : null,
-          error: null,
-        });
-        events?.add(item.id, 'download', 'Download complete');
-        sessions.delete(item.id);
+        );
+        events?.add(
+          item.id,
+          'download',
+          say(kind, 'Download complete', 'Upgrade download complete'),
+        );
+        sessionsOf(kind).delete(runKey(kind, item.id));
+        clearProgress(kind, item.id);
         continue;
       }
 
-      const session = ensureSession(item);
+      const session = ensureSession(kind, item);
 
       // T17: a milestone is logged once per session, so a long download
       // reads as steady progress instead of five seconds of silence.
-      const percent = Math.floor(progress * 100);
+      const percent = Math.floor(fraction * 100);
       for (const milestone of PROGRESS_MILESTONES) {
         if (percent < milestone || session.milestones.has(milestone)) continue;
         session.milestones.add(milestone);
-        events?.add(item.id, 'download', `Download progress: ${milestone}%`);
+        events?.add(
+          item.id,
+          'download',
+          say(
+            kind,
+            `Download progress: ${milestone}%`,
+            `Upgrade progress: ${milestone}%`,
+          ),
+        );
       }
 
       // Waiting in qBittorrent's queue is not a stall: no bytes can flow yet.
@@ -700,17 +1066,18 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       }
 
       if (info.state === 'stalledDL') {
-        await stall(item, session, progress, 'no peers sending data');
+        await stall(kind, item, session, fraction, 'no peers sending data');
         continue;
       }
 
-      if (progress <= 0) {
+      if (fraction <= 0) {
         if (session.zeroSince === null) session.zeroSince = now();
         else if (now() - session.zeroSince >= stallTimeoutMs) {
           await stall(
+            kind,
             item,
             session,
-            progress,
+            fraction,
             `no data received in ${Math.round(stallTimeoutMs / 1000)} s`,
           );
           continue;
@@ -721,5 +1088,16 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
-  return { startDownload, pollDownloads };
+  return {
+    startDownload,
+    pollDownloads: () => pollRun('media'),
+    progressFor: (itemId) => runProgress('media').get(itemId) ?? null,
+    startUpgrade,
+    pollUpgrades: async () => {
+      await recoverStaleUpgrades();
+      await pollRun('upgrade');
+    },
+    upgradeProgressFor: (itemId) =>
+      runProgress('upgrade').get(itemId) ?? null,
+  };
 }

@@ -217,7 +217,7 @@ Docker Desktop when you sign in*; the containers use `restart: unless-stopped`.
 Run once after installing; this is the Phase 1 definition of done.
 
 - [ ] TV opens the app URL and the login works with the pointer remote.
-- [ ] Dashboard shows new releases; **Browse → Korean → Thriller** lists
+- [ ] Dashboard shows new releases; **Browse** with country `KR` + genre Thriller lists
       results.
 - [ ] Open a movie, **Download**: states advance to `ready`.
 - [ ] The torrent leaves through the VPN (section 6) — only if you use it.

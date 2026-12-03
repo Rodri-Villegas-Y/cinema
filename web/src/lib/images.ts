@@ -16,6 +16,8 @@ const imageBase =
 export const POSTER_SIZE = 'w342';
 /** Backdrop size for the detail header. */
 export const BACKDROP_SIZE = 'w780';
+/** Profile size for the "Main cast" avatars (S14). */
+export const PROFILE_SIZE = 'w185';
 
 function build(size: string, path: string | null): string | null {
   if (!path) return null;
@@ -28,4 +30,9 @@ export function posterUrl(path: string | null): string | null {
 
 export function backdropUrl(path: string | null): string | null {
   return build(BACKDROP_SIZE, path);
+}
+
+/** Cast photo; `null` when TMDB has none (the initials stand in). */
+export function profileUrl(path: string | null): string | null {
+  return build(PROFILE_SIZE, path);
 }

@@ -1,5 +1,11 @@
 import { useSyncExternalStore } from 'react';
-import { NAVIGATE_EVENT, parseRoute, type Route } from './routes';
+import {
+  backAction,
+  NAVIGATE_EVENT,
+  nextHistoryState,
+  parseRoute,
+  type Route,
+} from './routes';
 
 /**
  * Tiny history-based router.
@@ -47,7 +53,16 @@ export function navigate(
   to: string,
   options: { replace?: boolean } = {},
 ): void {
-  if (options.replace) window.history.replaceState(null, '', to);
-  else window.history.pushState(null, '', to);
+  // A replace keeps the entry's depth; a push stacks one more app entry.
+  if (options.replace)
+    window.history.replaceState(window.history.state, '', to);
+  else window.history.pushState(nextHistoryState(window.history.state), '', to);
   window.dispatchEvent(new Event(NAVIGATE_EVENT));
+}
+
+/** Detail "Back": return to the previous app entry, or open Browse. */
+export function goBack(): void {
+  const action = backAction(window.history.state);
+  if (action.kind === 'history') window.history.back();
+  else navigate(action.to);
 }

@@ -25,19 +25,30 @@ import {
 import {
   MEDIA_STATES,
   SUBTITLE_STATES,
+  UPGRADE_STATES,
   type LibraryItem,
   type LibraryStore,
 } from '../library.js';
 import type { RequireAuth } from '../auth-plugin.js';
-import type { Downloads } from '../downloads.js';
+import type { Downloads, ItemProgress } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
+import { pickUpgrade } from '../upgrade.js';
 import type { SettingsStore } from '../settings.js';
 import type { Storage } from '../storage.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
 const MAX_CANDIDATES = 20;
+
+/** The better-version run of an item as the UI shows it (S8). */
+export interface ItemUpgrade {
+  state: 'searching' | 'downloading' | 'importing';
+  /** Stored quality label of the release being downloaded, e.g. `1080p WEB-DL H.264`. */
+  quality: string | null;
+  /** The same measurement the media bar uses, while it downloads. */
+  progress: ItemProgress | null;
+}
 
 export interface LibraryOptions {
   tmdb: Tmdb;
@@ -75,6 +86,21 @@ const RequestBody = z.object({
       z.enum(QUALITY_PROFILES).optional(),
     )
     .optional(),
+});
+
+/** S6: add a movie to the library without searching or downloading it. */
+const AddBody = z.object({
+  tmdbId: z.coerce.number().int().positive(),
+});
+
+/**
+ * S7: what to delete. A body without these keys (or no body at all) still
+ * means "delete everything", so a T15 client keeps its behaviour.
+ */
+const RemoveBody = z.object({
+  deleteVideo: z.boolean().optional(),
+  deleteDownloadedSubtitles: z.boolean().optional(),
+  deleteAiSubtitles: z.boolean().optional(),
 });
 
 /** A query/param/body value the route rejects as unprocessable input. */
@@ -129,15 +155,36 @@ function searchQueryFor(
 }
 
 /** Item shape sent to the UI (already camelCase from the store). */
-function itemDto(item: LibraryItem): LibraryItem {
+function itemDto(
+  item: LibraryItem,
+  progress: ItemProgress | null = null,
+  upgrade: ItemUpgrade | null = null,
+): Omit<
+  LibraryItem,
+  'selectedMagnetUrl' | 'upgradeMagnetUrl' | 'upgradeDownloadPath'
+> & {
+  progress: ItemProgress | null;
+  upgrade: ItemUpgrade | null;
+} {
+  // The stored magnets are Prowlarr proxy urls with the api key in them and
+  // `upgradeDownloadPath` is a backend path into the torrent tree: handles the
+  // browser never needs (T7/S8).
+  const {
+    selectedMagnetUrl: _selectedMagnetUrl,
+    upgradeMagnetUrl: _upgradeMagnetUrl,
+    upgradeDownloadPath: _upgradeDownloadPath,
+    ...rest
+  } = item;
   return {
-    ...item,
+    ...rest,
     mediaState: MEDIA_STATES.includes(item.mediaState)
       ? item.mediaState
       : 'failed',
     subtitleState: SUBTITLE_STATES.includes(item.subtitleState)
       ? item.subtitleState
       : 'none',
+    progress,
+    upgrade,
   };
 }
 
@@ -153,6 +200,55 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const removal = options.removal;
   const settings = options.settings;
   const events = options.events;
+  const downloads = options.downloads;
+
+  /** The progress bar only exists while the item is actually downloading. */
+  function progressOf(item: LibraryItem): ItemProgress | null {
+    if (item.mediaState !== 'downloading') return null;
+    return downloads?.progressFor(item.id) ?? null;
+  }
+
+  /**
+   * S8: the better-version run in flight. It is a separate state from the
+   * media one on purpose: the item stays `ready` (and playable) while the new
+   * release downloads, and only swaps its file when it is imported.
+   */
+  function upgradeOf(item: LibraryItem): ItemUpgrade | null {
+    const state = item.upgradeState;
+    if (state === null || !UPGRADE_STATES.includes(state)) return null;
+    return {
+      state,
+      quality: item.upgradeQuality,
+      progress:
+        state === 'downloading'
+          ? (downloads?.upgradeProgressFor(item.id) ?? null)
+          : null,
+    };
+  }
+
+  /** One item with everything the UI reads, including its upgrade (S8). */
+  function present(item: LibraryItem) {
+    return itemDto(item, progressOf(item), upgradeOf(item));
+  }
+
+  /**
+   * S5: items stored before the `poster_path` migration (or requested when
+   * TMDB had no poster yet) have none. Filling them on the list is the
+   * simplest robust option: no extra job and no TMDB call from a migration,
+   * the stored path makes it a one-off, and a TMDB failure only means the card
+   * shows its placeholder until the next list.
+   */
+  async function backfillPoster(item: LibraryItem): Promise<LibraryItem> {
+    if (item.posterPath) return item;
+    try {
+      const movie = await tmdb.movieDetails(item.tmdbId);
+      if (!movie.posterPath) return item;
+      return library.update(item.id, { posterPath: movie.posterPath }) ?? item;
+    } catch {
+      // Best effort: the library list must never fail because TMDB is down.
+      return item;
+    }
+  }
 
   app.addHook('preHandler', requireAuth);
 
@@ -190,7 +286,48 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     };
   });
 
-  app.get('/items', async () => ({ items: library.list().map(itemDto) }));
+  app.get('/items', async () => {
+    const items = await Promise.all(library.list().map(backfillPoster));
+    return {
+      items: items.map(present),
+    };
+  });
+
+  /**
+   * S6: latch a movie into the library without searching or downloading it.
+   * The item is created in `not-downloaded`; the Library screen then offers a
+   * Download action that goes through the normal request path. Adding a movie
+   * that is already there is a no-op (no TMDB or indexer call), and adding an
+   * archived movie revives that item so its kept tracks are reused (S7).
+   */
+  app.post('/items', async (req) => {
+    const body = parse(AddBody, req.body ?? {});
+    const existing = library.findByTmdb(body.tmdbId);
+
+    if (existing) {
+      if (existing.archivedAt === null) {
+        return { item: present(existing) };
+      }
+      const revived =
+        library.update(existing.id, { archivedAt: null }) ?? existing;
+      events?.add(revived.id, 'request', 'Added to the library again');
+      return { item: present(revived) };
+    }
+
+    const movie = await tmdb.movieDetails(body.tmdbId);
+    const item = library.create({
+      tmdbId: body.tmdbId,
+      imdbId: movie.imdbId,
+      originalLanguage: movie.originalLanguage || null,
+      title: movie.title,
+      year: movie.year,
+      posterPath: movie.posterPath,
+      mediaState: 'not-downloaded',
+      subtitleState: 'none',
+    });
+    events?.add(item.id, 'request', 'Added to the library');
+    return { item: present(item) };
+  });
 
   app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
@@ -200,7 +337,14 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       ?? (isQualityProfile(storedProfile) ? storedProfile : defaultProfile);
 
     // One item per TMDB id: re-requesting re-runs the search on it.
-    const existing = library.findByTmdb(body.tmdbId);
+    const found = library.findByTmdb(body.tmdbId);
+
+    // S7: requesting a movie that left the library brings the item back with
+    // its kept subtitle tracks instead of creating a second row.
+    const existing =
+      found && found.archivedAt !== null
+        ? (library.update(found.id, { archivedAt: null }) ?? found)
+        : found;
 
     // A movie that is already downloading, importing or ready must not be
     // restarted: re-requesting a READY movie used to reset it to `searching`
@@ -217,7 +361,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         'request',
         `Request ignored: already ${existing.mediaState}`,
       );
-      return { item: itemDto(existing) };
+      return { item: present(existing) };
     }
 
     // T15: refuse a new download when the library volume is below the
@@ -237,6 +381,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       ? (library.update(existing.id, {
           imdbId: movie.imdbId,
           originalLanguage: movie.originalLanguage || null,
+          posterPath: movie.posterPath,
           mediaState: 'searching',
           qualityProfile: profile,
           error: null,
@@ -247,6 +392,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           originalLanguage: movie.originalLanguage || null,
           title: movie.title,
           year: movie.year,
+          posterPath: movie.posterPath,
           qualityProfile: profile,
         });
 
@@ -277,7 +423,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           selectedMagnetUrl: null,
           selectedQuality: null,
         }) ?? item;
-      return { item: itemDto(notFound) };
+      return { item: present(notFound) };
     }
 
     const quality = qualityLabel(selected.release);
@@ -306,8 +452,129 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       });
     }
 
-    return { item: itemDto(updated), selected: candidateDto(selected) };
+    return { item: present(updated), selected: candidateDto(selected) };
   });
+
+  /**
+   * The items whose upgrade search is running. `upgrade_state` is only written
+   * once a better release is picked (L14), so without it two concurrent
+   * requests both search and start competing upgrades. It is taken before the
+   * first `await` (one handler at a time, better-sqlite3 is synchronous, so
+   * check-and-add is atomic) and released whatever the outcome.
+   */
+  const upgrading = new Set<number>();
+
+  function claimedUpgrade(
+    work: (req: FastifyReply['request'], reply: FastifyReply) => Promise<unknown>,
+  ) {
+    return async (req: FastifyReply['request'], reply: FastifyReply) => {
+      const { itemId } = parse(ItemParams, req.params);
+      const item = library.get(itemId);
+      if (!item) return reply.status(404).send({ error: 'not_found' });
+      if (upgrading.has(itemId)) {
+        return {
+          upgraded: false,
+          reason: 'upgrade_in_progress',
+          item: present(item),
+        };
+      }
+      upgrading.add(itemId);
+      try {
+        return await work(req, reply);
+      } finally {
+        upgrading.delete(itemId);
+      }
+    };
+  }
+
+  /**
+   * S8: "Look for a better version" — the replacement for "Download again",
+   * which did nothing on a movie that is already `ready` (L53).
+   *
+   * It searches the indexer, keeps only the releases that are strictly better
+   * than the one on disk (see `isBetterRelease`: resolution first, then the
+   * profile's own source/codec order) and starts the best of them. A search
+   * that finds nothing better is not an error and changes nothing: it answers
+   * `{ upgraded: false, reason: 'no_better_release' }`.
+   *
+   * The current file stays playable for the whole download; `imports.ts`
+   * replaces it only once the new video is in place. The media state is never
+   * touched here, so request-ignoring on `ready` keeps working unchanged.
+   */
+  app.post('/:itemId/upgrade', claimedUpgrade(async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    const item = library.get(itemId);
+    // An archived item left the library: nothing would ever poll its upgrade.
+    if (!item || item.archivedAt !== null) {
+      return reply.status(404).send({ error: 'not_found' });
+    }
+    if (!downloads) return reply.status(503).send({ error: 'unavailable' });
+
+    if (item.upgradeState !== null) {
+      return {
+        upgraded: false,
+        reason: 'upgrade_in_progress',
+        item: present(item),
+      };
+    }
+    if (item.mediaState !== 'ready' || !item.filePath) {
+      return reply.status(409).send({ error: 'not_ready' });
+    }
+
+    // A new version needs the same free space the first download needed.
+    if (storage && !(await storage.hasFreeSpace())) {
+      return reply.status(507).send({ error: 'insufficient_storage' });
+    }
+
+    const profile = isQualityProfile(item.qualityProfile)
+      ? item.qualityProfile
+      : defaultProfile;
+    const options = {
+      preferH264: capabilities ? capabilities.preferH264() : preferH264,
+    };
+    const movie = await tmdb.movieDetails(item.tmdbId);
+    const candidates = await indexer.search(
+      searchQueryFor(item.tmdbId, movie),
+    );
+    const selected = pickUpgrade(candidates, item, profile, options);
+
+    if (!selected) {
+      events?.add(itemId, 'download', 'No better version found', 'warn');
+      return {
+        upgraded: false,
+        reason: 'no_better_release',
+        item: present(item),
+      };
+    }
+
+    const quality = qualityLabel(selected.release);
+    const updated =
+      library.update(itemId, {
+        upgradeState: 'searching',
+        upgradeTitle: selected.title,
+        upgradeInfoHash: selected.infoHash,
+        upgradeMagnetUrl: selected.magnetUrl,
+        upgradeQuality: quality,
+        upgradeDownloadPath: null,
+      }) ?? item;
+    events?.add(
+      itemId,
+      'download',
+      `Better version found: ${selected.title} (${quality})`,
+    );
+
+    // Fire-and-forget, exactly like a first download: adding the torrent and
+    // reading its file list takes seconds and the response must not wait.
+    void downloads.startUpgrade(itemId).catch((error) => {
+      console.error(`upgrade start failed for item ${itemId}`, error);
+    });
+
+    return {
+      upgraded: true,
+      item: present(updated),
+      selected: candidateDto(selected),
+    };
+  }));
 
   /** The activity log of one item (T17), oldest → newest. */
   app.get('/:itemId/events', async (req, reply) => {
@@ -327,11 +594,36 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     };
   });
 
-  /** T15: manual delete — media + subtitles + torrent + the item row. */
+  /** T15 + S7: remove the item, choosing what is deleted and what is kept. */
   app.delete('/:itemId', async (req, reply) => {
     const { itemId } = parse(ItemParams, req.params);
     if (!removal) return reply.status(503).send({ error: 'unavailable' });
-    await removal.remove(itemId);
-    return reply.status(204).send();
+    const selection = parse(RemoveBody, req.body ?? {});
+    const result = await removal.remove(itemId, selection);
+    if (!result.archived) {
+      // The row is gone: nothing left to read back (T15 behaviour).
+      return reply.status(204).send();
+    }
+    const kept = result.keptTrackIds.length;
+    events?.add(
+      itemId,
+      'request',
+      result.deletedVideo
+        ? `Removed from the library — video deleted, ${kept} subtitle track(s) kept`
+        : `Removed from the library — ${kept} subtitle track(s) kept`,
+    );
+    const item = library.get(itemId);
+    return { item: item ? present(item) : null, removal: result };
+  });
+
+  /**
+   * S7: what the remove dialog can offer — the video size and the subtitle
+   * tracks split into the two groups the user chooses between. Paths never
+   * leave the backend.
+   */
+  app.get('/:itemId/removal', async (req, reply) => {
+    const { itemId } = parse(ItemParams, req.params);
+    if (!removal) return reply.status(503).send({ error: 'unavailable' });
+    return { preview: removal.preview(itemId) };
   });
 };

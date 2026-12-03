@@ -3,22 +3,37 @@ import {
   api,
   type Availability,
   type LibraryItem,
-  type Movie,
+  type MovieDetails,
 } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
   canRetrySubtitles,
   findLibraryItem,
   errorLabel,
-  mediaStateLabel,
+  mediaBadge,
   readyLibraryItem,
-  subtitleStateLabel,
+  subtitleBadge,
+  upgradeLabel,
 } from '../lib/library';
+import {
+  formatRuntime,
+  movieDirectorHref,
+  originalTitleLine,
+} from '../lib/movie-details';
+import { isWatched } from '../lib/watched';
 import { watchHref } from '../lib/routes';
-import { navigate } from '../lib/use-route';
+import { goBack, navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
+import { DownloadProgressBar } from '../components/DownloadProgress';
+import { LibraryToggle } from '../components/LibraryToggle';
+import { MainCast } from '../components/MainCast';
+import { StatePill } from '../components/StatePill';
+import { RemoveDialog } from '../components/RemoveDialog';
+import { Synopsis } from '../components/Synopsis';
+import { WatchedPill } from '../components/WatchedPill';
+import { WatchedToggle } from '../components/WatchedToggle';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
 
@@ -30,6 +45,13 @@ type RequestState =
 
 type RetryState =
   { state: 'idle' } | { state: 'busy' } | { state: 'failed'; error: unknown };
+
+/** S8: what the last "look for a better version" click answered. */
+type UpgradeState =
+  | { state: 'idle' }
+  | { state: 'busy' }
+  | { state: 'none' }
+  | { state: 'failed'; error: unknown };
 
 interface AvailabilityHint {
   text: string;
@@ -56,7 +78,7 @@ function availabilityHint(state: AsyncState<Availability>): AvailabilityHint {
 }
 
 interface MovieDetailProps {
-  movie: Movie;
+  movie: MovieDetails;
   /** The library entry for this movie, whatever its state. */
   tracked: LibraryItem | null;
   /** The same entry only when it can be watched now. */
@@ -64,11 +86,21 @@ interface MovieDetailProps {
   availability: AsyncState<Availability>;
   request: RequestState;
   retry: RetryState;
+  upgrade: UpgradeState;
   /** "Search subtitles again" is offered only for none/failed subtitles. */
   retryable: boolean;
+  /** S6: the movie is in the library (either shape of the toggle). */
+  inLibrary: boolean;
+  adding: boolean;
+  /** S19: the movie is marked watched. */
+  watched: boolean;
+  /** The watched mark is being written. */
+  watching: boolean;
   onDownload: () => void;
+  onUpgrade: () => void;
   onRetrySubtitles: () => void;
-  onOpenLibrary: () => void;
+  onToggleLibrary: () => void;
+  onToggleWatched: () => void;
 }
 
 function MovieDetail({
@@ -78,19 +110,34 @@ function MovieDetail({
   availability,
   request,
   retry,
+  upgrade,
   retryable,
+  inLibrary,
+  adding,
+  watched,
+  watching,
   onDownload,
+  onUpgrade,
   onRetrySubtitles,
-  onOpenLibrary,
+  onToggleLibrary,
+  onToggleWatched,
 }: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
   const genres =
     movie.genres.length > 0
       ? movie.genres.map((genre) => genre.name).join(', ')
       : '—';
+  // S10: only a genuinely different original title gets its own line.
+  const originalTitle = originalTitleLine(movie.title, movie.originalTitle);
+  // S11: `null` when TMDB has no runtime, so the fact is simply not there.
+  const runtime = formatRuntime(movie.runtime);
+  const directors = movie.directors ?? [];
   const hint = availabilityHint(availability);
   const busy = request.state === 'busy';
   const retrying = retry.state === 'busy';
+  // S8: a better version runs next to the playable file, never instead of it.
+  const upgrading = upgradeLabel(tracked?.upgrade);
+  const upgradeBusy = upgrade.state === 'busy' || Boolean(tracked?.upgrade);
 
   return (
     <article className="detail">
@@ -100,14 +147,22 @@ function MovieDetail({
         ) : (
           <span className="card__placeholder">No poster</span>
         )}
+        {watched && <WatchedPill className="detail__watched" />}
       </div>
       <div className="detail__info">
         <h1 className="detail__title">{movie.title}</h1>
+        {originalTitle && <p className="detail__original">{originalTitle}</p>}
         <dl className="facts">
           <div className="facts__item">
             <dt>Year</dt>
             <dd>{movie.year ?? '—'}</dd>
           </div>
+          {runtime && (
+            <div className="facts__item">
+              <dt>Runtime</dt>
+              <dd>{runtime}</dd>
+            </div>
+          )}
           <div className="facts__item">
             <dt>Release date</dt>
             <dd>{movie.releaseDate ?? '—'}</dd>
@@ -120,23 +175,65 @@ function MovieDetail({
             <dt>Original language</dt>
             <dd>{movie.originalLanguage || '—'}</dd>
           </div>
+          {tracked?.selectedQuality && (
+            <div className="facts__item">
+              <dt>Quality</dt>
+              <dd>{tracked.selectedQuality}</dd>
+            </div>
+          )}
           <div className="facts__item facts__item--wide">
             <dt>Genres</dt>
             <dd>{genres}</dd>
           </div>
         </dl>
-        <p className="detail__overview">
-          {movie.overview || 'No overview available.'}
-        </p>
+        {directors.length > 0 && (
+          <p className="detail__credit">
+            {directors.length > 1 ? 'Directors' : 'Director'}:{' '}
+            {directors.map((person, index) => (
+              <span key={person.id}>
+                {index > 0 && ', '}
+                <button
+                  type="button"
+                  className="linkbtn"
+                  onClick={() => navigate(movieDirectorHref(person))}
+                >
+                  {person.name}
+                </button>
+              </span>
+            ))}
+          </p>
+        )}
+        <Synopsis text={movie.overview || 'No overview available.'} />
 
         <p className={`hint ${hint.tone}`} role="status">
           {hint.text}
         </p>
         {tracked && (
+          <div className="detail__tracked" role="status">
+            <div className="badges">
+              <StatePill badge={mediaBadge(tracked.mediaState)} />
+              <StatePill badge={subtitleBadge(tracked.subtitleState)} />
+            </div>
+            {tracked.error && (
+              <p className="hint hint--muted">{errorLabel(tracked.error)}</p>
+            )}
+            {tracked.progress && (
+              <DownloadProgressBar progress={tracked.progress} />
+            )}
+            {upgrading && (
+              <>
+                <p className="hint hint--muted">{upgrading}</p>
+                {tracked.upgrade?.progress && (
+                  <DownloadProgressBar progress={tracked.upgrade.progress} />
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {upgrade.state === 'none' && (
           <p className="hint hint--muted" role="status">
-            In library — {mediaStateLabel(tracked.mediaState)}
-            {tracked.error ? ` — ${errorLabel(tracked.error)}` : ''} ·{' '}
-            {subtitleStateLabel(tracked.subtitleState)}
+            No better version found — the file you have is the best release the
+            indexers know right now.
           </p>
         )}
 
@@ -150,15 +247,43 @@ function MovieDetail({
               ▶ Play
             </button>
           )}
-          <button
-            type="button"
-            className={`btn btn--xl ${playable ? 'btn--ghost' : 'btn--primary'}`}
-            disabled={busy}
-            onClick={onDownload}
-            title="Search indexers and start the download"
-          >
-            {busy ? 'Requesting…' : playable ? 'Download again' : 'Download'}
-          </button>
+          <LibraryToggle
+            variant="button"
+            inLibrary={inLibrary}
+            title={movie.title}
+            onToggle={onToggleLibrary}
+            busy={adding}
+          />
+          <WatchedToggle
+            watched={watched}
+            title={movie.title}
+            onToggle={onToggleWatched}
+            busy={watching}
+          />
+          {playable ? (
+            // S8: "Download again" is gone. On a playable movie the useful
+            // action is finding a strictly better release and swapping the
+            // file, keeping what the user already watched working meanwhile.
+            <button
+              type="button"
+              className="btn btn--ghost btn--xl"
+              disabled={upgradeBusy}
+              onClick={onUpgrade}
+              title="Search indexers for a better release of this movie"
+            >
+              {upgrading ? upgrading : 'Look for a better version'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--xl btn--primary"
+              disabled={busy}
+              onClick={onDownload}
+              title="Search indexers and start the download"
+            >
+              {busy ? 'Requesting…' : 'Download'}
+            </button>
+          )}
           {retryable && (
             <button
               type="button"
@@ -170,39 +295,21 @@ function MovieDetail({
               {retrying ? 'Searching…' : 'Search subtitles again'}
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn--ghost"
-            onClick={() => window.history.back()}
-          >
-            Back
+          <button type="button" className="btn btn--ghost" onClick={goBack}>
+            ‹ Back
           </button>
         </div>
 
-        {request.state === 'done' && (
-          <div className="detail__request" role="status">
-            <p className="hint hint--muted">
-              Added to the library — {mediaStateLabel(request.item.mediaState)}.
-              Progress shows up in the Library.
-            </p>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={onOpenLibrary}
-            >
-              Open Library
-            </button>
-          </div>
-        )}
         {request.state === 'failed' && <ErrorNotice error={request.error} />}
         {retry.state === 'failed' && <ErrorNotice error={retry.error} />}
+        {upgrade.state === 'failed' && <ErrorNotice error={upgrade.error} />}
       </div>
     </article>
   );
 }
 
 export function DetailScreen({ tmdbId }: { tmdbId: number }) {
-  const movieState = useAsync<Movie>(
+  const movieState = useAsync<MovieDetails>(
     () => api.movie(tmdbId),
     `movie:${tmdbId}`,
   );
@@ -213,7 +320,11 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   // Bumping the version re-runs the library request, which is how the screen
   // picks up the subtitle state the retry just changed.
   const [libraryVersion, setLibraryVersion] = useState(0);
-  const live = useLiveVersion(['item.changed', 'item.subtitles']);
+  const live = useLiveVersion([
+    'item.changed',
+    'item.subtitles',
+    'item.progress',
+  ]);
   const libraryState = useAsync<LibraryItem[]>(
     () => api.libraryItems().then((library) => library.items),
     `library:items:${libraryVersion}`,
@@ -221,6 +332,21 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   );
   const [request, setRequest] = useState<RequestState>({ state: 'idle' });
   const [retry, setRetry] = useState<RetryState>({ state: 'idle' });
+  const [upgrade, setUpgrade] = useState<UpgradeState>({ state: 'idle' });
+  const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [libraryError, setLibraryError] = useState<unknown>(null);
+  // S19: the watched mark is its own list (it also exists for movies that are
+  // not in the library), so it has its own refresh counter.
+  const [watchedVersion, setWatchedVersion] = useState(0);
+  const [watching, setWatching] = useState(false);
+  const watchedState = useAsync<number[]>(
+    () => api.watchedIds().then((ids) => ids.tmdbIds),
+    `library:watched:${watchedVersion}`,
+    live,
+  );
+  const watchedIds = watchedState.status === 'ready' ? watchedState.data : [];
+  const watched = isWatched(watchedIds, tmdbId);
 
   const download = () => {
     if (request.state === 'busy') return;
@@ -236,6 +362,39 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const tracked = findLibraryItem(libraryItems, tmdbId);
   const playable = readyLibraryItem(libraryItems, tmdbId);
 
+  /**
+   * S8: search for a strictly better release. The current file keeps playing
+   * while it downloads; `no_better_release` is a normal answer, not an error.
+   */
+  const requestUpgrade = () => {
+    if (!tracked || upgrade.state === 'busy') return;
+    setUpgrade({ state: 'busy' });
+    api.upgradeItem(tracked.id).then(
+      (answer) => {
+        setUpgrade(answer.upgraded ? { state: 'idle' } : { state: 'none' });
+        setLibraryVersion((version) => version + 1);
+      },
+      (error: unknown) => setUpgrade({ state: 'failed', error }),
+    );
+  };
+
+  /** S19: toggle the local watched mark. */
+  const toggleWatched = () => {
+    if (watching) return;
+    setWatching(true);
+    const write = watched ? api.unmarkWatched(tmdbId) : api.markWatched(tmdbId);
+    write.then(
+      () => {
+        setWatching(false);
+        setWatchedVersion((version) => version + 1);
+      },
+      (error: unknown) => {
+        setWatching(false);
+        setLibraryError(error);
+      },
+    );
+  };
+
   const retrySubtitles = () => {
     if (!tracked || retry.state === 'busy') return;
     setRetry({ state: 'busy' });
@@ -248,38 +407,77 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
     );
   };
 
+  /**
+   * S6: add the movie to the library without downloading it. When it is
+   * already there, the same toggle asks what to delete (S7).
+   */
+  const toggleLibrary = () => {
+    if (tracked) {
+      setRemovalTarget(tracked);
+      return;
+    }
+    if (adding) return;
+    setAdding(true);
+    setLibraryError(null);
+    api.addToLibrary(tmdbId).then(
+      () => {
+        setAdding(false);
+        setLibraryVersion((version) => version + 1);
+      },
+      (error: unknown) => {
+        setAdding(false);
+        setLibraryError(error);
+      },
+    );
+  };
+
   return (
     <div className="page">
-      <button
-        type="button"
-        className="btn btn--ghost detail__back"
-        onClick={() => navigate('/browse')}
-      >
-        ‹ Browse
-      </button>
-
       {movieState.status === 'loading' && <LoadingNotice />}
       {movieState.status === 'error' && (
         <ErrorNotice error={movieState.error} />
       )}
       {movieState.status === 'ready' && (
-        <MovieDetail
-          movie={movieState.data}
-          tracked={tracked}
-          playable={playable}
-          availability={availabilityState}
-          request={request}
-          retry={retry}
-          retryable={canRetrySubtitles(tracked)}
-          onDownload={download}
-          onRetrySubtitles={retrySubtitles}
-          onOpenLibrary={() => navigate('/library')}
-        />
+        <>
+          <MovieDetail
+            movie={movieState.data}
+            tracked={tracked}
+            playable={playable}
+            availability={availabilityState}
+            request={request}
+            retry={retry}
+            upgrade={upgrade}
+            retryable={canRetrySubtitles(tracked)}
+            inLibrary={tracked !== null}
+            adding={adding}
+            watched={watched}
+            watching={watching}
+            onDownload={download}
+            onUpgrade={requestUpgrade}
+            onRetrySubtitles={retrySubtitles}
+            onToggleLibrary={toggleLibrary}
+            onToggleWatched={toggleWatched}
+          />
+          <MainCast cast={movieState.data.cast} />
+        </>
       )}
+
+      {libraryError !== null && <ErrorNotice error={libraryError} />}
 
       {tracked && (
         // T17: the per-item activity log, only once the movie is tracked.
         <ActivityLog item={tracked} />
+      )}
+
+      {removalTarget !== null && (
+        <RemoveDialog
+          item={removalTarget}
+          onCancel={() => setRemovalTarget(null)}
+          onRemoved={() => {
+            setRemovalTarget(null);
+            setLibraryVersion((version) => version + 1);
+          }}
+        />
       )}
 
       <TmdbAttribution />

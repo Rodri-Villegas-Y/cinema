@@ -21,10 +21,41 @@ networks entirely — use at your own risk.
 ## Features
 
 **Browse**
-- Catalog from TMDB: new digital releases, trending, genres, origin country
-  (e.g. *Korea → Thriller*) and search.
+- Catalog from TMDB: new digital releases, trending, and a filter panel with
+  genre, origin country, year range, one actor/actress and one director, plus
+  a title search.
+- Filters **and the page** travel in the URL (`/browse?…`), so opening a movie
+  and pressing the browser's Back returns to exactly the same filtered page.
+  Active filters show as removable chips with a *Clear all* action.
+- Every card has a **+ / ✓ library toggle** (`Add <title> to library` /
+  `Remove <title> from library`) that only touches library membership — no
+  download — and an **In library** pill on the movies that are in it. Movies
+  already in the library open the remove dialog instead of adding.
+- Movies you have already seen carry an **eye pill (`Watched`)** on the
+  poster. The mark is stored by Cinema itself (there is no TMDB account), so
+  it also works for a movie that was never downloaded. See *Watched* below.
 - Pointer-first UI built for TV remotes that move a cursor (no key events
   needed): large hit targets, edge-scrolling rows, on-screen keyboard.
+
+**Detail** (`/movie/{id}`)
+- Title with the original title underneath when TMDB has a different one,
+  runtime (`2 h 12 min`), year, release date, rating and genres.
+- Collapsed synopsis: three lines with a *Show more* / *Show less* toggle, and
+  no toggle at all when the text already fits.
+- **Main cast** — the top billed people, each one opening Browse filtered by
+  that actor/actress; the director(s) link to Browse filtered by director.
+- The same **+ / ✓ library toggle** as the Browse cards, so a movie can join
+  the library without being downloaded.
+- **Mark as watched / Watched** toggles the local watched mark (also shown as
+  an eye pill over the poster).
+- For a movie you can already play, **Look for a better version** replaces the
+  old "Download again" (which did nothing on a playable movie): it searches
+  the indexers for a release that is strictly better than the file you have —
+  higher resolution first, then the quality profile's own source/codec order —
+  and downloads it **while the current file keeps playing**. The new file
+  replaces the old one only once it is fully imported, the subtitle tracks are
+  kept (the subtitle job re-validates them against the new timing) and the old
+  torrent is removed after the swap. "No better release" changes nothing.
 
 **Download**
 - Availability is checked **per movie, on demand** through Prowlarr (never for
@@ -40,11 +71,37 @@ networks entirely — use at your own risk.
 - **Minimum free space guard**: new downloads are refused when the disk is
   nearly full.
 
+**Library** (`/library`)
+- A movie can be **in the library without being downloaded**: adding it from
+  Browse or Detail creates the item, the card shows a `Not downloaded` pill
+  and a **Download** action that starts the normal request/download flow.
+- Each card shows the movie's **poster** (stored from TMDB when the movie is
+  requested) with a placeholder when there is none.
+- The media and subtitle states are **separate pills** (`Ready` +
+  `Subtitles ready`, `Download stalled` + `Subtitles queued`…), each one with
+  an icon and a label, never colour alone.
+- A downloading movie shows a **progress bar** with percent, downloaded/total
+  size and the estimated time left; the data is readable over REST
+  (`GET /api/library/items`), so it works without the WebSocket channel.
+- A better version on its way shows the same bar with **Upgrading to 1080p…**
+  while the current file stays playable, and the poster keeps its eye pill when
+  the movie is marked watched.
+- Library cards are **compact** (poster, title, year, the two pills and
+  Play/Download); the release quality and removal live on the movie's detail
+  screen, where the `In library` toggle opens the remove dialog.
+- **Remove asks what to delete**: the video file (with its size), the
+  downloaded subtitles and the AI/transcribed subtitles — the last group is
+  **kept by default** because it cost GPU time. The dialog shows a live
+  summary of what goes and what stays. Selecting everything is a full delete;
+  otherwise the movie leaves the library and the files you kept stay on disk,
+  ready to be reused when you add the movie again.
+
 **Watch**
 - Browser-compatible files (MP4 H.264/AAC…) are **played directly** with HTTP
   Range — instant seeking, no transcoding. Anything else goes through
   Jellyfin as HLS (remux, or transcode only when the codec is unsupported).
 - Player with auto-hiding controls, seek bar, ±10/30 s, volume, fullscreen.
+  *Back* returns to the movie's detail page.
 
 **Subtitles** — the differentiator. For every movie, in order, stopping as
 soon as the wanted language is covered:
@@ -64,14 +121,43 @@ Subtitles are drawn **over the picture**, can be shifted ±0.5 s per track
 (with Reset), and never block playback: a movie is watchable as soon as the
 file is ready.
 
+**Watched**
+- Mark a movie as watched from its Detail page (**Mark as watched** /
+  **Watched**, `aria-pressed`); its poster then shows an **eye pill** on
+  Browse, Library and Detail.
+- Stored **locally**, keyed by the TMDB movie: no TMDB account or session is
+  involved, and the mark survives the movie leaving the library.
+
 **Operate**
 - **Activity log** per movie (collapsed by default): requested, release
   picked, metadata, download progress, import, every subtitle step — so you
   can tell "stuck" from "working".
 - **Settings**: disk usage, minimum free space, default quality profile,
-  subtitle languages, hardware tier (GPU/CPU) display and override.
+  subtitle languages, hardware tier (GPU/CPU) display and override, and the
+  **Appearance** theme picker.
 - **Delete** a movie (media + subtitles + torrent) from the library.
 - Pages refresh by themselves while things change (no F5).
+
+### Themes
+
+Three looks ship today — **Classic** (the default), **Biomech** and
+**Videoclub** — chosen in *Settings → Appearance*; the choice is server-wide,
+so the TV picks it up on its next refresh.
+
+- Each card previews its theme's artwork and description; picking one applies
+  it immediately and saves it (`PUT /api/settings { uiTheme }`).
+- The choice is mirrored in the browser's `localStorage` and applied before
+  the app renders, so a reload (or the login screen) shows the last theme
+  instead of flashing the default — TV browsers cache aggressively.
+- Backgrounds are the real artwork, fixed behind the UI with a dark scrim, so
+  panels, badges and buttons stay readable over them.
+- **Adding a theme** is two edits and one image: an entry in
+  `THEMES` (`web/src/lib/themes.ts`), a `[data-theme='<id>']` block in
+  `web/src/themes.css` (tokens + component rules), and optionally
+  `web/src/assets/themes/<id>.jpg` imported from that block. The Settings
+  cards, the startup apply and the theme ids in the backend
+  (`UI_THEMES` in `backend/src/settings.ts`) are the only places to touch; see
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#themes-s1-t10).
 
 ## How it works
 
@@ -157,12 +243,14 @@ backend/        Node 22 + TypeScript + Fastify + better-sqlite3
                   torrent · downloads · safety · retention (qBittorrent)
                   imports · jellyfin · playback (library & streaming)
                   subtitles · subtitle-jobs (WebVTT + worker job queue)
-                  settings · storage · capabilities · removal · events
+                  watched (local S19 marks)
+                  settings · storage · capabilities · removal · events · upgrade
                   routes/ (HTTP API) · db.ts (migrations)
   test/           vitest
 web/            React + Vite + TypeScript SPA, served by the backend
   src/screens/    Dashboard · Browse · Detail · Library · Player · Settings · Login
   src/lib/        API client, routing, player/subtitle helpers, live refresh
+                  watched/upgrade presentation rules
   test/           vitest (pure helpers)
 worker/         Python 3.12 subtitle pipeline (own Docker image)
   cinema_worker/  pipeline · sidecar · opensubtitles · sync · translation/ ·

@@ -125,6 +125,8 @@ const imports = createImports({
   library,
   libraryDir,
   events,
+  // S8: the swap removes the torrent of the version it replaced.
+  torrent,
   // Without an API key Jellyfin stays unmanaged: the media library still
   // exists, Jellyfin just finds the files on its own next scan.
   jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
@@ -171,10 +173,12 @@ const app = buildApp({
 
 // The pollers are started here, never inside `buildApp`, so tests stay quiet.
 let stopPolling: (() => void) | null = null;
+let stopUpgradePolling: (() => void) | null = null;
 let stopImportPolling: (() => void) | null = null;
 let stopRetentionPolling: (() => void) | null = null;
 app.addHook('onClose', async () => {
   stopPolling?.();
+  stopUpgradePolling?.();
   stopImportPolling?.();
   stopRetentionPolling?.();
 });
@@ -227,6 +231,15 @@ app
       config.DOWNLOAD_POLL_MS,
       (error) => {
         console.error('download poll failed:', error);
+      },
+    );
+    // S8: the better-version download is polled next to the media one; the
+    // item is playable the whole time, so both loops can run side by side.
+    stopUpgradePolling = startPoller(
+      () => downloads.pollUpgrades(),
+      config.DOWNLOAD_POLL_MS,
+      (error) => {
+        console.error('upgrade poll failed:', error);
       },
     );
     stopImportPolling = startPoller(

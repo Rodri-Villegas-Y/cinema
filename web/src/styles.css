@@ -385,6 +385,8 @@ button {
   font-size: 0.9rem;
   font-weight: 600;
   line-height: 1.25;
+  /* Always two lines tall, so a short title does not make a shorter card. */
+  min-height: 2.5em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -520,6 +522,9 @@ button {
 }
 
 .dropdown__option {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
   width: 100%;
   padding: 0.6rem 0.8rem;
   border-radius: 8px;
@@ -535,6 +540,105 @@ button {
 .dropdown__option--active {
   color: #fff;
   background: rgba(229, 9, 20, 0.28);
+}
+
+.dropdown__hint {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* --- browse: year range, people pickers, active filters (T2) ----------- */
+
+.range {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.field__input--year {
+  width: 4.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.range__dash {
+  color: var(--muted);
+}
+
+.picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 12rem;
+}
+
+.picker__value {
+  display: flex;
+  align-items: center;
+  min-height: 2.6rem;
+}
+
+.picker__note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0 0.9rem;
+}
+
+.fchip {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  padding: 0.25rem 0.35rem 0.25rem 0.8rem;
+  color: var(--text);
+  font-size: 0.85rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.fchip--inline {
+  padding-right: 0.35rem;
+}
+
+.fchip__remove {
+  min-width: 1.6rem;
+  min-height: 1.6rem;
+  padding: 0;
+  color: var(--muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+}
+
+.fchip__remove:hover,
+.fchip__remove:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.linkbtn {
+  padding: 0.25rem 0.4rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+}
+
+.linkbtn:hover,
+.linkbtn:focus-visible {
+  color: var(--text);
 }
 
 .results__count {
@@ -563,10 +667,6 @@ button {
 }
 
 /* --- detail ------------------------------------------------------------ */
-
-.detail__back {
-  margin-bottom: 0.8rem;
-}
 
 .detail {
   display: flex;
@@ -597,10 +697,23 @@ button {
   min-width: 0;
 }
 
+.detail__tracked .badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
 .detail__title {
   margin: 0 0 0.7rem;
   font-size: 2rem;
   line-height: 1.15;
+}
+
+/* S10: the original title, one muted line under the title. */
+.detail__original {
+  margin: -0.4rem 0 0.9rem;
+  color: var(--muted);
+  font-size: 0.95rem;
 }
 
 .facts {
@@ -635,10 +748,123 @@ button {
   color: #dcdce6;
 }
 
+/* S15: collapsed to three lines; the ellipse is the browser's line clamp. */
+.detail__overview--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.detail__synopsis {
+  margin: 0 0 1.3rem;
+}
+
+.detail__synopsis .detail__overview {
+  margin-bottom: 0;
+}
+
+/* S14: the director credit, its names opening Browse filtered by person. */
+.detail__credit {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 1rem;
+}
+
+.detail__credit .linkbtn {
+  padding: 0.1rem 0.2rem;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* --- main cast (S14) --------------------------------------------------- */
+
+.cast {
+  margin-top: 1.8rem;
+}
+
+.cast__heading {
+  margin: 0 0 0.8rem;
+  font-size: 1.2rem;
+}
+
+.cast__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: 0.8rem;
+}
+
+.cast__person {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.7rem 0.5rem;
+  color: var(--text);
+  font: inherit;
+  text-align: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+}
+
+.cast__person:hover,
+.cast__person:focus-visible {
+  background: var(--bg-hover);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.cast__avatar {
+  display: grid;
+  place-items: center;
+  width: 5rem;
+  height: 5rem;
+  overflow: hidden;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.cast__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cast__initials {
+  color: var(--muted);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.cast__name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.cast__role {
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
 .detail__actions {
   display: flex;
-  gap: 0.8rem;
+  flex-wrap: wrap;
+  gap: 0.6rem;
   align-items: center;
+  margin-top: 1.2rem;
+}
+
+/* The detail actions use the regular button size, not the TV-hero one. */
+.detail__actions .btn--xl,
+.detail__actions .libtoggle--wide {
+  min-height: 2.6rem;
+  padding: 0.55rem 1.25rem;
+  font-size: 1rem;
 }
 
 /* --- login ------------------------------------------------------------- */
@@ -771,7 +997,9 @@ button {
 /* --- badges and hints -------------------------------------------------- */
 
 .badge {
-  display: inline-block;
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
   padding: 0.2rem 0.65rem;
   color: var(--muted);
   font-size: 0.8rem;
@@ -780,6 +1008,16 @@ button {
   background: #1a1a25;
   border: 1px solid var(--line);
   border-radius: 999px;
+}
+
+/* The icon keeps a pill readable without relying on its colour (S3). */
+.badge__icon {
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.badge--muted {
+  color: var(--muted);
 }
 
 .badge--ready {
@@ -837,7 +1075,7 @@ button {
 
 .libgrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: 0.9rem;
 }
 
@@ -845,11 +1083,43 @@ button {
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  padding: 0.9rem 1rem 1rem;
+  padding: 0.7rem 0.8rem 0.9rem;
   background: var(--bg-soft);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+}
+
+/* S5: the poster is the card's hero, a big click target like a Browse card. */
+.libcard__poster {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #0a0a11;
+}
+
+.libcard__poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.libcard__poster:hover,
+.libcard__poster:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.libcard__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  flex: 1;
 }
 
 .libcard__title {
@@ -893,17 +1163,49 @@ button {
   margin-top: auto;
 }
 
-.libcard__quality {
-  color: var(--muted);
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .libcard__hint {
   color: var(--muted);
   font-size: 0.8rem;
   text-align: right;
+}
+
+/* --- download progress (S2) -------------------------------------------- */
+
+.prog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.prog__bar {
+  position: relative;
+  height: 0.6rem;
+  overflow: hidden;
+  background: #0a0a11;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.prog__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent, #7c5cff);
+  transition: width 0.3s ease;
+}
+
+.prog__meta {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.detail__tracked {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 28rem;
 }
 
 /* --- player ------------------------------------------------------------ */
@@ -1496,21 +1798,6 @@ button {
   transition: width 0.3s ease;
 }
 
-.libcard__delete {
-  align-self: flex-start;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  border-radius: 10px;
-  padding: 0.45rem 0.8rem;
-  font-size: 0.85rem;
-}
-
-.libcard__delete--confirm {
-  color: #ff5c5c;
-  border-color: #ff5c5c;
-}
-
 /* --- Activity log (T17) -------------------------------------------------- */
 .activity {
   display: flex;
@@ -1597,4 +1884,253 @@ button {
 
 .activity__message {
   word-break: break-word;
+}
+
+/* --- library membership toggle and "In library" pill (S6) --------------- */
+
+.libtoggle {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/*
+ * The card toggle sits on the poster's top-right corner, like the approved
+ * `design/cinema-themes/03-browse.html` artboard.
+ */
+.card {
+  position: relative;
+  /* Fill the row/grid cell: every card in a row ends at the same height. */
+  height: 100%;
+}
+
+.libtoggle.card__toggle {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 2;
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 1.1rem;
+  line-height: 1;
+  color: #fff;
+  background: rgba(8, 8, 12, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+}
+
+.libtoggle.card__toggle:hover:not(:disabled),
+.libtoggle.card__toggle:focus-visible:not(:disabled) {
+  background: rgba(40, 41, 58, 0.95);
+}
+
+.libtoggle[aria-pressed='true'] {
+  color: #c9f7d4;
+  background: rgba(38, 160, 85, 0.92);
+  border-color: #c9f7d4;
+}
+
+.libtoggle[aria-pressed='true']:hover:not(:disabled),
+.libtoggle[aria-pressed='true']:focus-visible:not(:disabled) {
+  background: rgba(46, 190, 100, 0.95);
+}
+
+.libtoggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.libtoggle--wide {
+  min-height: 3.4rem;
+  padding: 0.7rem 2rem;
+  font-size: 1.1rem;
+  border-radius: 999px;
+}
+
+.card__open {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  text-align: left;
+}
+
+.card--library .card__poster {
+  box-shadow:
+    0 0 0 2px rgba(38, 160, 85, 0.55),
+    var(--shadow);
+}
+
+/* --- remove dialog (S7) ------------------------------------------------- */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(4, 4, 8, 0.78);
+}
+
+.dialog {
+  width: min(40rem, 100%);
+  max-height: 100%;
+  padding: 1.4rem 1.6rem;
+  overflow-y: auto;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 4px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.8);
+}
+
+.dialog__title {
+  margin: 0 0 0.4rem;
+  font-size: 1.35rem;
+  line-height: 1.2;
+}
+
+.dialog__text {
+  margin: 0 0 1rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.dialog__actions {
+  display: flex;
+  gap: 0.6rem;
+  justify-content: flex-end;
+  margin-top: 1.1rem;
+}
+
+.rmopts {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rmopt {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.6rem 0.8rem;
+  cursor: pointer;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/* A kept group is the deliberate choice: it reads differently. */
+.rmopt--keep {
+  background: rgba(140, 110, 220, 0.1);
+  border-color: rgba(160, 130, 240, 0.55);
+}
+
+.rmopt input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--accent);
+}
+
+.rmopt__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.rmopt__label {
+  font-weight: 700;
+}
+
+.rmopt__detail {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+.rmopt__meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.rmsummary {
+  margin: 0.9rem 0 0;
+  padding: 0.6rem 0.8rem;
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  background: rgba(0, 0, 0, 0.3);
+  border-radius: 10px;
+}
+
+/* --- watched (S19) ------------------------------------------------------ */
+
+/* The eye pill of a poster: an icon plus a word, so the mark never depends on
+   colour or on recognising the glyph alone (S3, S19). */
+.watched {
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  color: #cfe4ff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(70, 110, 255, 0.32);
+  border: 1px solid rgba(70, 110, 255, 0.65);
+  border-radius: 999px;
+}
+
+.watched__icon {
+  font-size: 0.85em;
+  line-height: 1;
+}
+
+.card__poster,
+.libcard__poster,
+.detail__art {
+  position: relative;
+}
+
+/* Top-right corner, over the artwork (design/cinema-themes/04-detail.html). */
+.card__watched,
+.libcard__watched,
+.detail__watched {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  z-index: 1;
+}
+
+/* The Detail toggle carries the state in aria-pressed, never in colour only. */
+.btn--watched[aria-pressed='true'] {
+  color: #cfe4ff;
+  background: rgba(70, 110, 255, 0.28);
+  border-color: rgba(70, 110, 255, 0.6);
+}
+
+/* --- better version (S8) ------------------------------------------------ */
+
+.libcard__upgrade {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.45rem 0.55rem;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+.libcard__upgrade .libcard__hint {
+  text-align: left;
 }

@@ -6,6 +6,14 @@ import {
   type UpdateSettings,
 } from '../lib/api';
 import { describeError, ErrorNotice, LoadingNotice } from '../components/Status';
+import { ThemeCards } from '../components/ThemeCards';
+import {
+  DEFAULT_THEME,
+  activateTheme,
+  resolveTheme,
+  themeStorage,
+  type ThemeId,
+} from '../lib/themes';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 GB';
@@ -18,8 +26,8 @@ const LANGUAGE_CODE = /^[a-z]{2,3}$/;
 
 /**
  * Settings — storage (disk usage + the minimum-free-space guard), the default
- * quality profile, subtitle languages and the capability tier. Pointer-first:
- * plain inputs and buttons, no keyboard dependency.
+ * quality profile, subtitle languages, the capability tier and the UI theme
+ * (T10, S1). Pointer-first: plain inputs and buttons, no keyboard dependency.
  */
 export function SettingsScreen() {
   const [loaded, setLoaded] = useState(false);
@@ -34,6 +42,11 @@ export function SettingsScreen() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  const [theme, setTheme] = useState<ThemeId>(DEFAULT_THEME);
+  const [savedTheme, setSavedTheme] = useState<ThemeId>(DEFAULT_THEME);
+  const [themeSaving, setThemeSaving] = useState(false);
+  const [themeError, setThemeError] = useState<unknown>(null);
+
   function load(): void {
     Promise.all([api.getSettings(), api.storage(), api.capabilities()])
       .then(([settings, storageInfo, caps]) => {
@@ -43,6 +56,12 @@ export function SettingsScreen() {
         setSubtitleLanguages(settings.subtitleLanguages.join(', '));
         setCapabilityTier(settings.capabilityTier);
         setMinFreeGb(String(settings.minFreeGb));
+        // The stored theme is authoritative: opening Settings reconciles the
+        // cached one with the server.
+        const storedTheme = resolveTheme(settings.uiTheme);
+        setTheme(storedTheme);
+        setSavedTheme(storedTheme);
+        activateTheme(document.documentElement, themeStorage(), storedTheme);
         setLoaded(true);
         setError(null);
       })
@@ -53,6 +72,30 @@ export function SettingsScreen() {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * A theme card is one tap: apply and cache it immediately (the whole screen
+   * restyles under the pointer), then persist it server-wide. A failed save
+   * goes back to the last saved theme, so the screen never shows a theme the
+   * server does not know about.
+   */
+  async function chooseTheme(next: ThemeId): Promise<void> {
+    if (next === theme || themeSaving) return;
+    setTheme(next);
+    setThemeError(null);
+    activateTheme(document.documentElement, themeStorage(), next);
+    setThemeSaving(true);
+    try {
+      await api.updateSettings({ uiTheme: next });
+      setSavedTheme(next);
+    } catch (err) {
+      setTheme(savedTheme);
+      activateTheme(document.documentElement, themeStorage(), savedTheme);
+      setThemeError(err);
+    } finally {
+      setThemeSaving(false);
+    }
+  }
 
   async function save(event: React.FormEvent): Promise<void> {
     event.preventDefault();
@@ -97,10 +140,38 @@ export function SettingsScreen() {
     <div className="page">
       <header className="pagehead">
         <h1 className="pagehead__title">Settings</h1>
-        <p className="pagehead__sub">Storage, subtitles and hardware.</p>
+        <p className="pagehead__sub">Appearance, storage, subtitles and hardware.</p>
       </header>
 
       <div className="settings">
+        <section className="settings__section" aria-labelledby="appearance-heading">
+          <h2 className="field__label" id="appearance-heading">
+            Appearance
+          </h2>
+          <div className="appearance">
+            <p className="appearance__hint">
+              Theme for every screen. Applies to all devices on this server; the
+              TV picks it up on its next refresh. Each theme is a set of colors,
+              fonts and a background, and more can be added later.
+            </p>
+            <ThemeCards
+              value={theme}
+              onChange={chooseTheme}
+              busy={themeSaving}
+            />
+            {themeSaving && (
+              <p className="field__static" role="status">
+                Saving theme…
+              </p>
+            )}
+            {themeError != null && (
+              <p className="field__static" role="alert">
+                {describeError(themeError)}
+              </p>
+            )}
+          </div>
+        </section>
+
         {storage && (
           <section className="settings__section">
             <span className="field__label">Disk space</span>

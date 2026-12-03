@@ -103,17 +103,161 @@ Screens:
   `with_release_type=4`, i.e. digital releases — this is what actually
   exists on indexers; theatrical "now playing" would surface mostly cams),
   trending, and the user's library.
-- **Browse** — genres, origin country (e.g. Korean thriller: TMDB
-  `with_origin_country=KR&with_genres=53`), search. **Phase 1 lists movies
-  only**; series appear in phase 1.5.
+- **Browse** — genre, origin country, year range, one actor/actress, one
+  director, or a title search; active filters are removable chips. Every
+  filter *and the page* lives in the `/browse` query string (`genreId`,
+  `originCountry`, `yearFrom`, `yearTo`, `cast`, `director`, `q`, `page`; a
+  person travels as `<tmdbId>:<name>`), so opening a movie and pressing
+  Back returns to the same filtered page instead of page 1.
+  - `GET /api/catalog/movies?genreId&originCountry&yearFrom&yearTo&castId&directorId&page`
+    → TMDB `/discover/movie` (`with_genres`, `with_origin_country`,
+    `primary_release_date.gte=YYYY-01-01` / `primary_release_date.lte=YYYY-12-31`,
+    `with_cast`, `with_crew`). Years must be 4-digit and `yearFrom <= yearTo`,
+    person ids positive integers; anything else is a `400 invalid_request`
+    without calling TMDB.
+  - `GET /api/catalog/people?q=` → TMDB `/search/person`, for the cast and
+    director typeaheads; returns `{ results: [{ id, name,
+    knownForDepartment, profilePath }] }`.
+  - Every card carries the **library toggle** (S6): `+` with the accessible
+    name `Add <title> to library` when the movie is not in the library, `✓`
+    with `Remove <title> from library` when it is (`aria-pressed` says which).
+    Adding only latches the movie into the library — it never searches or
+    downloads — and the cards of movies in the library also show the **In
+    library** pill. Removing opens the same choice dialog the Library uses
+    (S7). The toggle never sits inside the card's own button: nested buttons
+    are invalid and the TV remote would have no way to pick one.
+  - A movie marked watched (S19) carries an **eye pill** (`Watched`) on its
+    poster; the ids come from `GET /api/library/watched`, so the mark is shown
+    for movies that are not in the library too.
+
+  **Phase 1 lists movies only**; series appear in phase 1.5.
 - **Detail** — metadata + "Available to download". Availability is checked
   **only here, on demand**, never for every card in a list: indexers
-  rate-limit and ban aggressive clients.
+  rate-limit and ban aggressive clients. The screen shows the original title
+  when it differs from the displayed one, the runtime, the top billed cast
+  (10, lead first; each one opens `/browse?cast=<id>:<name>`) and the crew
+  members with job `Director` (→ `/browse?director=<id>:<name>`), plus the
+  synopsis collapsed to three lines behind a *Show more* toggle. There is no
+  "‹ Browse" button: the top menu and the browser Back already go back to the
+  filtered page (S9).
+  - The **+ / ✓ library toggle** of the Browse cards is here too (S6), so a
+    movie can join the library without being downloaded; removing it opens
+    the S7 dialog.
+  - `GET /api/catalog/movie/{tmdbId}` → TMDB `/movie/{id}` with
+    `append_to_response=credits`, so cast and directors arrive in the same
+    request. The payload is the list row plus `originalTitle`, `runtime`
+    (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
+    (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
 - **Library** — items with independent media and subtitle status, play
-  button as soon as the media is ready.
+  button as soon as the media is ready. **Membership is independent of the
+  download** (S6): a movie added from Browse or Detail is listed with a
+  `Not downloaded` pill and a *Download* action that runs the normal request
+  path; `POST /api/library/request` still adds *and* downloads, unchanged.
+  Each card shows the movie's TMDB
+  poster (S5) with a text placeholder when TMDB has none, and the two state
+  machines as **separate pills** — media (`Ready`, `Downloading`, `Download
+  stalled`, `No release found`…) and subtitles (`Subtitles ready`,
+  `Generating subtitles`…) — each with an icon, so a state is never conveyed
+  by colour alone (S3). A downloading item also shows a progress bar with
+  percent, downloaded/total size and the time left when qBittorrent knows it
+  (S2).
+  - `POST /api/library/items` `{ tmdbId }` → adds the movie to the library
+    with media state `not-downloaded` and subtitle state `none`; the poster,
+    title, year, IMDb id and original language come from the same TMDB
+    `movieDetails` the request uses. Adding a movie that is already there is
+    a no-op (no TMDB call, same item).
+  - `GET /api/library/items` → `{ items }`, each item carrying the stored
+    fields plus `posterPath` (the TMDB `poster_path`, persisted at request
+    time; items created before that column are backfilled lazily on this
+    list, best effort — a TMDB failure only leaves the placeholder) and
+    `progress: { fraction, downloadedBytes, totalBytes, etaSeconds } | null`,
+    which is only non-null while the media state is `downloading`.
+    **Archived items are never listed.** `upgrade: { state, quality,
+    progress } | null` reports the better-version run (S8); its `progress` is
+    non-null only while that run is `downloading`.
+  - Watched (S19): `GET /api/library/watched` → `{ tmdbIds }`;
+    `POST /api/library/watched { tmdbId }` → `{ tmdbId, watchedAt }`
+    (idempotent: a repeat keeps the first timestamp);
+    `DELETE /api/library/watched/:tmdbId` → `204`, also when the movie was not
+    marked. The mark is keyed by the TMDB movie, so Browse can show it for a
+    movie that was never downloaded and it survives the item leaving the
+    library.
+  - `GET /api/library/:itemId/removal` → `{ preview: { video: { sizeBytes } |
+    null, tracks: [{ id, language, source, autoGenerated, kind, sizeBytes }]
+    } }`, the data the remove dialog needs: `kind` is `downloaded` for
+    `sidecar`/`opensubtitles`/`subdl` tracks and `ai` for
+    `translated`/`generated` (or `autoGenerated`) ones. Paths never leave the
+    backend and a missing file only reports `sizeBytes: null`.
+  - `DELETE /api/library/:itemId` with an optional body
+    `{ deleteVideo, deleteDownloadedSubtitles, deleteAiSubtitles }`: absent
+    options still mean *delete everything* (the T15 behaviour, `204`), and so
+    does selecting every group or leaving nothing to keep. Any other
+    combination deletes the selected files individually — each path through
+    `resolveLibraryPath` and confined to `<LIBRARY_DIR>/media/movies/<folder>/`
+    — stops the torrent only when the video is deleted, and **archives** the
+    item: it answers `200` with the archived item, which leaves the Library
+    listing and the Dashboard counts but keeps its row, its kept files and
+    its kept subtitle tracks. Archived rows are skipped by the subtitle-job
+    claim, so no worker ever sees them. A selected track whose file has
+    vanished counts as already deleted (its row is dropped and no file is
+    touched) while a path that escapes the library or the movie folder is
+    still `400 invalid_path`; deleting every track while keeping the video
+    resets the subtitle state to `none`. A better-version run still in flight
+    is dropped here (its torrent is removed) because an archived item is never
+    polled and would never import it.
+  - **Archive representation**: `items.archived_at` (epoch ms, `NULL` for a
+    listed item) plus `subtitles.kept = 1` on every track the user chose to
+    keep. Re-adding the movie (`POST /api/library/items` or a new request)
+    clears `archived_at` on the existing row, so nothing has to be created
+    again; the claim hands the worker only the target languages that no kept
+    track already covers, and marks the item `ready` right away when the kept
+    tracks cover them all. A kept track is also never pruned by a worker
+    result that does not mention it (L25): its file is on disk on purpose.
+  - The progress snapshot is **in memory** in the download orchestrator: it
+    is ephemeral polling data, no screen reads it after the download ends,
+    and a DB write per poll tick would buy nothing. It is the same
+    measurement the `/ws` `item.progress` event carries, so the 5 s library
+    poll draws the bar even when the WebSocket channel misses events.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
   stream proxied by the backend; subtitle tracks loaded as WebVTT from the
-  backend; offset correction (±0.5 s steps) persisted per file.
+  backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
+  the library item once to resolve its TMDB id and returns to
+  `/movie/{tmdbId}` (there is no Library button, the top menu has Library).
+- **Settings** — disk usage, minimum free space, quality profile, subtitle
+  languages, capability tier, and the **Appearance** section (S1) with one
+  card per theme (label, description, live preview).
+
+### Themes (S1, T10)
+
+Three themes ship today — `classic` (the default and the original look),
+`biomech` and `videoclub` — and the design is *N themes*, not three.
+
+- **One registry**: `web/src/lib/themes.ts` lists `{ id, label, description }`
+  and owns `resolveTheme`/`themeById`/`applyTheme`. Adding an N-th theme is
+  one entry there plus one `[data-theme='<id>']` block in
+  `web/src/themes.css` (and its artwork, imported from
+  `web/src/assets/themes/` so Vite emits a hashed, immutable asset). Nothing
+  else knows the list: the Settings cards and the startup apply both read it.
+- **Where the theme lives**: `data-theme="…"` on `<html>`. `styles.css` stays
+the classic baseline (it defines the classic tokens), so the default theme
+  renders exactly as before; `themes.css` adds the tokens the themed
+  components read (`--panel`, `--input-bg`, `--card-bg`, `--font-display`…)
+  and the per-theme component rules, all keyed on the attribute.
+- **Source of truth**: the stored setting (`ui_theme`), not the browser. A
+  successful pick does `activateTheme(...)` first (instant restyle) and then
+  `PUT /api/settings { uiTheme }`; a failed save returns to the last saved
+  theme. The new value is applied on every device at its next load or refresh.
+- **No flash on reload (TV)**: `main.tsx` applies the value mirrored in
+  `localStorage` (`cinema.theme`) *before* React renders, and the login screen
+  uses it; once there is a session, `App` reads `/api/settings` and
+  reconciles. Every storage access is best-effort, so a TV that blocks
+  `localStorage` still gets the server theme.
+- **Backgrounds**: the artwork is a fixed `body::before` layer (`position:
+  fixed`, `background-size: cover`) with a dark scrim on top, never
+  `background-attachment: fixed` (unreliable on TV browsers). Panels and
+  dialogs stay opaque enough on their own, so text keeps WCAG AA contrast
+  over any artwork; motion is limited to a border transition under
+  `prefers-reduced-motion: no-preference`.
 
 ### 2. Cinema Backend (own code — Node.js)
 
@@ -126,9 +270,19 @@ The orchestrator and the **only** component the client talks to.
 - **Library database (SQLite)** — every item has **two independent state
   machines**, so subtitles never block playback:
   - media: `requested → searching → downloading → importing → ready`
-    (plus `no-torrent-found`, `stalled`, `rejected`, `failed`)
+    (plus `not-downloaded` for a movie that is only in the library, and
+    `no-torrent-found`, `stalled`, `rejected`, `failed`)
   - subtitles: `pending → searching → syncing → translating → generating →
     ready` (plus `none`, `failed`); stages are skipped when not needed.
+  - a **better-version run** (S8) is its own small state machine on the item —
+    `upgrade_state: searching → downloading → importing → NULL` — and never
+    touches the media state: the movie stays watchable while the new release
+    downloads, which is also why re-requesting a `ready` item stays a no-op.
+  - an item with `archived_at` set has left the library (S7): its row, its
+    kept tracks and the files it kept stay, but it is not listed, not
+    counted and never handed to the subtitle worker.
+  - `watched(tmdb_id, watched_at)` (S19) is a separate table keyed by the TMDB
+    movie, not by the item, so it outlives the library row.
 - **Indexer service** — Prowlarr search by TMDB/IMDb id and title; returns
   candidates with seeders, size, codecs, source group. Results are cached
   briefly; per-indexer rate limits are respected.
@@ -140,7 +294,8 @@ The orchestrator and the **only** component the client talks to.
     archives. New releases attract fakes.
   - **stall handling:** no progress / no seeders within a timeout → try the
     next candidate (bounded), then `stalled`.
-  - progress events to the frontend over WebSocket.
+  - progress is broadcast to the frontend over the WebSocket channel and
+    kept as the latest per-item snapshot the library API serves (S2).
 - **Import service** — on completion: pick the main video (largest video
   file, ignore `sample`, extras), **hardlink** it into
   `media/movies/<Title> (<Year>) [tmdbid-<id>]/<Title> (<Year>).<ext>`
@@ -148,6 +303,13 @@ The orchestrator and the **only** component the client talks to.
   torrent keep seeding without duplicating disk space), then trigger a
   Jellyfin library scan via API and **poll** until the item appears.
   Media state becomes `ready`; the subtitle job is enqueued.
+  - **better version swap (S8):** an upgrade import links the new video into
+    the *same* movie folder and only then removes the old file (same name →
+    link beside it and rename over it, so the path is never missing), moves
+    the upgrade fields into the item, keeps the subtitle tracks (the item goes
+    back to `subtitleState: pending`, so the pipeline re-validates sync
+    against the new timing) and finally deletes the old torrent. A failure at
+    any point leaves the old file, its torrent and the item untouched.
 - **Playback service**
   - the frontend reports its capabilities
     (`MediaSource.isTypeSupported(...)`, `canPlayType(...)` for H.264
@@ -176,9 +338,23 @@ The orchestrator and the **only** component the client talks to.
   the work runs — not in the backend's own container. Exposed at
   `/api/capabilities`.
 - **Storage service** — disk usage shown in the UI; configurable minimum
-  free space (new downloads refused below it); manual delete removes media,
-  subtitles and the torrent. Optional auto-cleanup of watched items in a
-  later phase.
+  free space (new downloads refused below it); manual removal either deletes
+  everything (media, subtitles, torrent, row) or only what the user picked,
+  in which case the item is archived and the kept files stay (S7). Optional
+  auto-cleanup of watched items in a later phase.
+- **Settings store** — the `settings` key/value table behind
+  `GET/PUT /api/settings`: `quality_profile`, `subtitle_languages`,
+  `capability_tier`, `min_free_gb` and `ui_theme` (S1). Every value is
+  validated by the zod body schema and an invalid value is a `400
+  invalid_request` that changes nothing; each reader also tolerates a
+  malformed stored value (the theme falls back to `classic`). The theme has
+  no env var and no per-device override: it is server-wide.
+- **Watched store (S19)** — `watched(tmdb_id, watched_at)`, keyed by the
+  TMDB movie rather than by the library item, so a movie can be marked from
+  Browse before it is downloaded and the mark survives the item leaving the
+  library. Marking is idempotent and keeps the first timestamp; there is no
+  TMDB account/session call (auth is one admin password), which is the L4
+  decision "Sólo en Cinema".
 
 ### 3. Subtitle worker (own code — Python)
 
@@ -242,6 +418,35 @@ playable by browsers), releases failing the safety check.
 
 Profiles are user-editable; Auto's codec preference is derived from the
 capability service.
+
+### "A better version" (S8)
+
+"Look for a better version" only downloads when the answer is unambiguous.
+The comparison (`isBetterRelease`) is lexicographic over three ranks:
+
+1. **resolution** — `480p < 720p < 1080p < 2160p`; a name that does not say
+   (and an item whose current release is unknown) ranks below all of them. A
+   1080p WEBRip therefore beats a 720p WEB-DL: more pixels are never a
+   downgrade.
+2. **source** — the profile's own order: Auto puts a clean WEB-DL above
+   BluRay, Max the other way round, and **Minimal has no source order** (it is
+   a size policy, so it can only ever upgrade the resolution).
+3. **codec** — Auto/Manual only: H.264 first; HEVC/AV1 next when a hardware
+   transcoder exists, and any of them above HEVC without one.
+
+Size, seeders and the swarm decide *which* of the better candidates is taken
+(`pickRelease`), never *whether* an upgrade happens — and the torrent the item
+already plays is never a candidate, however its name parses.
+
+A run left in `searching` by a restart is recovered by the upgrade poller:
+outside a live start in this process the state can never advance (and the
+route could only answer `upgrade_in_progress`), so the half-added upgrade
+torrent is dropped together with its files and the run is cleared. The
+playable file, its torrent and the item are untouched, and the button works
+again. The swap accepts the movie folder in both its lexical and its real
+form (the same guard removal uses), so `LIBRARY_DIR` may be a mount or a
+symlink; the item payload carries neither the stored magnets nor the
+upgrade's download path.
 
 **Clarification — "MKV" vs "direct play":** files stay on disk as
 downloaded (usually MKV). Browsers cannot play the MKV container, so even a

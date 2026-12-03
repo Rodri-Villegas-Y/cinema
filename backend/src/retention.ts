@@ -166,7 +166,7 @@ export function createRetention(options: RetentionOptions): Retention {
 
     // Oldest first, so the report and the log lines are deterministic.
     const candidates = library
-      .list()
+      .list({ includeArchived: true })
       .filter(
         (item) =>
           item.mediaState === 'ready' &&

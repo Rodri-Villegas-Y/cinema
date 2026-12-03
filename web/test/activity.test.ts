@@ -24,6 +24,7 @@ function item(
     mediaType: 'movie',
     title: 'The Matrix',
     year: 1999,
+    posterPath: null,
     mediaState,
     subtitleState,
     qualityProfile: 'auto',
@@ -34,6 +35,9 @@ function item(
     filePath: null,
     mediaReadyAt: null,
     error: null,
+    progress: null,
+    upgrade: null,
+    archivedAt: null,
     createdAt: 0,
     updatedAt: 0,
   };

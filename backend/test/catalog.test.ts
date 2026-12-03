@@ -67,13 +67,75 @@ const PULP_FICTION_MAPPED: TmdbMovie = {
   adult: false,
 };
 
+/** TMDB credits `cast` rows, billed in `order`; only the top 10 survive. */
+const MATRIX_CAST_RAW = [
+  {
+    id: 6384,
+    name: 'Keanu Reeves',
+    character: 'Neo',
+    profile_path: '/keanu.jpg',
+    order: 0,
+    popularity: 30.1,
+  },
+  {
+    id: 1896,
+    name: 'Carrie-Anne Moss',
+    character: 'Trinity',
+    profile_path: '/moss.jpg',
+    order: 1,
+    popularity: 12.4,
+  },
+];
+
+/** Only the crew rows with job `Director` are directors (S14). */
+const MATRIX_CREW_RAW = [
+  { id: 9340, name: 'Lana Wachowski', job: 'Director', department: 'Directing' },
+  { id: 1091, name: 'Joel Silver', job: 'Producer', department: 'Production' },
+  // The same person can be credited twice; the UI must not show it twice.
+  { id: 9340, name: 'Lana Wachowski', job: 'Director', department: 'Directing' },
+  { id: 9341, name: 'Lilly Wachowski', job: 'Director', department: 'Directing' },
+  { id: 7771, name: 'Zach Staenberg', job: 'Editor', department: 'Editing' },
+];
+
 const MATRIX_DETAIL_RAW = {
   ...MATRIX_RAW,
   imdb_id: 'tt0133093',
+  original_title: 'The Matrix',
+  runtime: 136,
   genres: [
     { id: 28, name: 'Action' },
     { id: 878, name: 'Science Fiction' },
   ],
+  credits: { cast: MATRIX_CAST_RAW, crew: MATRIX_CREW_RAW },
+};
+
+/** A detail payload with no original title, runtime nor credits block. */
+const MATRIX_UNRATED_DETAIL_RAW = {
+  ...MATRIX_RAW,
+  imdb_id: 'tt0133093',
+  runtime: 0,
+  genres: [
+    { id: 28, name: 'Action' },
+    { id: 878, name: 'Science Fiction' },
+  ],
+};
+
+/** 12 billed rows, sent by TMDB in billing order but stored reversed here. */
+const MANY_CAST_RAW = Array.from({ length: 12 }, (_unused, order) => ({
+  id: 2000 + order,
+  name: `Actor ${order}`,
+  character: `Role ${order}`,
+  profile_path: `/actor-${order}.jpg`,
+  order,
+})).reverse();
+
+/** TMDB `/search/person` row; the typeahead needs id, name, department. */
+const SONG_KANG_HO_RAW = {
+  id: 17279,
+  name: 'Song Kang-ho',
+  known_for_department: 'Acting',
+  profile_path: '/song.jpg',
+  popularity: 12.3,
 };
 
 // --- fake TMDB ------------------------------------------------------------
@@ -110,6 +172,15 @@ function defaultResponder(url: URL): FakeResponse {
       return { body: pageOf([PULP_FICTION_RAW]) };
     case '/3/movie/603':
       return { body: MATRIX_DETAIL_RAW };
+    case '/3/search/person':
+      return {
+        body: {
+          page: 1,
+          total_pages: 1,
+          total_results: 1,
+          results: [SONG_KANG_HO_RAW],
+        },
+      };
     default:
       return { status: 404, body: { status_message: 'not found' } };
   }
@@ -196,6 +267,7 @@ describe('catalog auth', () => {
     '/api/catalog/genres',
     '/api/catalog/movies',
     '/api/catalog/search?q=dune',
+    '/api/catalog/people?q=song',
     '/api/catalog/movie/603',
   ];
 
@@ -320,6 +392,29 @@ describe('catalog routes', () => {
         { id: 28, name: 'Action' },
         { id: 878, name: 'Science Fiction' },
       ],
+      // T3 keeps every list field above and adds the detail-only ones.
+      originalTitle: 'The Matrix',
+      runtime: 136,
+      cast: [
+        {
+          id: 6384,
+          name: 'Keanu Reeves',
+          character: 'Neo',
+          profilePath: '/keanu.jpg',
+          order: 0,
+        },
+        {
+          id: 1896,
+          name: 'Carrie-Anne Moss',
+          character: 'Trinity',
+          profilePath: '/moss.jpg',
+          order: 1,
+        },
+      ],
+      directors: [
+        { id: 9340, name: 'Lana Wachowski' },
+        { id: 9341, name: 'Lilly Wachowski' },
+      ],
     });
     expect(lastCall().pathname).toBe('/3/movie/603');
   });
@@ -328,6 +423,243 @@ describe('catalog routes', () => {
     const res = await authedGet('/api/catalog/movie/abc');
     expect(res.statusCode).toBe(400);
     expect(res.json()).toEqual({ error: 'invalid_request' });
+  });
+});
+
+describe('movie details (T3)', () => {
+  /** Point every movie-details call at a chosen raw TMDB payload. */
+  function detailResponder(body: unknown): void {
+    respond = (url) =>
+      url.pathname === '/3/movie/603'
+        ? { body }
+        : { status: 404, body: { status_message: 'not found' } };
+  }
+
+  it('appends credits to the single details request', async () => {
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+
+    // One call, not a second one to /movie/603/credits (S14).
+    expect(calls).toHaveLength(1);
+    expect(calls[0].pathname).toBe('/3/movie/603');
+    expect(calls[0].searchParams.get('append_to_response')).toBe('credits');
+    expect(calls[0].searchParams.get('api_key')).toBe(API_KEY);
+    expect(calls[0].searchParams.get('language')).toBe('es-ES');
+  });
+
+  it('keeps the top 10 cast members in TMDB billing order', async () => {
+    detailResponder({ ...MATRIX_DETAIL_RAW, credits: { cast: MANY_CAST_RAW } });
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+
+    const cast = res.json().cast as { name: string; order: number }[];
+    expect(cast).toHaveLength(10);
+    expect(cast.map((member) => member.order)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
+    expect(cast.map((member) => member.name)).toEqual([
+      'Actor 0',
+      'Actor 1',
+      'Actor 2',
+      'Actor 3',
+      'Actor 4',
+      'Actor 5',
+      'Actor 6',
+      'Actor 7',
+      'Actor 8',
+      'Actor 9',
+    ]);
+  });
+
+  it('drops unusable cast and crew rows', async () => {
+    detailResponder({
+      ...MATRIX_DETAIL_RAW,
+      credits: {
+        cast: [
+          { name: 'No id', character: 'Ghost' },
+          { id: 4242, character: 'Nameless' },
+          { id: 4243, name: 'Kept', character: 'Herself', order: 0 },
+        ],
+        crew: [
+          { id: 5001, job: 'Director' },
+          { id: 5002, name: 'Kept Director', job: 'Director' },
+          { id: 5003, name: 'A Producer', job: 'Producer' },
+        ],
+      },
+    });
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().cast).toEqual([
+      {
+        id: 4243,
+        name: 'Kept',
+        character: 'Herself',
+        profilePath: null,
+        order: 0,
+      },
+    ]);
+    expect(res.json().directors).toEqual([
+      { id: 5002, name: 'Kept Director' },
+    ]);
+  });
+
+  it('maps a payload without runtime, original title nor credits', async () => {
+    detailResponder(MATRIX_UNRATED_DETAIL_RAW);
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      ...MATRIX_MAPPED,
+      imdbId: 'tt0133093',
+      genres: [
+        { id: 28, name: 'Action' },
+        { id: 878, name: 'Science Fiction' },
+      ],
+      // `runtime: 0` is TMDB's "unknown", never a zero-minute film (S11).
+      originalTitle: '',
+      runtime: null,
+      cast: [],
+      directors: [],
+    });
+  });
+
+  it('maps a null runtime to null', async () => {
+    detailResponder({ ...MATRIX_DETAIL_RAW, runtime: null });
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().runtime).toBeNull();
+  });
+});
+
+describe('browse filters (T2)', () => {
+  it('forwards the year range as a primary-release-date window', async () => {
+    const res = await authedGet('/api/catalog/movies?yearFrom=2000&yearTo=2024');
+    expect(res.statusCode).toBe(200);
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('primary_release_date.gte')).toBe('2000-01-01');
+    expect(call.searchParams.get('primary_release_date.lte')).toBe('2024-12-31');
+  });
+
+  it('forwards castId as with_cast and directorId as with_crew', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?castId=17279&directorId=138',
+    );
+    expect(res.statusCode).toBe(200);
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('with_cast')).toBe('17279');
+    expect(call.searchParams.get('with_crew')).toBe('138');
+  });
+
+  it('sends every filter in one discover call', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?genreId=53&originCountry=KR&yearFrom=2000' +
+        '&yearTo=2024&castId=17279&directorId=138&page=2',
+    );
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ page: 2 });
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/discover/movie');
+    expect(call.searchParams.get('with_genres')).toBe('53');
+    expect(call.searchParams.get('with_origin_country')).toBe('KR');
+    expect(call.searchParams.get('primary_release_date.gte')).toBe('2000-01-01');
+    expect(call.searchParams.get('primary_release_date.lte')).toBe('2024-12-31');
+    expect(call.searchParams.get('with_cast')).toBe('17279');
+    expect(call.searchParams.get('with_crew')).toBe('138');
+    expect(call.searchParams.get('page')).toBe('2');
+  });
+
+  it('treats empty year/cast/director filters as absent', async () => {
+    const res = await authedGet(
+      '/api/catalog/movies?yearFrom=&yearTo=&castId=&directorId=',
+    );
+    expect(res.statusCode).toBe(200);
+    const call = lastCall();
+    expect(call.searchParams.has('primary_release_date.gte')).toBe(false);
+    expect(call.searchParams.has('primary_release_date.lte')).toBe(false);
+    expect(call.searchParams.has('with_cast')).toBe(false);
+    expect(call.searchParams.has('with_crew')).toBe(false);
+  });
+
+  it.each([
+    '/api/catalog/movies?yearFrom=19',
+    '/api/catalog/movies?yearFrom=20001',
+    '/api/catalog/movies?yearFrom=abcd',
+    '/api/catalog/movies?yearTo=20x4',
+    '/api/catalog/movies?yearFrom=2020&yearTo=1999',
+    '/api/catalog/movies?castId=abc',
+    '/api/catalog/movies?castId=0',
+    '/api/catalog/movies?directorId=-3',
+    '/api/catalog/movies?directorId=1.5',
+  ])('rejects %s without calling TMDB', async (url) => {
+    const res = await authedGet(url);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('accepts a single-sided year range', async () => {
+    const from = await authedGet('/api/catalog/movies?yearFrom=2000');
+    expect(from.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.gte')).toBe(
+      '2000-01-01',
+    );
+    expect(lastCall().searchParams.has('primary_release_date.lte')).toBe(false);
+
+    const to = await authedGet('/api/catalog/movies?yearTo=2024');
+    expect(to.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.lte')).toBe(
+      '2024-12-31',
+    );
+    expect(lastCall().searchParams.has('primary_release_date.gte')).toBe(false);
+  });
+
+  it('accepts an equal from and to year', async () => {
+    const res = await authedGet('/api/catalog/movies?yearFrom=1999&yearTo=1999');
+    expect(res.statusCode).toBe(200);
+    expect(lastCall().searchParams.get('primary_release_date.gte')).toBe(
+      '1999-01-01',
+    );
+    expect(lastCall().searchParams.get('primary_release_date.lte')).toBe(
+      '1999-12-31',
+    );
+  });
+});
+
+describe('people search (T2)', () => {
+  it('searches TMDB people and maps the typeahead fields', async () => {
+    const res = await authedGet('/api/catalog/people?q=song+kang-ho');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      results: [
+        {
+          id: 17279,
+          name: 'Song Kang-ho',
+          knownForDepartment: 'Acting',
+          profilePath: '/song.jpg',
+        },
+      ],
+    });
+
+    const call = lastCall();
+    expect(call.pathname).toBe('/3/search/person');
+    expect(call.searchParams.get('query')).toBe('song kang-ho');
+    expect(call.searchParams.get('api_key')).toBe(API_KEY);
+    expect(call.searchParams.get('include_adult')).toBe('false');
+  });
+
+  it.each([
+    '/api/catalog/people',
+    '/api/catalog/people?q=',
+    '/api/catalog/people?q=+++',
+  ])('rejects %s without calling TMDB', async (url) => {
+    const res = await authedGet(url);
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_request' });
+    expect(calls).toHaveLength(0);
   });
 });
 

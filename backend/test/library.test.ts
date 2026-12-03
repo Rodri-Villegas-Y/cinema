@@ -1,14 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { migrate } from '../src/db.js';
 import { createLibrary } from '../src/library.js';
 import { createAuth } from '../src/auth.js';
 import { buildApp, parseCookies } from '../src/app.js';
 import { createTmdb, type FetchLike } from '../src/tmdb.js';
 import { createIndexer, type IndexerFetch } from '../src/indexer.js';
-import type { Downloads } from '../src/downloads.js';
+import type { Downloads, ItemProgress } from '../src/downloads.js';
 import { createEvents, type Events } from '../src/events.js';
 import type { Storage } from '../src/storage.js';
+import { createRemoval } from '../src/removal.js';
+import type { TorrentClient } from '../src/torrent.js';
 
 const TMDB_BASE = 'https://tmdb.test/3';
 const PROWLARR_BASE = 'https://prowlarr.test';
@@ -123,23 +128,44 @@ let calls: URL[];
 let headers: Record<string, string>[];
 let respond: Responder;
 let downloadsStarted: number[];
+let upgradesStarted: number[];
+let itemProgress: Map<number, ItemProgress>;
+let upgradeProgress: Map<number, ItemProgress>;
 let itemEvents: Events;
 let hasSpace: boolean;
+/** Held to keep an indexer search in flight (concurrent upgrade test). */
+let searchHold: Promise<void> | null = null;
 let app: ReturnType<typeof buildApp>;
+let tmp: string;
+let libraryDir: string;
+let library: ReturnType<typeof createLibrary>;
+let torrentDeletes: { hashes: string | string[]; deleteFiles: boolean }[];
+
+const WORKER_TOKEN = 'worker-token';
 
 async function buildTestApp(): Promise<void> {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cinema-library-api-'));
+  libraryDir = path.join(tmp, 'library');
+  fs.mkdirSync(path.join(libraryDir, 'media', 'movies'), { recursive: true });
   db = new Database(':memory:');
   migrate(db);
+  library = createLibrary(db);
   calls = [];
   headers = [];
   respond = defaultResponder;
   downloadsStarted = [];
+  upgradesStarted = [];
+  itemProgress = new Map();
+  upgradeProgress = new Map();
   hasSpace = true;
+  searchHold = null;
+  torrentDeletes = [];
 
   const fetchImpl: FetchLike & IndexerFetch = async (input, init) => {
     const url = new URL(input);
     calls.push(url);
     headers.push({ ...(init?.headers ?? {}) });
+    if (searchHold && url.pathname === '/api/v1/search') await searchHold;
     const { status = 200, body = {} } = respond(url);
     return new Response(JSON.stringify(body), {
       status,
@@ -182,7 +208,28 @@ async function buildTestApp(): Promise<void> {
         downloadsStarted.push(itemId);
       },
       pollDownloads: async () => {},
+      progressFor: (itemId: number) => itemProgress.get(itemId) ?? null,
+      startUpgrade: async (itemId: number) => {
+        upgradesStarted.push(itemId);
+      },
+      pollUpgrades: async () => {},
+      upgradeProgressFor: (itemId: number) =>
+        upgradeProgress.get(itemId) ?? null,
     } satisfies Downloads,
+    // T7: the removal service, the subtitle-job queue and the real paths, so
+    // the S6/S7 behaviour is exercised end to end.
+    libraryDir,
+    subtitleLanguages: ['es'],
+    workerToken: WORKER_TOKEN,
+    removal: createRemoval({
+      library,
+      libraryDir,
+      torrent: {
+        async delete(hashes: string | string[], deleteFiles = false) {
+          torrentDeletes.push({ hashes, deleteFiles });
+        },
+      } as unknown as TorrentClient,
+    }),
   });
   await app.ready();
 }
@@ -219,6 +266,25 @@ async function authedPost(url: string, payload: unknown) {
   });
 }
 
+async function authedDelete(url: string, payload?: unknown) {
+  const token = await loginCookie();
+  return app.inject({
+    method: 'DELETE',
+    url,
+    ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
+    headers: { cookie: `cinema_session=${token}` },
+  });
+}
+
+function workerPost(url: string, payload?: unknown) {
+  return app.inject({
+    method: 'POST',
+    url,
+    ...(payload === undefined ? {} : { payload: payload as Record<string, unknown> }),
+    headers: { authorization: `Bearer ${WORKER_TOKEN}` },
+  });
+}
+
 function searchCalls(): URL[] {
   return calls.filter((u) => u.pathname === '/api/v1/search');
 }
@@ -230,6 +296,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close();
   db.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
 });
 
 // --- tests ---------------------------------------------------------------
@@ -244,7 +311,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
     ]);
 
     fresh
@@ -263,6 +330,8 @@ describe('items migration', () => {
       selected_title: null,
       download_path: null,
       subtitle_retry_at: null,
+      poster_path: null,
+      archived_at: null,
     });
 
     fresh.close();
@@ -279,8 +348,19 @@ describe('library auth', () => {
       app.inject({ method: 'GET', url: '/api/library/items' }),
       app.inject({
         method: 'POST',
+        url: '/api/library/items',
+        payload: { tmdbId: 603 },
+      }),
+      app.inject({
+        method: 'POST',
         url: '/api/library/request',
         payload: { tmdbId: 603 },
+      }),
+      app.inject({ method: 'GET', url: '/api/library/7/removal' }),
+      app.inject({
+        method: 'DELETE',
+        url: '/api/library/7',
+        payload: { deleteVideo: false },
       }),
     ]);
     for (const res of responses) {
@@ -656,5 +736,856 @@ describe('item events (T17)', () => {
       expect(message).not.toContain(TMDB_KEY);
       expect(message).not.toContain('http');
     }
+  });
+});
+
+describe('library posters (S5)', () => {
+  /** An item stored before the `poster_path` migration: no poster at all. */
+  function legacyItem(tmdbId = 603): number {
+    const result = db
+      .prepare(
+        'INSERT INTO items (tmdb_id, title, year, media_state, ' +
+          'subtitle_state, created_at, updated_at) ' +
+          "VALUES (?, 'The Matrix', 1999, 'ready', 'ready', 0, 0)",
+      )
+      .run(tmdbId);
+    return Number(result.lastInsertRowid);
+  }
+
+  function storedPoster(itemId: number): string | null {
+    const row = db
+      .prepare('SELECT poster_path FROM items WHERE id = ?')
+      .get(itemId) as { poster_path: string | null } | undefined;
+    return row?.poster_path ?? null;
+  }
+
+  it('stores the TMDB poster when the movie is requested', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.posterPath).toBe('/matrix.jpg');
+
+    const stored = db
+      .prepare('SELECT poster_path FROM items WHERE tmdb_id = ?')
+      .all(603);
+    expect(stored).toEqual([{ poster_path: '/matrix.jpg' }]);
+  });
+
+  it('lists the poster of every item', async () => {
+    await authedPost('/api/library/request', { tmdbId: 603 });
+
+    const res = await authedGet('/api/library/items');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].posterPath).toBe('/matrix.jpg');
+  });
+
+  it('backfills a legacy item without a poster from TMDB', async () => {
+    const itemId = legacyItem();
+    expect(storedPoster(itemId)).toBeNull();
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items[0].posterPath).toBe('/matrix.jpg');
+    // Persisted: the next list does not need another upstream call.
+    expect(storedPoster(itemId)).toBe('/matrix.jpg');
+
+    const callsAfterFirst = calls.length;
+    await authedGet('/api/library/items');
+    expect(calls.length).toBe(callsAfterFirst);
+  });
+
+  it('still lists the library when a backfill lookup fails', async () => {
+    legacyItem();
+    respond = (url) =>
+      url.pathname === '/3/movie/603'
+        ? { status: 500, body: { status_message: 'boom' } }
+        : defaultResponder(url);
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items).toHaveLength(1);
+    expect(res.json().items[0]).toMatchObject({
+      tmdbId: 603,
+      title: 'The Matrix',
+      posterPath: null,
+    });
+  });
+});
+
+describe('download progress over REST (S2)', () => {
+  type ItemPayload = Record<string, unknown>;
+
+  function items(response: {
+    json: () => { items: ItemPayload[] };
+  }): ItemPayload[] {
+    return response.json().items;
+  }
+
+  it('exposes the latest progress of a downloading item', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id;
+    createLibrary(db).update(itemId, { mediaState: 'downloading' });
+    itemProgress.set(itemId, {
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+
+    const res = await authedGet('/api/library/items');
+
+    expect(res.statusCode).toBe(200);
+    expect(items(res)[0].progress).toEqual({
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+  });
+
+  it('reports null progress for items that are not downloading', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id;
+    itemProgress.set(itemId, {
+      fraction: 0.62,
+      downloadedBytes: 1_400_000_000,
+      totalBytes: 2_300_000_000,
+      etaSeconds: 360,
+    });
+
+    // The request left the item in `searching`.
+    const searching = await authedGet('/api/library/items');
+    expect(items(searching)[0].progress).toBeNull();
+
+    createLibrary(db).update(itemId, { mediaState: 'ready' });
+    const ready = await authedGet('/api/library/items');
+    expect(items(ready)[0].progress).toBeNull();
+  });
+
+  it('reports null progress when the downloader has no measurement yet', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    createLibrary(db).update(first.json().item.id, {
+      mediaState: 'downloading',
+    });
+
+    const res = await authedGet('/api/library/items');
+
+    expect(items(res)[0].progress).toBeNull();
+  });
+
+  it('never sends a magnet url with the item payload', async () => {
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+    const payload = JSON.stringify(res.json());
+    expect(payload).not.toContain('magnet:');
+  });
+});
+
+// --- T7: library membership independent of download (S6) ------------------
+
+/** A ready item with a video and two subtitle tracks inside its folder. */
+function readyItemWithTracks() {
+  const dir = path.join(libraryDir, 'media', 'movies', 'The Matrix (1999)');
+  fs.mkdirSync(dir, { recursive: true });
+  const video = path.join(dir, 'The Matrix (1999).mkv');
+  fs.writeFileSync(video, 'video-bytes');
+  const created = library.create({
+    tmdbId: 603,
+    imdbId: 'tt0133093',
+    title: 'The Matrix',
+    year: 1999,
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'aaa111',
+    selectedTitle: WEB_DL_1080.title,
+    selectedQuality: '1080p',
+  });
+  const downloaded = path.join(dir, 'The Matrix (1999).es.srt');
+  const ai = path.join(dir, 'The Matrix (1999).es.ai.srt');
+  fs.writeFileSync(downloaded, 'downloaded');
+  fs.writeFileSync(ai, 'ai');
+  const tracks = library.insertTracks(created.id, [
+    { language: 'es', path: downloaded, source: 'opensubtitles' },
+    { language: 'es', path: ai, source: 'generated', autoGenerated: true },
+  ]);
+  return {
+    item: library.get(created.id)!,
+    dir,
+    video,
+    downloaded,
+    ai,
+    tracks,
+  };
+}
+
+function items(res: { json: () => { items: LibraryItem[] } }) {
+  return res.json().items;
+}
+
+describe('POST /api/library/items (S6)', () => {
+  it('adds a movie to the library without searching or downloading it', async () => {
+    const res = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item).toMatchObject({
+      tmdbId: 603,
+      title: 'The Matrix',
+      year: 1999,
+      imdbId: 'tt0133093',
+      posterPath: '/matrix.jpg',
+      mediaState: 'not-downloaded',
+      subtitleState: 'none',
+      progress: null,
+    });
+    // Nothing was searched and nothing was queued for download.
+    expect(searchCalls()).toEqual([]);
+    expect(downloadsStarted).toEqual([]);
+
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed).map((item) => item.tmdbId)).toEqual([603]);
+  });
+
+  it('is a no-op for a movie that is already in the library', async () => {
+    const first = await authedPost('/api/library/items', { tmdbId: 603 });
+    const second = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(second.statusCode).toBe(200);
+    expect(second.json().item.id).toBe(first.json().item.id);
+    expect(second.json().item.mediaState).toBe('not-downloaded');
+    // One TMDB lookup in total: a repeated add is not a new request either.
+    expect(calls.filter((u) => u.pathname === '/3/movie/603')).toHaveLength(1);
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it('rejects an invalid body', async () => {
+    for (const payload of [{}, { tmdbId: 0 }, { tmdbId: 'abc' }]) {
+      const res = await authedPost('/api/library/items', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+  });
+
+  it('downloads a not-downloaded item through the normal request path', async () => {
+    const added = await authedPost('/api/library/items', { tmdbId: 603 });
+    const itemId = added.json().item.id;
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item).toMatchObject({
+      mediaState: 'searching',
+      selectedInfoHash: 'aaa111',
+    });
+    expect(downloadsStarted).toEqual([itemId]);
+  });
+});
+
+// --- T7: remove choosing what to delete (S7) ------------------------------
+
+describe('DELETE /api/library/:itemId (S7)', () => {
+  it('deletes everything when no options are sent (T15 unchanged)', async () => {
+    const { item, dir } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`);
+
+    expect(res.statusCode).toBe(204);
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(torrentDeletes).toEqual([{ hashes: 'aaa111', deleteFiles: true }]);
+    expect(library.get(item.id)).toBeNull();
+  });
+
+  it('keeps the AI subtitles and archives the item', async () => {
+    const { item, dir, video, downloaded, ai, tracks } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().removal).toEqual({
+      archived: true,
+      deletedVideo: true,
+      deletedTrackIds: [tracks[0].id],
+      keptTrackIds: [tracks[1].id],
+    });
+    // Exactly the selected files are gone, the AI track stays on disk.
+    expect(fs.existsSync(video)).toBe(false);
+    expect(fs.existsSync(downloaded)).toBe(false);
+    expect(fs.existsSync(ai)).toBe(true);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(torrentDeletes).toEqual([{ hashes: 'aaa111', deleteFiles: true }]);
+
+    // The row survives archived, and the kept track is marked as kept.
+    const archived = library.get(item.id)!;
+    expect(archived.archivedAt).not.toBeNull();
+    expect(archived.mediaState).toBe('not-downloaded');
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ id: tracks[1].id, kept: true }),
+    ]);
+
+    // It is gone from the Library listing.
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed)).toEqual([]);
+
+    // The activity log says what happened.
+    const log = await authedGet(`/api/library/${item.id}/events`);
+    expect(log.json().events.at(-1).message).toContain(
+      'Removed from the library',
+    );
+  });
+
+  it('keeps the video when only the subtitles are deleted', async () => {
+    const { item, video } = readyItemWithTracks();
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: true,
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(fs.existsSync(video)).toBe(true);
+    expect(torrentDeletes).toEqual([]);
+    expect(library.get(item.id)!.mediaState).toBe('ready');
+    expect(library.get(item.id)!.archivedAt).not.toBeNull();
+    expect(library.listTracks(item.id)).toEqual([]);
+  });
+
+  it('rejects a subtitle path outside the library without touching anything', async () => {
+    const { item, video, tracks } = readyItemWithTracks();
+    library.insertTracks(item.id, [
+      {
+        language: 'es',
+        path: path.join(tmp, 'outside', 'evil.srt'),
+        source: 'opensubtitles',
+      },
+    ]);
+    const outside = path.join(tmp, 'outside', 'evil.srt');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, 'x');
+
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({ error: 'invalid_path' });
+    expect(fs.existsSync(outside)).toBe(true);
+    expect(fs.existsSync(video)).toBe(true);
+    expect(torrentDeletes).toEqual([]);
+    expect(library.get(item.id)!.archivedAt).toBeNull();
+    expect(library.listTracks(item.id)).toHaveLength(tracks.length + 1);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await authedDelete('/api/library/999', { deleteVideo: true });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+  });
+});
+
+describe('GET /api/library/:itemId/removal (S7)', () => {
+  it('sends the sizes and the two subtitle groups', async () => {
+    const { item, video, downloaded, ai } = readyItemWithTracks();
+
+    const res = await authedGet(`/api/library/${item.id}/removal`);
+
+    expect(res.statusCode).toBe(200);
+    const preview = res.json().preview;
+    expect(preview.video).toEqual({
+      sizeBytes: fs.statSync(video).size,
+    });
+    expect(preview.tracks).toEqual([
+      expect.objectContaining({
+        language: 'es',
+        source: 'opensubtitles',
+        kind: 'downloaded',
+        sizeBytes: fs.statSync(downloaded).size,
+      }),
+      expect.objectContaining({
+        language: 'es',
+        source: 'generated',
+        autoGenerated: true,
+        kind: 'ai',
+        sizeBytes: fs.statSync(ai).size,
+      }),
+    ]);
+    // Absolute paths never leave the backend.
+    expect(JSON.stringify(preview)).not.toContain(libraryDir);
+  });
+
+  it('answers 404 for an unknown item', async () => {
+    const res = await authedGet('/api/library/999/removal');
+    expect(res.statusCode).toBe(404);
+  });
+});
+
+describe('re-adding a movie that left the library (S7)', () => {
+  async function archiveKeepingAi(): Promise<{ itemId: number; ai: string }> {
+    const { item, ai } = readyItemWithTracks();
+    const res = await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    expect(res.statusCode).toBe(200);
+    return { itemId: item.id, ai };
+  }
+
+  it('revives the archived item through the library add', async () => {
+    const { itemId, ai } = await archiveKeepingAi();
+
+    const res = await authedPost('/api/library/items', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item.archivedAt).toBeNull();
+    // Nothing else was reset: it comes back as a library-only item.
+    expect(res.json().item.mediaState).toBe('not-downloaded');
+    expect(searchCalls()).toEqual([]);
+
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed).map((item) => item.tmdbId)).toEqual([603]);
+    // The kept track is still there for the next playback.
+    expect(library.listTracks(itemId)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+
+  it('revives the archived item through a download request', async () => {
+    const { itemId, ai } = await archiveKeepingAi();
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().item.id).toBe(itemId);
+    expect(res.json().item).toMatchObject({
+      archivedAt: null,
+      mediaState: 'searching',
+      selectedInfoHash: 'aaa111',
+    });
+    expect(downloadsStarted).toEqual([itemId]);
+    expect(library.listTracks(itemId)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+});
+
+describe('subtitle jobs and archived items (S7)', () => {
+  it('never hands an archived item to the worker', async () => {
+    const { item, video } = readyItemWithTracks();
+    // Ready + pending is exactly what the queue looks for.
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    expect(fs.existsSync(video)).toBe(true);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      subtitleState: 'pending',
+    });
+
+    const claim = await workerPost('/api/internal/subtitle-jobs/claim');
+
+    expect(claim.statusCode).toBe(204);
+  });
+
+  it('does not regenerate a kept language after the movie comes back', async () => {
+    const { item, ai } = readyItemWithTracks();
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    await authedPost('/api/library/items', { tmdbId: 603 });
+
+    // The only target language is already covered by the kept track.
+    const claim = await workerPost('/api/internal/subtitle-jobs/claim');
+
+    expect(claim.statusCode).toBe(204);
+    expect(library.get(item.id)!.subtitleState).toBe('ready');
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+
+  it('keeps a kept track when a later result does not report it', async () => {
+    const { item, ai } = readyItemWithTracks();
+    library.update(item.id, { subtitleState: 'pending' });
+    await authedDelete(`/api/library/${item.id}`, {
+      deleteVideo: false,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+    await authedPost('/api/library/items', { tmdbId: 603 });
+    // Pretend the download brought the movie back with a subtitle job.
+    library.update(item.id, { mediaState: 'ready', subtitleState: 'pending' });
+
+    const result = await workerPost(
+      `/api/internal/subtitle-jobs/${item.id}/result`,
+      { state: 'none', tracks: [] },
+    );
+
+    expect(result.statusCode).toBe(204);
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ path: ai, kept: true }),
+    ]);
+  });
+});
+
+// --- T9: watched, stored locally (S19) -------------------------------------
+
+describe('watched movies (S19)', () => {
+  it('marks, lists and unmarks a movie', async () => {
+    const empty = await authedGet('/api/library/watched');
+    expect(empty.statusCode).toBe(200);
+    expect(empty.json()).toEqual({ tmdbIds: [] });
+
+    const marked = await authedPost('/api/library/watched', { tmdbId: 603 });
+    expect(marked.statusCode).toBe(200);
+    expect(marked.json()).toMatchObject({ tmdbId: 603 });
+    expect(typeof marked.json().watchedAt).toBe('number');
+
+    const listed = await authedGet('/api/library/watched');
+    expect(listed.json()).toEqual({ tmdbIds: [603] });
+
+    const unmarked = await authedDelete('/api/library/watched/603');
+    expect(unmarked.statusCode).toBe(204);
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [],
+    });
+  });
+
+  it('is idempotent in both directions', async () => {
+    const first = await authedPost('/api/library/watched', { tmdbId: 603 });
+    const second = await authedPost('/api/library/watched', { tmdbId: 603 });
+
+    expect(second.statusCode).toBe(200);
+    // The first viewing is the one that counts: no duplicate row, no rewrite.
+    expect(second.json()).toEqual(first.json());
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [603],
+    });
+
+    await authedDelete('/api/library/watched/603');
+    const again = await authedDelete('/api/library/watched/603');
+    expect(again.statusCode).toBe(204);
+  });
+
+  it('keeps a movie watched after it left the library', async () => {
+    const { item } = readyItemWithTracks();
+    await authedPost('/api/library/watched', { tmdbId: 603 });
+
+    const removed = await authedDelete(`/api/library/${item.id}`);
+    expect(removed.statusCode).toBe(204);
+    expect(library.get(item.id)).toBeNull();
+
+    // Watched lives on its own, keyed by the TMDB movie: it never depends on
+    // the library row.
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [603],
+    });
+  });
+
+  it('marks a movie that was never in the library', async () => {
+    const res = await authedPost('/api/library/watched', { tmdbId: 550 });
+
+    expect(res.statusCode).toBe(200);
+    expect((await authedGet('/api/library/watched')).json()).toEqual({
+      tmdbIds: [550],
+    });
+    expect(library.list()).toEqual([]);
+  });
+
+  it('rejects an invalid tmdb id', async () => {
+    for (const payload of [{}, { tmdbId: 0 }, { tmdbId: 'abc' }]) {
+      const res = await authedPost('/api/library/watched', payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(res.json()).toEqual({ error: 'invalid_request' });
+    }
+    const bad = await authedDelete('/api/library/watched/abc');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('rejects every watched route without a session cookie', async () => {
+    const responses = await Promise.all([
+      app.inject({ method: 'GET', url: '/api/library/watched' }),
+      app.inject({
+        method: 'POST',
+        url: '/api/library/watched',
+        payload: { tmdbId: 603 },
+      }),
+      app.inject({ method: 'DELETE', url: '/api/library/watched/603' }),
+    ]);
+    for (const res of responses) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json()).toEqual({ error: 'unauthorized' });
+    }
+  });
+});
+
+// --- S8: "look for a better version" through the API -----------------------
+
+/** A playable 720p item the upgrade search can beat. */
+function readyItem720() {
+  const dir = path.join(libraryDir, 'media', 'movies', 'The Matrix (1999)');
+  fs.mkdirSync(dir, { recursive: true });
+  const video = path.join(dir, 'The Matrix (1999).mkv');
+  fs.writeFileSync(video, 'video-bytes');
+  const created = library.create({
+    tmdbId: 603,
+    imdbId: 'tt0133093',
+    title: 'The Matrix',
+    year: 1999,
+    qualityProfile: 'auto',
+  });
+  library.update(created.id, {
+    mediaState: 'ready',
+    subtitleState: 'ready',
+    filePath: video,
+    selectedInfoHash: 'bbb222',
+    selectedTitle: WEB_DL_720.title,
+    selectedQuality: '720p WEB-DL H.264',
+  });
+  return { item: library.get(created.id)!, dir, video };
+}
+
+describe('POST /api/library/:itemId/upgrade (S8)', () => {
+  it('starts the download of the strictly better release', async () => {
+    const { item, video } = readyItem720();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().upgraded).toBe(true);
+    expect(res.json().selected).toMatchObject({
+      title: WEB_DL_1080.title,
+      resolution: '1080p',
+      infoHash: 'aaa111',
+    });
+    expect(upgradesStarted).toEqual([item.id]);
+
+    const stored = library.get(item.id)!;
+    // The old version stays the playable one until the swap (S8).
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'bbb222',
+      upgradeState: 'searching',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+    expect(res.json().item.upgrade).toEqual({
+      state: 'searching',
+      quality: '1080p WEB-DL H.264',
+      progress: null,
+    });
+    // Nothing restarted the media download of this item.
+    expect(downloadsStarted).toEqual([]);
+  });
+
+  it('answers no_better_release and changes nothing', async () => {
+    const { item, video } = readyItemWithTracks();
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      upgraded: false,
+      reason: 'no_better_release',
+    });
+    expect(upgradesStarted).toEqual([]);
+    const stored = library.get(item.id)!;
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'aaa111',
+      upgradeState: null,
+      upgradeInfoHash: null,
+    });
+  });
+
+  it('refuses an archived item: nothing would ever poll its upgrade', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, { archivedAt: Date.now() });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'not_found' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+    expect(library.get(item.id)?.upgradeState).toBeNull();
+  });
+
+  it('refuses an item that is not playable yet', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, { mediaState: 'downloading', filePath: null });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: 'not_ready' });
+    expect(upgradesStarted).toEqual([]);
+    expect(searchCalls()).toEqual([]);
+  });
+
+  it('does not start a second upgrade while one is running', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      upgraded: false,
+      reason: 'upgrade_in_progress',
+    });
+    expect(upgradesStarted).toEqual([]);
+  });
+
+  it('claims the run before searching and always releases it', async () => {
+    const { item, video } = readyItem720();
+    let release!: () => void;
+    searchHold = new Promise<void>((done) => (release = done));
+    const url = `/api/library/${item.id}/upgrade`;
+    const tick = () => new Promise((next) => setTimeout(next, 2));
+
+    const first = authedPost(url, {});
+    while (searchCalls().length === 0) await tick();
+    const second = authedPost(url, {});
+    // A claimed run never searches a second time: give it the chance to.
+    for (let n = 0; n < 50 && searchCalls().length < 2; n += 1) await tick();
+    release();
+    const answers = (await Promise.all([first, second])).map((r) => r.json());
+
+    // The second request neither searches nor starts a competing upgrade.
+    expect(answers.map((b) => b.upgraded)).toEqual([true, false]);
+    expect(answers[1].reason).toBe('upgrade_in_progress');
+    expect(upgradesStarted).toEqual([item.id]);
+
+    const clear = () =>
+      library.update(item.id, { upgradeState: null, upgradeInfoHash: null });
+    // A run that ended releases the claim: a retry is not blocked.
+    clear();
+    expect((await authedPost(url, {})).json().upgraded).toBe(true);
+    // And so does a failure thrown under it (TMDB knows no movie 999).
+    const ghost = library.create({ tmdbId: 999, title: 'Ghost', year: 2000 });
+    library.update(ghost.id, { mediaState: 'ready', filePath: video });
+    const failed = await authedPost(`/api/library/${ghost.id}/upgrade`, {});
+    expect(failed.statusCode).toBe(502);
+    respond = (target) =>
+      target.pathname === '/3/movie/999'
+        ? { body: { ...MATRIX_RAW, id: 999 } }
+        : defaultResponder(target);
+    const retried = await authedPost(`/api/library/${ghost.id}/upgrade`, {});
+    expect(retried.json().upgraded).toBe(true);
+  });
+
+  it('exposes the upgrade state and its progress on the item', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+    });
+    upgradeProgress.set(item.id, {
+      fraction: 0.5,
+      downloadedBytes: 10,
+      totalBytes: 20,
+      etaSeconds: 60,
+    });
+
+    const listed = await authedGet('/api/library/items');
+
+    expect(items(listed)[0].upgrade).toEqual({
+      state: 'downloading',
+      quality: '1080p WEB-DL H.264',
+      progress: {
+        fraction: 0.5,
+        downloadedBytes: 10,
+        totalBytes: 20,
+        etaSeconds: 60,
+      },
+    });
+    // The media progress belongs to the media download only (S2).
+    expect(items(listed)[0].progress).toBeNull();
+  });
+
+  it('sends upgrade: null for an item that is not upgrading', async () => {
+    readyItemWithTracks();
+
+    const listed = await authedGet('/api/library/items');
+
+    expect(items(listed)[0].upgrade).toBeNull();
+  });
+
+  it('answers 404 for an unknown item and 400 for a bad id', async () => {
+    const missing = await authedPost('/api/library/999/upgrade', {});
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toEqual({ error: 'not_found' });
+
+    const bad = await authedPost('/api/library/abc/upgrade', {});
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toEqual({ error: 'invalid_request' });
+  });
+
+  it('never sends the stored magnet url with the upgrade payload', async () => {
+    const { item } = readyItem720();
+
+    const started = await authedPost(`/api/library/${item.id}/upgrade`, {});
+    const listed = await authedGet('/api/library/items');
+
+    // The Prowlarr proxy url carries the api key in its query string.
+    for (const body of [started.json(), listed.json()]) {
+      expect(JSON.stringify(body)).not.toContain('apikey');
+      expect(JSON.stringify(body)).not.toContain('magnet');
+    }
+    expect(listed.json().items[0].selectedMagnetUrl).toBeUndefined();
+    expect(listed.json().items[0].upgradeMagnetUrl).toBeUndefined();
+  });
+
+  it('never sends the absolute upgrade download path with the item', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      upgradeState: 'downloading',
+      upgradeInfoHash: 'aaa111',
+      upgradeQuality: '1080p WEB-DL H.264',
+      upgradeDownloadPath: path.join(
+        libraryDir,
+        'torrents',
+        'The.Matrix.1999.1080p',
+      ),
+    });
+
+    const listed = await authedGet('/api/library/items');
+
+    // A backend path (the torrent tree) is no business of the browser.
+    expect(items(listed)[0]).not.toHaveProperty('upgradeDownloadPath');
+    expect(JSON.stringify(listed.json())).not.toContain('torrents');
+  });
+
+  it('rejects an upgrade request without a session cookie', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/library/7/upgrade',
+    });
+    expect(res.statusCode).toBe(401);
   });
 });
