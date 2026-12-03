@@ -500,3 +500,7 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   los bts de accion despues de download o search subtitules again seria la
   ultima opcion el back". Detail actions: margin above, regular button size
   (not the TV-hero `btn--xl`), wrap, and "‹ Back" moved to the end of the row.
+- **L22** — User feedback: "los cards dependiendo del nombre se ven unos mas
+  grandes que otros visualmente se ve mal". Card titles always reserve two
+  lines and cards fill their row/grid cell, so every card in a row has the same
+  height (checked with Edge headless on Biomech and Videoclub rows and grid).

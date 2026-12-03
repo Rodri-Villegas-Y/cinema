@@ -385,6 +385,8 @@ button {
   font-size: 0.9rem;
   font-weight: 600;
   line-height: 1.25;
+  /* Always two lines tall, so a short title does not make a shorter card. */
+  min-height: 2.5em;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1924,6 +1926,8 @@ button {
  */
 .card {
   position: relative;
+  /* Fill the row/grid cell: every card in a row ends at the same height. */
+  height: 100%;
 }
 
 .libtoggle.card__toggle {
