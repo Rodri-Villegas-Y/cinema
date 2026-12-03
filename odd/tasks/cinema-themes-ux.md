@@ -513,3 +513,10 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   remove". Done: library cards drop quality/profile, the "Play unlocks" hint
   and Remove (removal stays on the Detail `In library` toggle); Detail gains a
   `Quality` fact when the item has a selected release.
+- **L24** — User asked about a "disable mouse" toggle so the TV remote keys
+  drive the UI. Evidence (`tools/tv-probe/results.jsonl`): the TV
+  (192.168.1.123) sent 0 key events (pointer/click/wheel only); all keydowns
+  came from the PC (192.168.1.91), so a page-level toggle cannot work in the
+  Samsung browser. Proposed path: keyboard spatial navigation in the web app
+  + a Tizen web-app wrapper (receives arrows/OK/Back). User decision: "Dejarlo
+  para después".
