@@ -193,6 +193,11 @@ export function ReleasePicker({
                         {row.recommended && (
                           <span className="relpill">Recommended</span>
                         )}
+                        {row.indexer !== null && (
+                          <span className="reltag reltag--indexer" title="Indexer">
+                            {row.indexer}
+                          </span>
+                        )}
                       </span>
                       <span className="rmopt__detail">
                         {row.size} · {row.seeders}

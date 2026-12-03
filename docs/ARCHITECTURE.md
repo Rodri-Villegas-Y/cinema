@@ -347,14 +347,44 @@ The orchestrator and the **only** component the client talks to.
     counted and never handed to the subtitle worker.
   - `watched(tmdb_id, watched_at)` (S19) is a separate table keyed by the TMDB
     movie, not by the item, so it outlives the library row.
-- **Indexer service** — Prowlarr search by TMDB/IMDb id and title; returns
-  candidates with seeders, size, codecs, source group. Results are cached
-  briefly; per-indexer rate limits are respected. The release-name parser also
+- **Indexer service** — Prowlarr search; returns candidates with seeders,
+  size, codecs, source group. One search = **every term is its own Prowlarr
+  request** (at most four in flight): the `imdbid:` / `tmdbid:` queries plus
+  one text query per distinct title. The ids only reach the indexers that
+  support a movie id search (YTS, RuTor); Prowlarr's 80+ public text-only ones
+  (The Pirate Bay, 1337x, LimeTorrents…) answer nothing but a title. The three
+  title variants are the localized one, TMDB's `original_title` and the
+  English title (`/movie/{id}?language=en-US`, its own cached call — no
+  English title, or TMDB failing there, only drops that term); they are
+  sanitized, deduplicated case-insensitively and empty ones are skipped. An id
+  term that finds nothing is **not** an error, and a failing term never
+  discards the others: only when every term failed does the route answer
+  502/503 as before.
+
+  The result sets are **merged**: the same info hash arriving from several
+  indexers is one candidate (an id-term copy wins, else the healthier swarm),
+  and hash-less candidates dedupe by indexer + name. **A release only the text
+  search found has to prove itself by its name**: it must carry the movie's
+  year ±1, and a text hit with no year is dropped — a title alone cannot tell a
+  remake from the original. A release found by an id term keeps exactly the old
+  rules (Prowlarr's ids are authoritative; a year more than one apart is the
+  fallback for indexers that send none). The merged, score-sorted list is
+  cached for 2 minutes keyed by the whole request — title variants included,
+  and the rejected list is a separate entry — so repeated screens cost one
+  round of requests. The release-name parser also
   reads the language tags the name carries (`MULTi`, `DUAL`, `KOREAN`/`KOR`,
   `LATINO`, `PT-BR`…) as readable labels; they are **display only** — ranking,
   the automatic pick and the better-version comparison never look at them — and
   the same search can optionally return the releases the always-reject rules
-  drop, flagged with a reason, which is what feeds the release picker (S1).
+  drop, flagged with a reason, which is what feeds the release picker (S1);
+  that picker also shows the indexer each release came from (name only — never
+  a magnet, a proxy url or a key).
+
+  **How to add another source:** add the indexer in Prowlarr
+  (*Indexers → Add*). Nothing to configure in Cinema and no restart: the next
+  search picks it up (the per-search cache lives 2 minutes), because every
+  configured indexer is queried through Prowlarr — id-capable ones by
+  `imdbid:`/`tmdbid:`, text-only ones by the movie's titles.
 - **Torrent service** — qBittorrent Web API:
   - **pre-download safety check:** add the magnet paused, wait for
     metadata, inspect the file list; reject (state `rejected`, try the next

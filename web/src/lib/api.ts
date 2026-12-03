@@ -258,6 +258,11 @@ export interface ReleaseOption {
   id: string | null;
   /** The release name, as the indexer reported it. */
   name: string;
+  /**
+   * The indexer the release came from (T1/S1), e.g. `YTS` or `The Pirate Bay`;
+   * `null` when the payload carries none. Never the proxy url or a key.
+   */
+  indexer: string | null;
   resolution: string | null;
   source: string | null;
   codec: string | null;

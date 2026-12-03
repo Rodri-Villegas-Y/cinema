@@ -74,6 +74,47 @@ const BR_2049_NOID = {
   infoHash: 'FFFF000011112222333344445555666677778888',
 };
 
+/**
+ * The Pirate Bay (live evidence L2): a text-only indexer that answers the
+ * title query and sends no ids at all, so only the year in the name can tie
+ * the release to the movie.
+ */
+const TPB_1982 = {
+  guid: 'tpb-br-1982',
+  title: 'Blade Runner 1982 1080p BluRay x264 DTS-HD MA 5.1-PiRaTeS',
+  size: 12 * GB,
+  seeders: 5,
+  leechers: 1,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/1/download?apikey=key&link=tpb',
+  infoHash: '1111222233334444555566667777888899990000',
+  indexer: 'The Pirate Bay',
+};
+
+/** A text-only hit whose name carries the requested year ±1 (1983). */
+const TPB_1983 = {
+  ...TPB_1982,
+  guid: 'tpb-br-1983',
+  title: 'Blade Runner 1983 1080p BluRay x264-PiRaTeS',
+  infoHash: '2222333344445555666677778888999900001111',
+};
+
+/** A text-only hit whose name carries another movie's year (2017). */
+const TPB_2017 = {
+  ...TPB_1982,
+  guid: 'tpb-br-2017',
+  title: 'Blade Runner 2017 1080p BluRay x264-PiRaTeS',
+  infoHash: '3333444455556666777788889999000011112222',
+};
+
+/** A text-only hit whose name carries no year at all. */
+const TPB_NO_YEAR = {
+  ...TPB_1982,
+  guid: 'tpb-br-no-year',
+  title: 'Blade Runner Director\u2019s Cut 1080p BluRay x264-PiRaTeS',
+  infoHash: '4444555566667777888899990000111122223333',
+};
+
 const BLADE_RUNNER_SET = [
   BR_1982,
   BR_2049,
@@ -108,11 +149,16 @@ function queries(stubCalls: URL[]): string[] {
   return stubCalls.map((url) => url.searchParams.get('query') ?? '');
 }
 
-describe('indexer: query order', () => {
-  it('searches imdbid first when the IMDb id is known', async () => {
-    const prowlarr = stub((query) =>
-      query === 'imdbid:tt0083658' ? [BR_1982] : BLADE_RUNNER_SET,
-    );
+describe('indexer: every term is searched and merged (S1)', () => {
+  it('keeps the id-term results and the text-only indexer results', async () => {
+    // The live failure (L2): YTS answers `imdbid:tt0083658`, The Pirate Bay
+    // only answers the title, and the old code stopped at the first term that
+    // returned anything.
+    const prowlarr = stub((query) => {
+      if (query === 'imdbid:tt0083658') return [BR_1982];
+      if (query === 'Blade Runner') return [TPB_1982];
+      return [];
+    });
     const indexer = createIndexer({
       baseUrl: BASE,
       apiKey: KEY,
@@ -126,10 +172,18 @@ describe('indexer: query order', () => {
       title: 'Blade Runner',
     });
 
-    // YTS only supports `q` and `imdbId` for movies: the id search is exact,
-    // so the title search must never run.
-    expect(queries(prowlarr.calls)).toEqual(['imdbid:tt0083658']);
-    expect(candidates.map((c) => c.title)).toEqual([BR_1982.title]);
+    expect(queries(prowlarr.calls)).toEqual([
+      'imdbid:tt0083658',
+      'tmdbid:78',
+      'Blade Runner',
+    ]);
+    expect(candidates.map((c) => c.title).sort()).toEqual(
+      [BR_1982.title, TPB_1982.title].sort(),
+    );
+    expect(candidates.map((c) => c.indexer).sort()).toEqual([
+      'The Pirate Bay',
+      'YTS',
+    ]);
   });
 
   it('falls back to tmdbid and then the sanitized title', async () => {
@@ -152,6 +206,323 @@ describe('indexer: query order', () => {
 
     expect(queries(prowlarr.calls)).toEqual(['tmdbid:78', 'Blade Runner']);
     expect(candidates.map((c) => c.title)).toEqual([BR_1982.title]);
+  });
+
+  it('queries every title variant once, sanitized and case-insensitively deduped', async () => {
+    const prowlarr = stub([]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    await indexer.search({
+      tmdbId: 78,
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+      // The localized title, the original title and the English one, with a
+      // duplicate (any case), punctuation to sanitize and empty entries.
+      altTitles: ['blade runner', '  ', 'Blade.Runner', '아저씨'],
+    });
+
+    expect(queries(prowlarr.calls)).toEqual([
+      'imdbid:tt0083658',
+      'tmdbid:78',
+      'Blade Runner',
+      '아저씨',
+    ]);
+  });
+
+  it('searches the title when no id is known', async () => {
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' ? [TPB_1982] : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      year: 1982,
+      title: 'Blade Runner',
+    });
+
+    expect(queries(prowlarr.calls)).toEqual(['Blade Runner']);
+    expect(candidates.map((c) => c.title)).toEqual([TPB_1982.title]);
+  });
+});
+
+describe('indexer: merged identity (S1)', () => {
+  it('keeps one candidate per info hash, preferring the id-term hit', async () => {
+    const sameTorrentFromPirateBay = {
+      ...TPB_1982,
+      // Same torrent, reported by the text query under its own indexer.
+      infoHash: BR_1982.infoHash.toUpperCase(),
+      seeders: 99,
+    };
+    const prowlarr = stub((query) =>
+      query === 'imdbid:tt0083658'
+        ? [BR_1982]
+        : query === 'Blade Runner'
+          ? [sameTorrentFromPirateBay]
+          : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      tmdbId: 78,
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+    });
+
+    expect(candidates).toHaveLength(1);
+    // The id search is the authoritative source of the release identity.
+    expect(candidates[0]).toMatchObject({
+      infoHash: BR_1982.infoHash.toLowerCase(),
+      indexer: 'YTS',
+      seeders: BR_1982.seeders,
+    });
+  });
+
+  it('keeps the higher seeders when two text terms find the same hash', async () => {
+    const quiet = { ...TPB_1982, seeders: 2 };
+    const loud = { ...TPB_1982, seeders: 40 };
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' ? [quiet] : query === 'Blade Runner 1982' ? [loud] : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      year: 1982,
+      title: 'Blade Runner',
+      altTitles: ['Blade Runner (1982)'],
+    });
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].seeders).toBe(40);
+  });
+
+  it('dedupes hash-less candidates by indexer and title', async () => {
+    const hashless = { ...TPB_1982, infoHash: null, seeders: 7 };
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' || query === 'Blade Runner 1982'
+        ? [hashless]
+        : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      year: 1982,
+      title: 'Blade Runner',
+      altTitles: ['Blade Runner (1982)'],
+    });
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].infoHash).toBeNull();
+  });
+});
+
+describe('indexer: strict text matches (S2)', () => {
+  function searchTextOnly(releases: unknown[]) {
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' ? releases : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+    return indexer.search({ year: 1982, title: 'Blade Runner' });
+  }
+
+  it('drops a text-only hit whose name carries no year', async () => {
+    const candidates = await searchTextOnly([TPB_NO_YEAR, TPB_1982]);
+    expect(candidates.map((c) => c.title)).toEqual([TPB_1982.title]);
+  });
+
+  it('keeps a text-only hit one year off and drops one on another year', async () => {
+    const candidates = await searchTextOnly([TPB_1983, TPB_2017]);
+    expect(candidates.map((c) => c.title)).toEqual([TPB_1983.title]);
+  });
+
+  it('keeps a text-only hit with a year when the request carries none', async () => {
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' ? [TPB_NO_YEAR, TPB_2017] : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({ title: 'Blade Runner' });
+
+    // Only the name without a year is unusable, not the other movie's year:
+    // without a requested year there is nothing to compare against.
+    expect(candidates.map((c) => c.title)).toEqual([TPB_2017.title]);
+  });
+
+  it('keeps an id-term hit without a year, exactly as before', async () => {
+    const idHit = {
+      ...TPB_NO_YEAR,
+      imdbId: 'tt0083658',
+      indexer: 'RuTor',
+    };
+    const prowlarr = stub((query) =>
+      query === 'imdbid:tt0083658' ? [idHit] : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+    });
+
+    expect(candidates.map((c) => c.title)).toEqual([idHit.title]);
+  });
+
+  it('still drops a mismatched id whatever set the release came from', async () => {
+    const prowlarr = stub((query) =>
+      query === 'Blade Runner' ? [{ ...TPB_1982, imdbId: 'tt1856101' }] : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+    });
+
+    expect(candidates).toEqual([]);
+  });
+});
+
+describe('indexer: resilience (S1)', () => {
+  it('keeps the results of the terms that answered', async () => {
+    const calls: string[] = [];
+    const fetch: IndexerFetch = async (input) => {
+      const url = new URL(input);
+      const query = url.searchParams.get('query') ?? '';
+      calls.push(query);
+      if (query === 'Blade Runner 1982' || query === 'tmdbid:78') {
+        return new Response('boom', { status: 500 });
+      }
+      if (query === 'imdbid:tt0083658') {
+        return new Response(JSON.stringify([BR_1982]), { status: 200 });
+      }
+      if (query === 'Blade Runner') {
+        return new Response(JSON.stringify([TPB_1982]), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    };
+    const indexer = createIndexer({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const candidates = await indexer.search({
+      tmdbId: 78,
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+      altTitles: ['Blade Runner (1982)'],
+    });
+
+    expect(calls).toEqual([
+      'imdbid:tt0083658',
+      'tmdbid:78',
+      'Blade Runner',
+      'Blade Runner 1982',
+    ]);
+    expect(candidates.map((c) => c.title).sort()).toEqual(
+      [BR_1982.title, TPB_1982.title].sort(),
+    );
+  });
+
+  it('throws the indexer error when every term failed', async () => {
+    const fetch: IndexerFetch = async () =>
+      new Response('boom', { status: 429 });
+    const indexer = createIndexer({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(
+      indexer.search({
+        tmdbId: 78,
+        imdbId: 'tt0083658',
+        year: 1982,
+        title: 'Blade Runner',
+      }),
+    ).rejects.toMatchObject({ name: 'IndexerError', status: 429 });
+  });
+
+  it('throws on a network failure of every term', async () => {
+    const fetch: IndexerFetch = async () => {
+      throw new Error('offline');
+    };
+    const indexer = createIndexer({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    await expect(
+      indexer.search({ tmdbId: 78, title: 'Blade Runner' }),
+    ).rejects.toMatchObject({ name: 'IndexerError', status: 0 });
+  });
+});
+
+describe('indexer: cache (S1)', () => {
+  it('runs one round of requests per search and keys the rejected list apart', async () => {
+    const prowlarr = stub([BR_1982]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+    const query = {
+      tmdbId: 78,
+      imdbId: 'tt0083658',
+      year: 1982,
+      title: 'Blade Runner',
+      altTitles: ['Blade Runner (1982)'],
+    };
+
+    await indexer.search(query);
+    const afterFirst = queries(prowlarr.calls);
+    expect(afterFirst).toEqual([
+      'imdbid:tt0083658',
+      'tmdbid:78',
+      'Blade Runner',
+      'Blade Runner 1982',
+    ]);
+
+    // Same search: served from the cache, no new upstream request.
+    await indexer.search(query);
+    expect(queries(prowlarr.calls)).toEqual(afterFirst);
+
+    // includeRejected is a different list, so it is a different entry.
+    await indexer.search(query, { includeRejected: true });
+    expect(queries(prowlarr.calls).length).toBe(afterFirst.length * 2);
+
+    // A title variant is part of the key: a different one searches again.
+    await indexer.search({ ...query, altTitles: ['Blade Runner 2049'] });
+    expect(queries(prowlarr.calls).slice(-1)).toEqual(['Blade Runner 2049']);
   });
 });
 
@@ -319,6 +690,11 @@ describe('indexer: releases the picker shows (S1)', () => {
     expect(cam?.infoHash).toBe(CAM_RELEASE.infoHash.toLowerCase());
     // The listing is best-first, so a rejected release sorts last.
     expect(all[all.length - 1].title).toBe(CAM_RELEASE.title);
-    expect(queries(prowlarr.calls)).toEqual(['tmdbid:78', 'tmdbid:78']);
+    expect(queries(prowlarr.calls)).toEqual([
+      'tmdbid:78',
+      'Blade Runner',
+      'tmdbid:78',
+      'Blade Runner',
+    ]);
   });
 });

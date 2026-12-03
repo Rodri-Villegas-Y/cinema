@@ -21,6 +21,12 @@ const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 20;
 /** 2000 = Movies in the newznab/torznab category tree. */
 const MOVIE_CATEGORY = 2000;
+/**
+ * Prowlarr is asked once per search term. A handful in flight keeps a search
+ * snappy without turning every request into a storm over the 80+ indexers
+ * Prowlarr fans out to.
+ */
+const MAX_PARALLEL_TERMS = 4;
 
 export interface IndexerCandidate extends ScoreableRelease {
   title: string;
@@ -50,6 +56,14 @@ export interface IndexerQuery {
   tmdbId?: number;
   imdbId?: string;
   title: string;
+  /**
+   * Every other name the movie is known by (T1/S1): TMDB's original title and
+   * its English title. Only the id-capable indexers (YTS, RuTor) answer an id
+   * query; the rest are text-only, so the title they index is the only way to
+   * reach them. Sanitized, deduplicated case-insensitively and skipped when
+   * empty.
+   */
+  altTitles?: string[];
   /**
    * Release year of the requested movie. Titles collide across sequels and
    * remakes (`Blade Runner` 1982 / 2049), so releases whose parsed year is
@@ -168,6 +182,23 @@ function matchesRequest(
   return true;
 }
 
+/**
+ * S2: a release that only the text search found has to prove it is the right
+ * movie from its own name — no ids came back with it. The year is the only
+ * signal there is, so a name without one is unusable and a year more than one
+ * off (release and premiere dates disagree upstream) is another movie.
+ */
+function strictTextMatch(
+  release: ParsedRelease,
+  query: IndexerQuery,
+): boolean {
+  if (release.year === undefined) return false;
+  if (typeof query.year !== 'number' || !Number.isFinite(query.year)) {
+    return true;
+  }
+  return Math.abs(release.year - query.year) <= 1;
+}
+
 /** Descending score order that stays sane with `-Infinity` (rejected). */
 function compareScores(a: number, b: number): number {
   const left = Number.isFinite(a) ? a : Number.NEGATIVE_INFINITY;
@@ -182,6 +213,65 @@ export function sanitizeTitle(title: string): string {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * One Prowlarr search term. The kind decides the matching rule: an id term is
+ * resolved exactly by Prowlarr's movie search types, while a text term only
+ * finds whatever each indexer's own name search happens to return, so it is
+ * held to the stricter identity rule (`strictTextMatch`, S2).
+ */
+interface SearchTerm {
+  value: string;
+  kind: 'id' | 'text';
+}
+
+/** A merged candidate and whether an id term is what found it. */
+interface MergedCandidate {
+  candidate: IndexerCandidate;
+  byId: boolean;
+}
+
+/**
+ * Search terms, in preference order: exact ids first, then every title
+ * variant.
+ *
+ * The IMDb id leads because it is what Prowlarr's movie search types actually
+ * support on indexers such as YTS (`q`, `imdbId`; no `tmdbId`). The titles
+ * come last but are always sent: the 83 text-only public indexers (The Pirate
+ * Bay, 1337x, LimeTorrents…) answer nothing else (T1/S1).
+ */
+function queryTerms(query: IndexerQuery): SearchTerm[] {
+  const terms: SearchTerm[] = [];
+  const seen = new Set<string>();
+  const add = (kind: SearchTerm['kind'], value: string): void => {
+    const key = value.toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    terms.push({ kind, value });
+  };
+
+  const imdbId = normalizeImdbId(query.imdbId);
+  if (imdbId) add('id', `imdbid:${imdbId}`);
+  if (typeof query.tmdbId === 'number' && Number.isFinite(query.tmdbId)) {
+    add('id', `tmdbid:${query.tmdbId}`);
+  }
+  for (const variant of [query.title, ...(query.altTitles ?? [])]) {
+    const title = sanitizeTitle(typeof variant === 'string' ? variant : '');
+    if (title) add('text', title);
+  }
+  return terms;
+}
+
+/**
+ * Identity of a candidate across result sets: the info hash when the indexer
+ * sent one (the same torrent on two indexers is one choice), else the indexer
+ * and the name — which is all a hash-less release has to be matched by, and
+ * all it could ever be sent back as.
+ */
+function candidateKey(candidate: IndexerCandidate): string {
+  if (candidate.infoHash !== null) return `hash:${candidate.infoHash}`;
+  return `name:${(candidate.indexer ?? '').toLowerCase()}|${candidate.title.toLowerCase()}`;
 }
 
 export function createIndexer(options: IndexerOptions): Indexer {
@@ -228,26 +318,45 @@ export function createIndexer(options: IndexerOptions): Indexer {
   }
 
   /**
-   * Search terms in preference order: exact ids first, then the title.
-   * The IMDb id leads because it is what Prowlarr's movie search types
-   * actually support on indexers such as YTS (`q`, `imdbId`; no `tmdbId`).
+   * Every term is its own Prowlarr request, a few at a time. A text term is an
+   * extra chance to find the movie, never a requirement: one failing indexer
+   * group must not throw away what the others found. Only when *every* term
+   * failed is the search itself failed.
    */
-  function queryTerms(query: IndexerQuery): string[] {
-    const terms: string[] = [];
-    const imdbId = normalizeImdbId(query.imdbId);
-    if (imdbId) terms.push(`imdbid:${imdbId}`);
-    if (typeof query.tmdbId === 'number' && Number.isFinite(query.tmdbId)) {
-      terms.push(`tmdbid:${query.tmdbId}`);
-    }
-    const title = sanitizeTitle(query.title);
-    if (title) terms.push(title);
-    return terms;
+  async function runTerms(
+    terms: SearchTerm[],
+  ): Promise<{ results: (RawRelease[] | null)[]; errors: unknown[] }> {
+    const results: (RawRelease[] | null)[] = terms.map(() => null);
+    const errors: unknown[] = terms.map(() => null);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        const index = next;
+        next += 1;
+        if (index >= terms.length) return;
+        try {
+          results[index] = await rawSearch(terms[index].value);
+        } catch (error) {
+          errors[index] = error;
+        }
+      }
+    };
+    // Results stay in term order whatever finishes first, so the merge below
+    // is deterministic.
+    await Promise.all(
+      Array.from(
+        { length: Math.min(MAX_PARALLEL_TERMS, terms.length) },
+        () => worker(),
+      ),
+    );
+    return { results, errors };
   }
 
   function toCandidate(
     raw: RawRelease,
     query: IndexerQuery,
     includeRejected: boolean,
+    source: SearchTerm['kind'],
   ): IndexerCandidate | null {
     const title = asText(raw.title);
     const infoHash = asText(raw.infoHash)?.toLowerCase() ?? null;
@@ -258,6 +367,9 @@ export function createIndexer(options: IndexerOptions): Indexer {
     const rejectedReason = rejectionReason(release);
     if (rejectedReason !== null && !includeRejected) return null;
     if (!matchesRequest(raw, release, query)) return null;
+    // S2: the ids an indexer sends are authoritative (`matchesRequest`), but a
+    // release the text search found has nothing but its own name to prove it.
+    if (source === 'text' && !strictTextMatch(release, query)) return null;
 
     const base: ScoreableRelease = {
       release,
@@ -279,14 +391,57 @@ export function createIndexer(options: IndexerOptions): Indexer {
     };
   }
 
+  /**
+   * Merge every result set into one list (T1/S1): the same torrent is offered
+   * by several indexers, so one info hash can arrive from more than one term.
+   * One candidate survives — the copy an id term found (that is the
+   * authoritative identity), else the copy with the healthier swarm.
+   */
+  function mergeResults(
+    terms: SearchTerm[],
+    results: (RawRelease[] | null)[],
+    query: IndexerQuery,
+    includeRejected: boolean,
+  ): IndexerCandidate[] {
+    const merged = new Map<string, MergedCandidate>();
+    for (let index = 0; index < terms.length; index += 1) {
+      const raw = results[index];
+      if (!raw) continue;
+      const byId = terms[index].kind === 'id';
+      for (const release of raw) {
+        const candidate = toCandidate(
+          release,
+          query,
+          includeRejected,
+          terms[index].kind,
+        );
+        if (!candidate) continue;
+        const key = candidateKey(candidate);
+        const existing = merged.get(key);
+        if (!existing) {
+          merged.set(key, { candidate, byId });
+          continue;
+        }
+        const better =
+          (byId && !existing.byId) ||
+          (byId === existing.byId &&
+            candidate.seeders > existing.candidate.seeders);
+        if (better) merged.set(key, { candidate, byId });
+      }
+    }
+    return [...merged.values()].map((entry) => entry.candidate);
+  }
+
   /** Results depend on the identity of the request, so it is in the key. */
-  function cacheKeyFor(terms: string[], query: IndexerQuery): string {
+  function cacheKeyFor(terms: SearchTerm[], query: IndexerQuery): string {
     const identity = [
       query.tmdbId ?? '',
       normalizeImdbId(query.imdbId) ?? '',
       query.year ?? '',
     ].join('/');
-    return `${terms.join('|')}#${identity}`;
+    // The terms carry the title variants, so a new variant is a new entry.
+    const searched = terms.map((term) => `${term.kind}:${term.value}`).join('|');
+    return `${searched}#${identity}`;
   }
 
   return {
@@ -302,18 +457,19 @@ export function createIndexer(options: IndexerOptions): Indexer {
       const hit = cache.get(key);
       if (hit && hit.expiresAt > now()) return hit.value;
 
-      let raw: RawRelease[] = [];
-      for (const term of terms) {
-        raw = await rawSearch(term);
-        // Id search is exact; only fall back when it found nothing.
-        if (raw.length > 0) break;
+      const { results, errors } = await runTerms(terms);
+      if (results.every((raw) => raw === null)) {
+        // Nothing answered: that is an upstream outage, and the route maps the
+        // error's status exactly as it always did.
+        throw errors.find((error) => error !== null);
       }
 
-      const candidates: IndexerCandidate[] = [];
-      for (const release of raw) {
-        const candidate = toCandidate(release, query, includeRejected);
-        if (candidate) candidates.push(candidate);
-      }
+      const candidates = mergeResults(
+        terms,
+        results,
+        query,
+        includeRejected,
+      );
       // Best first. A rejected release scores `-Infinity`, so it sorts last
       // without ever making the comparison NaN.
       candidates.sort((a, b) => compareScores(a.score, b.score));

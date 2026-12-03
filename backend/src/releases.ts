@@ -31,6 +31,12 @@ export interface ReleaseOption {
   id: string | null;
   /** The release name as the indexer reported it. */
   name: string;
+  /**
+   * The indexer Prowlarr reports the release from (T1/S1), e.g. `YTS` or
+   * `The Pirate Bay`; `null` when the payload carries none. It is the only
+   * thing about the source the picker shows — never the proxy url or a key.
+   */
+  indexer: string | null;
   resolution: string | null;
   source: string | null;
   codec: string | null;
@@ -102,6 +108,7 @@ export function buildReleaseOptions(
     releases.push({
       id: candidate.infoHash,
       name: candidate.title,
+      indexer: candidate.indexer,
       resolution: release.resolution ?? null,
       source: release.source ?? null,
       codec: release.codec ?? null,

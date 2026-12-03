@@ -32,6 +32,7 @@ function release(overrides: Partial<ReleaseOption> = {}): ReleaseOption {
     current: false,
     eligible: true,
     rejectedReason: null,
+    indexer: 'YTS',
     ...overrides,
   };
 }
@@ -135,6 +136,23 @@ describe('release rows (S1)', () => {
     ).toBe('fff666');
     expect(recommendedRelease([release()])).toBeNull();
     expect(recommendedRelease([])).toBeNull();
+  });
+});
+
+// --- T1: which indexer a release came from (S1) ---------------------------
+
+describe('the indexer label (T1)', () => {
+  it('carries the indexer of each row', () => {
+    const rows = releaseRows([
+      release({ indexer: 'YTS' }),
+      release({ id: 'aaa111', indexer: 'The Pirate Bay' }),
+    ]);
+
+    expect(rows.map((row) => row.indexer)).toEqual(['YTS', 'The Pirate Bay']);
+  });
+
+  it('has no label when the release came from no named indexer', () => {
+    expect(releaseRows([release({ indexer: null })])[0].indexer).toBeNull();
   });
 });
 

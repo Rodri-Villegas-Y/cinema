@@ -104,6 +104,37 @@ const USENET = {
   indexer: 'TestIndexer',
 };
 
+/**
+ * T1/S1: live evidence L2 — Prowlarr's The Pirate Bay answers the titles
+ * (Spanish, original Korean and English), only YTS answers the IMDb id, so a
+ * search without the title variants never reaches a text-only indexer.
+ */
+const MAN_FROM_NOWHERE_RAW = {
+  id: 51608,
+  title: 'El hombre sin pasado',
+  original_title: '아저씨',
+  imdb_id: 'tt1527788',
+  overview: 'A quiet pawnshop keeper.',
+  poster_path: null,
+  backdrop_path: null,
+  vote_average: 7.8,
+  release_date: '2010-08-04',
+  original_language: 'ko',
+  adult: false,
+};
+
+/** A release only a text-only indexer knows about (no ids at all). */
+const MAN_FROM_NOWHERE_TPB = {
+  title: 'The Man from Nowhere 2010 1080p BluRay x264-PiRaTeS',
+  size: 8 * GB,
+  seeders: 6,
+  leechers: 1,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/51',
+  infoHash: '515151',
+  indexer: 'The Pirate Bay',
+};
+
 // --- fake upstreams ------------------------------------------------------
 
 interface FakeResponse {
@@ -437,6 +468,92 @@ describe('GET /api/library/availability', () => {
 
     const queries = searchCalls().map((u) => u.searchParams.get('query'));
     expect(queries).toEqual(['imdbid:tt0133093', 'tmdbid:603', 'The Matrix']);
+  });
+
+  it('searches the original and English titles too (S1)', async () => {
+    const english: URL[] = [];
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        // The details call is the localized one; the English title is a
+        // second, separately cached call (T1).
+        if (url.searchParams.get('language') === 'en-US') {
+          english.push(url);
+          return { body: { ...MAN_FROM_NOWHERE_RAW, title: 'The Man from Nowhere' } };
+        }
+        return { body: MAN_FROM_NOWHERE_RAW };
+      }
+      if (url.pathname === '/api/v1/search') return { body: [] };
+      return { status: 404, body: {} };
+    };
+
+    const res = await authedGet('/api/library/availability?tmdbId=51608');
+    expect(res.statusCode).toBe(200);
+
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+      '아저씨',
+      'The Man from Nowhere',
+    ]);
+    expect(english).toHaveLength(1);
+    expect(res.json()).toEqual({ available: false, candidates: [] });
+  });
+
+  it('does not repeat a title variant (S1)', async () => {
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        return url.searchParams.get('language') === 'en-US'
+          ? { body: { ...MAN_FROM_NOWHERE_RAW, title: 'El hombre sin pasado' } }
+          : {
+              body: {
+                ...MAN_FROM_NOWHERE_RAW,
+                original_title: 'El hombre sin pasado',
+              },
+            };
+      }
+      if (url.pathname === '/api/v1/search') return { body: [] };
+      return { status: 404, body: {} };
+    };
+
+    await authedGet('/api/library/availability?tmdbId=51608');
+
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+    ]);
+  });
+
+  it('still searches when the English-title lookup fails (S1)', async () => {
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        return url.searchParams.get('language') === 'en-US'
+          ? { status: 500, body: { status_message: 'boom' } }
+          : { body: MAN_FROM_NOWHERE_RAW };
+      }
+      if (url.pathname === '/api/v1/search') {
+        return url.searchParams.get('query') === '아저씨'
+          ? { body: [MAN_FROM_NOWHERE_TPB] }
+          : { body: [] };
+      }
+      return { status: 404, body: {} };
+    };
+
+    const res = await authedGet('/api/library/availability?tmdbId=51608');
+
+    expect(res.statusCode).toBe(200);
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+      '아저씨',
+    ]);
+    // The extra call is an extra term, never a reason to fail the search.
+    expect(res.json()).toMatchObject({
+      available: true,
+      candidates: [{ title: MAN_FROM_NOWHERE_TPB.title, indexer: 'The Pirate Bay' }],
+    });
   });
 
   it('reports nothing available when no release survives', async () => {
@@ -1648,6 +1765,28 @@ describe('GET /api/library/releases (S1)', () => {
       rejectedReason: null,
     });
     expect(releases.filter((r) => r.recommended)).toHaveLength(1);
+  });
+
+  it('labels each release with the indexer that found it (T1)', async () => {
+    respond = (url) =>
+      url.pathname === '/api/v1/search'
+        ? {
+            body: [
+              { ...WEB_DL_1080, indexer: 'YTS' },
+              { ...WEB_DL_720, indexer: 'The Pirate Bay' },
+            ],
+          }
+        : defaultResponder(url);
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const releases = res.json().releases as { name: string; indexer: string }[];
+
+    expect(
+      Object.fromEntries(releases.map((r) => [r.name, r.indexer])),
+    ).toEqual({
+      [WEB_DL_1080.title]: 'YTS',
+      [WEB_DL_720.title]: 'The Pirate Bay',
+    });
   });
 
   it('keeps the releases the profile rejects and says why', async () => {

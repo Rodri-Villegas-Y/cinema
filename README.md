@@ -80,11 +80,21 @@ networks entirely — use at your own risk.
 - **Advanced download** — pick the release yourself when the automatic choice
   is wrong, for example the 720p that carries the original audio instead of
   the default 1080p. The picker lists every release the indexers found with
-  its quality, size, seeders and the language tags read from its name, marks
-  the one the normal Download would take, and starts the one you choose. The
-  same picker replaces the file of a movie you already play (see Detail).
+  its quality, size, seeders, the indexer it came from and the language tags
+  read from its name, marks the one the normal Download would take, and starts
+  the one you choose. The same picker replaces the file of a movie you already
+  play (see Detail).
 - Availability is checked **per movie, on demand** through Prowlarr (never for
   whole lists — indexers rate-limit).
+- **Every indexer you add in Prowlarr is used.** A search sends the IMDb/TMDB
+  id (which only YTS and RuTor understand) *and* the movie's titles — the
+  localized one, TMDB's original title and the English one — so the 80+ public
+  text-only indexers (The Pirate Bay, 1337x, LimeTorrents…) contribute too.
+  The same torrent on two indexers is one choice, and a release found by title
+  only has to carry the movie's year (±1) in its name: a title cannot tell a
+  remake from the original, an id can. **Adding a source** is adding the
+  indexer in Prowlarr (*Indexers → Add*): no Cinema setting, no restart, and
+  the search cache expires after 2 minutes.
 - **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only
   hosts), Max, Minimal, Manual. CAM/TS releases and H.264 10-bit are always
   rejected.
@@ -220,8 +230,9 @@ media:      requested → searching → downloading → importing → ready
 subtitles:  pending → searching → syncing → translating → generating → ready | none
 ```
 
-1. You press **Download**: the backend asks Prowlarr for releases, picks one by
-   quality profile, and adds it to qBittorrent.
+1. You press **Download**: the backend asks Prowlarr for releases — by IMDb/
+   TMDB id and by the movie's titles, so text-only indexers answer too — picks
+   one by quality profile, and adds it to qBittorrent.
 2. When the file list arrives it is safety-checked, then the download runs
    (dead swarm or stall → next release).
 3. The finished video is **hardlinked** into

@@ -17,7 +17,7 @@ Workers read this file until `## Log`, plus `AGENTS.md` and
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1, S2 | Indexer search runs the IMDb-id query plus text queries (TMDB title, original title, English title), merges and dedupes by info hash, strict year rule for text-only hits; picker shows the indexer of each release | in progress | — |
+| T1 | S1, S2 | Indexer search runs the IMDb-id query plus text queries (TMDB title, original title, English title), merges and dedupes by info hash, strict year rule for text-only hits; picker shows the indexer of each release | done | — |
 
 ## Log
 
@@ -36,3 +36,32 @@ Workers read this file until `## Log`, plus `AGENTS.md` and
   (1337x, The Pirate Bay, LimeTorrents, Nyaa, Knaben, TorrentDownload,
   KickassTorrents…) are text-only. Indexers need no restart; Cinema's own search
   cache lives 2 min.
+- **L3** — T1 implemented. `indexer.search` now runs every term (id terms +
+  one text term per distinct title variant) as its own Prowlarr request, at
+  most 4 in flight, results kept in term order so the merge is deterministic;
+  `IndexerQuery.altTitles` carries the variants (sanitized, deduped
+  case-insensitively, empties skipped by `sanitizeTitle`). The route builds
+  them in `searchQueryFor(tmdb, tmdbId, movie)` from `originalTitle` plus a new
+  cached `tmdb.englishTitle(id)` (`/movie/{id}?language=en-US`, used only on
+  the search path; a failure or a missing English title just drops the term).
+  Merge: one candidate per lowercase info hash (an id-term copy wins, else the
+  higher seeders), hash-less ones by indexer + title. S2: a text-only hit must
+  carry the movie year ±1, and a text hit without a year is dropped; id-term
+  hits keep the old `matchesRequest` rules and a Prowlarr tmdb/imdb id mismatch
+  still drops the candidate whatever set returned it. Resilience: a failing
+  term is tolerated, an every-term failure still throws the same `IndexerError`
+  (502/503 unchanged). Cache key = the terms (so the variants) + the request
+  identity + `includeRejected`, 2 min TTL. Picker: `ReleaseOption.indexer`
+  (name only) rendered as a muted `reltag` pill; nothing else leaves the
+  server.
+- **L4** — Verification. backend 632 passed / 2 skipped, web 351 passed, both
+  typechecks and the web build clean. Differential check against HEAD's
+  `backend/src` (scratch copy run with `tsx`): for a fixture where only the id
+  term answers, old vs new candidates are byte-identical (3/3, same order), so
+  the id-only flows (`request`, availability, T8 upgrade, releases) keep their
+  behaviour. Live Prowlarr behaviour (The Pirate Bay really answering the
+  Spanish / Korean / English titles for tmdb 51608) is checked by the parent
+  afterwards; nothing here touches Prowlarr itself.
+- **L5** — Left for the parent on purpose: `backend/src/downloads.ts` (the
+  retry/fallback chain) still searches with `title` only — it is outside T1's
+  edit surfaces; the id terms cover it and `altTitles` is optional.

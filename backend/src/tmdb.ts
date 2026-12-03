@@ -112,6 +112,14 @@ export interface Tmdb {
    * details page stays inside TMDB's rate limit.
    */
   movieDetails(tmdbId: number): Promise<TmdbMovieDetails>;
+  /**
+   * The movie's English title (`/movie/{id}?language=en-US`), `null` when TMDB
+   * has none. Only the release search uses it (T1/S1): text-only indexers
+   * index the English name, and the details endpoint answers in the UI
+   * language. Cached like every other call, so the extra term costs one
+   * request per movie.
+   */
+  englishTitle(tmdbId: number): Promise<string | null>;
 }
 
 export type FetchLike = (url: string) => Promise<Response>;
@@ -420,6 +428,17 @@ export function createTmdb(options: TmdbOptions): Tmdb {
         append_to_response: 'credits',
       });
       return mapMovieDetails(raw);
+    },
+
+    async englishTitle(tmdbId: number) {
+      // An explicit `language` beats the instance one in `get`, and it is part
+      // of the cache key, so this response never overwrites the localized
+      // details entry.
+      const raw = await get<RawMovie>(`/movie/${tmdbId}`, {
+        language: 'en-US',
+      });
+      const title = typeof raw.title === 'string' ? raw.title.trim() : '';
+      return title.length > 0 ? title : null;
     },
   };
 }
