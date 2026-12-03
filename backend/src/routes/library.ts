@@ -8,17 +8,18 @@
 
 import { z } from 'zod';
 import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
-import { TmdbError, type Tmdb, type TmdbMovieDetails } from '../tmdb.js';
+import { TmdbError, type Tmdb } from '../tmdb.js';
 import {
   IndexerError,
+  autoPickPool,
+  pickAutoRelease,
+  searchQueryFor,
   type Indexer,
   type IndexerCandidate,
-  type IndexerQuery,
 } from '../indexer.js';
 import {
   QUALITY_PROFILES,
   isQualityProfile,
-  pickRelease,
   qualityLabel,
   type QualityProfile,
 } from '../quality.js';
@@ -158,36 +159,6 @@ function candidateDto(candidate: IndexerCandidate) {
     proper: release.proper,
     repack: release.repack,
     complete: release.complete,
-  };
-}
-
-/**
- * What the indexer needs to find this exact movie: the ids when TMDB knows
- * them, the year (which separates sequels and remakes that share a title) and
- * every name the movie is known by (T1/S1).
- *
- * The ids only reach the indexers that support an id search (YTS, RuTor); the
- * 80+ text-only ones (The Pirate Bay, 1337x…) are only reachable through the
- * titles. The localized title alone is not enough either: a Spanish title is
- * only in the Spanish dubs' names, while the original and the English titles
- * find the rest (live evidence L2). The English title is a `language=en-US`
- * details call; TMDB failing there or having no English title only means the
- * search runs with the variants it has.
- */
-async function searchQueryFor(
-  tmdb: Tmdb,
-  tmdbId: number,
-  movie: TmdbMovieDetails,
-): Promise<IndexerQuery> {
-  const english = await tmdb.englishTitle(tmdbId).catch(() => null);
-  return {
-    tmdbId,
-    imdbId: movie.imdbId ?? undefined,
-    title: movie.title,
-    // Sanitized, deduped and emptied by the indexer, which owns the query
-    // shape: one place decides which terms are worth a request.
-    altTitles: [movie.originalTitle, english ?? ''],
-    year: movie.year ?? undefined,
   };
 }
 
@@ -331,7 +302,13 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     const candidates = await indexer.search(
       await searchQueryFor(tmdb, tmdbId, movie),
     );
-    const capped = candidates.slice(0, MAX_CANDIDATES);
+    // L6: the hint counts what a normal Download could fetch, so it counts the
+    // pool the automatic pick walks — the id-found releases when there are
+    // any, every release otherwise. A text-only hit never inflates it.
+    const pool = autoPickPool(candidates, profileFor(tmdbId), {
+      preferH264: capabilities ? capabilities.preferH264() : preferH264,
+    });
+    const capped = pool.slice(0, MAX_CANDIDATES);
     return {
       available: capped.length > 0,
       candidates: capped.map(candidateDto),
@@ -511,7 +488,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         });
         throw err;
       }
-      selected = pickRelease(candidates, profile, {
+      selected = pickAutoRelease(candidates, profile, {
         preferH264: capabilities ? capabilities.preferH264() : preferH264,
       });
     }

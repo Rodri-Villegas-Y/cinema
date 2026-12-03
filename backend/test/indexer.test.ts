@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { createIndexer, type IndexerFetch } from '../src/indexer.js';
+import {
+  createIndexer,
+  pickAutoRelease,
+  type IndexerFetch,
+} from '../src/indexer.js';
+import { score } from '../src/quality.js';
 
 const GB = 1024 ** 3;
 const BASE = 'https://prowlarr.test';
@@ -696,5 +701,310 @@ describe('indexer: releases the picker shows (S1)', () => {
       'tmdbid:78',
       'Blade Runner',
     ]);
+  });
+});
+
+// --- L6: a text hit has to name the movie, not just carry its year ---------
+
+/** A text-only indexer hit (no ids at all, like The Pirate Bay). */
+function textHit(title: string, infoHash: string, seeders = 10) {
+  return {
+    title,
+    size: 2 * GB,
+    seeders,
+    leechers: 1,
+    protocol: 'torrent',
+    downloadUrl: `https://prowlarr.test/dl/${infoHash}`,
+    infoHash,
+    indexer: 'The Pirate Bay',
+  };
+}
+
+/** Answers only the text terms: the id-capable indexers found nothing. */
+function textIndexer(releases: unknown[]) {
+  return stub((query) =>
+    query.startsWith('imdbid:') || query.startsWith('tmdbid:')
+      ? []
+      : releases,
+  );
+}
+
+describe('indexer: a text hit must name the movie (L6, S2)', () => {
+  it('drops the sequels that carry the same year as the movie', async () => {
+    // Live evidence L6: The Matrix, its two sequels and every other 1999
+    // release of the saga answered the title query, and the year rule could
+    // not tell them apart.
+    const prowlarr = textIndexer([
+      textHit('The Matrix 1999 1080p BluRay x264-GRP', 'a0000001'),
+      textHit('The Matrix Reloaded (1999) 1080p BrRip x264 -YIFY', 'a0000002'),
+      textHit('The Matrix Revolutions (1999) 1080p BrRip x264 -YIFY', 'a0000003'),
+    ]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({ year: 1999, title: 'The Matrix' });
+
+    expect(candidates.map((c) => c.title)).toEqual([
+      'The Matrix 1999 1080p BluRay x264-GRP',
+    ]);
+  });
+
+  it('matches the name through case, accents and punctuation', async () => {
+    const prowlarr = textIndexer([
+      textHit('AMELIE 2001 1080p BluRay x264-GRP', 'b0000001'),
+      textHit('Amelie.(2001).1080p.BluRay.x264-GRP', 'b0000002'),
+      textHit('Amelie Poulain 2001 1080p BluRay x264-GRP', 'b0000003'),
+      textHit('The Matrix 2001 1080p BluRay x264-GRP', 'b0000004'),
+    ]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({ year: 2001, title: 'Amélie' });
+
+    // The accented query finds the unaccented names; a longer title with an
+    // extra word is another movie.
+    expect(candidates.map((c) => c.infoHash).sort()).toEqual([
+      'b0000001',
+      'b0000002',
+    ]);
+  });
+
+  it('accepts a leading article on either side of the match', async () => {
+    const withArticle = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: stub([textHit('Matrix 1999 1080p BluRay x264-GRP', 'c0000001')])
+        .fetch,
+    });
+    const withoutArticle = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: stub([
+        textHit('The Matrix 1999 1080p BluRay x264-GRP', 'c0000002'),
+      ]).fetch,
+    });
+
+    const a = await withArticle.search({ year: 1999, title: 'The Matrix' });
+    const b = await withoutArticle.search({ year: 1999, title: 'Matrix' });
+
+    expect(a.map((hit) => hit.infoHash)).toEqual(['c0000001']);
+    expect(b.map((hit) => hit.infoHash)).toEqual(['c0000002']);
+  });
+
+  it('accepts a hit named after any of the movie title variants', async () => {
+    // L2: the localized title, TMDB's original title and the English one each
+    // reach a different text-only release, Korean names included.
+    const prowlarr = textIndexer([
+      textHit('El hombre sin pasado 2010 1080p BluRay x264-PiRaTeS', 'd0000001'),
+      textHit('The Man from Nowhere 2010 1080p BluRay x264-PiRaTeS', 'd0000002'),
+      textHit('아저씨 2010 1080p BluRay x264-PiRaTeS', 'd0000003'),
+      textHit('The Man from Nowhere 2 2010 1080p BluRay x264-PiRaTeS', 'd0000004'),
+    ]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      tmdbId: 51608,
+      imdbId: 'tt1527788',
+      year: 2010,
+      title: 'El hombre sin pasado',
+      altTitles: ['아저씨', 'The Man from Nowhere'],
+    });
+
+    expect(candidates.map((c) => c.infoHash).sort()).toEqual([
+      'd0000001',
+      'd0000002',
+      'd0000003',
+    ]);
+  });
+
+  it('keeps an id-term hit whatever its name says', async () => {
+    // The ids Prowlarr reports are authoritative; the title rule is for the
+    // releases that carry no id at all.
+    const prowlarr = stub((query) =>
+      query === 'imdbid:tt0133093'
+        ? [
+            {
+              ...textHit('Шматрица (1999) [1080p] [BluRay] [YTS.MX]', 'e0000001'),
+              imdbId: 'tt0133093',
+              indexer: 'YTS',
+            },
+          ]
+        : [],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      imdbId: 'tt0133093',
+      year: 1999,
+      title: 'The Matrix',
+    });
+
+    expect(candidates.map((c) => c.infoHash)).toEqual(['e0000001']);
+    expect(candidates[0].found).toBe('id');
+  });
+});
+
+describe('indexer: which kind of term found a candidate (L6)', () => {
+  const ID_HIT = {
+    ...textHit('The Matrix 1999 1080p BluRay x264-YIFY', 'f0000001'),
+    imdbId: 'tt0133093',
+    indexer: 'YTS',
+  };
+  const TEXT_ONLY = {
+    ...textHit('The Matrix 1999 1080p WEB-DL H.264 PiRaTeS', 'f0000002', 40),
+    size: 7.6 * GB,
+  };
+
+  it('marks the id-term and the text-only candidates', async () => {
+    const prowlarr = stub((query) =>
+      query === 'imdbid:tt0133093' ? [ID_HIT] : [TEXT_ONLY],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      imdbId: 'tt0133093',
+      year: 1999,
+      title: 'The Matrix',
+    });
+
+    expect(
+      candidates.map((c) => [c.infoHash, c.found]).sort(),
+    ).toEqual([
+      ['f0000001', 'id'],
+      ['f0000002', 'text'],
+    ]);
+  });
+
+  it('counts a torrent both terms found as an id-term hit', async () => {
+    const sameTorrent = { ...TEXT_ONLY, infoHash: ID_HIT.infoHash };
+    const prowlarr = stub((query) =>
+      query === 'imdbid:tt0133093' ? [ID_HIT] : [sameTorrent],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const candidates = await indexer.search({
+      imdbId: 'tt0133093',
+      year: 1999,
+      title: 'The Matrix',
+    });
+
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0]).toMatchObject({
+      infoHash: ID_HIT.infoHash,
+      found: 'id',
+    });
+  });
+
+  it('keeps the text-only hit when there is no id-term result at all', async () => {
+    const prowlarr = stub((query) =>
+      query.startsWith('imdbid:') ? [] : [TEXT_ONLY],
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const [candidate] = await indexer.search({
+      imdbId: 'tt0133093',
+      year: 1999,
+      title: 'The Matrix',
+    });
+
+    expect(candidate).toMatchObject({ infoHash: 'f0000002', found: 'text' });
+  });
+});
+
+describe('indexer: the automatic pick prefers the id indexers (L6)', () => {
+  const ID_1080_BDRIP = {
+    ...textHit('The Matrix 1999 1080p BluRay x264-YIFY', 'a0000011', 8),
+    imdbId: 'tt0133093',
+    indexer: 'YTS',
+  };
+  const TEXT_1080_WEB_DL = {
+    ...textHit('The Matrix 1999 1080p WEB-DL H.264 PiRaTeS', 'a0000012', 40),
+    size: 7.6 * GB,
+  };
+  const TEXT_1080_BDRIP = textHit(
+    'The Matrix 1999 1080p BDRip x264-GRP',
+    'a0000013',
+    2,
+  );
+  /** Always rejected by the profiles, so it is never an eligible pick. */
+  const ID_CAM = {
+    ...textHit('The Matrix 1999 HDCAM x264-BAD', 'a0000014', 99),
+    imdbId: 'tt0133093',
+    indexer: 'YTS',
+  };
+
+  async function search(
+    idTerm: unknown[],
+    textTerm: unknown[],
+    includeRejected = false,
+  ) {
+    const prowlarr = stub((query) =>
+      query.startsWith('imdbid:') ? idTerm : textTerm,
+    );
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+    return indexer.search(
+      { imdbId: 'tt0133093', year: 1999, title: 'The Matrix' },
+      { includeRejected },
+    );
+  }
+
+  it('takes the id-found release even when a text hit scores better', async () => {
+    const candidates = await search([ID_1080_BDRIP], [TEXT_1080_WEB_DL]);
+    const byId = candidates.find((c) => c.found === 'id')!;
+    const text = candidates.find((c) => c.found === 'text')!;
+
+    // The live regression (L6): the text-only WEB-DL outranks the YTS BRRip...
+    expect(score(text, 'auto')).toBeGreaterThan(score(byId, 'auto'));
+    // ...and the automatic pick still takes the id-found release.
+    expect(pickAutoRelease(candidates, 'auto')).toBe(byId);
+  });
+
+  it('falls back to the best text hit when no id term found anything', async () => {
+    const candidates = await search([], [TEXT_1080_BDRIP, TEXT_1080_WEB_DL]);
+
+    expect(candidates.every((c) => c.found === 'text')).toBe(true);
+    expect(pickAutoRelease(candidates, 'auto')?.infoHash).toBe(
+      'a0000012',
+    );
+  });
+
+  it('ignores a rejected id-found release and falls back to the text hits', async () => {
+    // The picker's search keeps always-rejected releases (`includeRejected`),
+    // so an ineligible id-term hit must not block the text-only fallback.
+    const candidates = await search([ID_CAM], [TEXT_1080_WEB_DL], true);
+    const cam = candidates.find((c) => c.infoHash === 'a0000014');
+
+    expect(cam?.found).toBe('id');
+    expect(pickAutoRelease(candidates, 'auto')?.infoHash).toBe('a0000012');
   });
 });

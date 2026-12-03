@@ -91,10 +91,18 @@ networks entirely — use at your own risk.
   localized one, TMDB's original title and the English one — so the 80+ public
   text-only indexers (The Pirate Bay, 1337x, LimeTorrents…) contribute too.
   The same torrent on two indexers is one choice, and a release found by title
-  only has to carry the movie's year (±1) in its name: a title cannot tell a
-  remake from the original, an id can. **Adding a source** is adding the
+  only has to prove itself with its name: it must carry the movie's year (±1)
+  **and** be one of its known titles (case, accents, punctuation and a leading
+  "The" do not matter), so sequels that share a year are dropped. A release
+  found by id keeps today's rules. **Adding a source** is adding the
   indexer in Prowlarr (*Indexers → Add*): no Cinema setting, no restart, and
   the search cache expires after 2 minutes.
+- **The automatic pick stays with the id indexers.** When the movie's id
+  search returns something eligible, a normal Download takes the best of those
+  releases; text-only hits are the fallback for movies the id indexers do not
+  know. Adding The Pirate Bay therefore cannot silently change the release a
+  plain Download fetches, and the picker's *Recommended* row follows the same
+  rule.
 - **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only
   hosts), Max, Minimal, Manual. CAM/TS releases and H.264 10-bit are always
   rejected.
@@ -232,7 +240,8 @@ subtitles:  pending → searching → syncing → translating → generating →
 
 1. You press **Download**: the backend asks Prowlarr for releases — by IMDb/
    TMDB id and by the movie's titles, so text-only indexers answer too — picks
-   one by quality profile, and adds it to qBittorrent.
+   one by quality profile (preferring what the id indexers found), and adds it
+   to qBittorrent.
 2. When the file list arrives it is safety-checked, then the download runs
    (dead swarm or stall → next release).
 3. The finished video is **hardlinked** into

@@ -12,9 +12,8 @@
  * leaves the server).
  */
 
-import type { IndexerCandidate } from './indexer.js';
+import { pickAutoRelease, type IndexerCandidate } from './indexer.js';
 import {
-  pickRelease,
   score,
   type QualityOptions,
   type QualityProfile,
@@ -87,8 +86,9 @@ export function buildReleaseOptions(
   currentInfoHash: string | null = null,
 ): ReleaseOption[] {
   // The recommendation is computed on the candidates as the request flow sees
-  // them (indexer order), so it is the release Download itself would take.
-  const recommended = pickRelease(candidates, profile, options);
+  // them (indexer order), with the same rule (`pickAutoRelease`, L6), so it is
+  // the release Download itself would take — not just the best-scoring row.
+  const recommended = pickAutoRelease(candidates, profile, options);
 
   const ordered = [...candidates].sort((a, b) => {
     const left = profileScore(a, profile, options);

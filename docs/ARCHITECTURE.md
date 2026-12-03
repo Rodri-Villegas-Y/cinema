@@ -133,7 +133,10 @@ Screens:
   **Phase 1 lists movies only**; series appear in phase 1.5.
 - **Detail** — metadata + "Available to download". Availability is checked
   **only here, on demand**, never for every card in a list: indexers
-  rate-limit and ban aggressive clients. The screen shows the original title
+  rate-limit and ban aggressive clients. The hint counts the releases a normal
+  *Download* could fetch (`autoPickPool`, so only what the id indexers know
+  when they know anything — L6), never the text-only extras. The screen shows
+  the original title
   when it differs from the displayed one, the runtime, the top billed cast
   (10, lead first; each one opens `/browse?cast=<id>:<name>`) and the crew
   members with job `Director` (→ `/browse?director=<id>:<name>`), plus the
@@ -156,7 +159,9 @@ Screens:
     choose instead of the automatic pick. The classic case is exactly this:
     the default 1080p carries only English audio while the 720p has the
     original Korean track. The row marked *Recommended* is what the plain
-    *Download* takes; releases the profile would always reject are listed with
+    *Download* takes — the same rule (`pickAutoRelease`), so it is the
+    id-indexer release even when a text-only hit scores higher (L6); releases
+    the profile would always reject are listed with
     a muted "not eligible for your profile" note so they can still be chosen.
     The dialog reuses the remove dialog's markup (`scrim`/`dialog`/`rmopts`),
     so it needs no per-theme rules of its own: a `fieldset` with native radios
@@ -363,10 +368,19 @@ The orchestrator and the **only** component the client talks to.
 
   The result sets are **merged**: the same info hash arriving from several
   indexers is one candidate (an id-term copy wins, else the healthier swarm),
-  and hash-less candidates dedupe by indexer + name. **A release only the text
-  search found has to prove itself by its name**: it must carry the movie's
-  year ±1, and a text hit with no year is dropped — a title alone cannot tell a
-  remake from the original. A release found by an id term keeps exactly the old
+  and hash-less candidates dedupe by indexer + name. Each candidate also
+  remembers **which kind of term found it** (`found: 'id' | 'text'`; a torrent
+  both sets returned counts as `id`), and that field is internal — it never
+  appears in an API response. **A release only the text search found has to
+  prove itself by its name**: it must carry the movie's year ±1 (a text hit
+  with no year is dropped) **and** its parsed title must equal one of the names
+  the movie is known by, both sides normalised (Unicode NFD, diacritics
+  stripped, lowercased, every run of non letter/digit collapsed to one space,
+  so Hangul and CJK titles survive whole) and tolerant of a leading article
+  (`the`, `el`, `la`, `los`, `las`, `le`, `les`, `un`, `una`) on either side, so
+  `Matrix` meets `The Matrix`. The year alone cannot identify a movie: The
+  Matrix, The Matrix Reloaded and The Matrix Revolutions are all 1999 releases
+  (live evidence L6). A release found by an id term keeps exactly the old
   rules (Prowlarr's ids are authoritative; a year more than one apart is the
   fallback for indexers that send none). The merged, score-sorted list is
   cached for 2 minutes keyed by the whole request — title variants included,
@@ -385,6 +399,22 @@ The orchestrator and the **only** component the client talks to.
   search picks it up (the per-search cache lives 2 minutes), because every
   configured indexer is queried through Prowlarr — id-capable ones by
   `imdbid:`/`tmdbid:`, text-only ones by the movie's titles.
+
+  **Which release the automatic pick takes** (`autoPickPool` +
+  `pickAutoRelease`, L6) is one rule everywhere: the request flow without a
+  `releaseId`, the availability hint, the download fallback chain, the
+  better-version search and the picker's *Recommended* row all walk the
+  **id-found candidates** when at least one of them is eligible, and fall back
+  to every candidate only when no id-term hit exists. Adding a text-only
+  indexer must never change what a normal Download fetches for a movie the id
+  indexers already know — live evidence L6 moved The Matrix from its YTS BRRip
+  to a 7.6 GB text-only WEB-DL — while a movie only The Pirate Bay has still
+  downloads. The picker keeps listing every release (rejected ones included),
+  so a text-only hit can always be chosen by hand. The search query itself is
+  built in one place (`searchQueryFor`) and shared by the library routes and
+  the download fallback chain, so a retry after a dead torrent searches exactly
+  what the first attempt searched, title variants included — the fallback
+  chain's TMDB client is injected (`DownloadsOptions.tmdb`).
 - **Torrent service** — qBittorrent Web API:
   - **pre-download safety check:** add the magnet paused, wait for
     metadata, inspect the file list; reject (state `rejected`, try the next
@@ -549,8 +579,11 @@ The comparison (`isBetterRelease`) is lexicographic over three ranks:
    transcoder exists, and any of them above HEVC without one.
 
 Size, seeders and the swarm decide *which* of the better candidates is taken
-(`pickRelease`), never *whether* an upgrade happens — and the torrent the item
-already plays is never a candidate, however its name parses.
+(`pickAutoRelease`), never *whether* an upgrade happens — and the torrent the
+item already plays is never a candidate, however its name parses. That pick
+has the same preference as a first download (L6): an eligible release the id
+terms found wins over a text-only hit, and the text hits are taken only when
+none exists.
 
 **Choosing the release instead (S1, T2).** The comparison above answers "is
 there something better?". The other question — "I want *that* release" — is

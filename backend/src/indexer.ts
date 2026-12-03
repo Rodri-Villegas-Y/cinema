@@ -10,12 +10,14 @@
 
 import { parseRelease, type ParsedRelease } from './release.js';
 import {
+  pickRelease,
   rejectionReason,
   score,
   type QualityOptions,
   type QualityProfile,
   type ScoreableRelease,
 } from './quality.js';
+import type { Tmdb, TmdbMovieDetails } from './tmdb.js';
 
 const DEFAULT_CACHE_TTL_MS = 2 * 60 * 1000;
 const DEFAULT_LIMIT = 20;
@@ -41,6 +43,15 @@ export interface IndexerCandidate extends ScoreableRelease {
   magnetUrl: string | null;
   infoHash: string | null;
   indexer: string | null;
+  /**
+   * Which kind of search term found this release (L6). `id` means an
+   * `imdbid:` / `tmdbid:` query returned it and Prowlarr's ids back the claim;
+   * `text` means only a title query did, so its own name is all the evidence
+   * there is. The same torrent found by both counts as `id`. The automatic
+   * pick prefers `id` candidates (`autoPickPool`); this field is internal and
+   * never leaves the backend.
+   */
+  found: 'id' | 'text';
   release: ParsedRelease;
   /** Quality score for the indexer's configured profile. */
   score: number;
@@ -183,20 +194,84 @@ function matchesRequest(
 }
 
 /**
- * S2: a release that only the text search found has to prove it is the right
- * movie from its own name — no ids came back with it. The year is the only
- * signal there is, so a name without one is unusable and a year more than one
- * off (release and premiere dates disagree upstream) is another movie.
+ * Leading articles that never identify a movie (L6): "Matrix" and "The
+ * Matrix" are the same film, "Fabuleux Destin…" and "Le Fabuleux Destin…"
+ * too, while "The Matrix Reloaded" stays another movie.
+ */
+const LEADING_ARTICLES = new Set([
+  'the',
+  'el',
+  'la',
+  'los',
+  'las',
+  'le',
+  'les',
+  'un',
+  'una',
+]);
+
+/**
+ * Comparison form of a title (L6): decomposed and stripped of its diacritics
+ * (`Amélie` = `Amelie`), lowercased, every run of non letter/digit turned into
+ * one space (`\p{L}`/`\p{N}`, so Hangul/CJK words survive whole) and trimmed.
+ */
+export function normalizeTitleForMatch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The normalized title without its first word when that word is an article. */
+function withoutLeadingArticle(title: string): string {
+  const space = title.indexOf(' ');
+  if (space < 0) return title;
+  return LEADING_ARTICLES.has(title.slice(0, space))
+    ? title.slice(space + 1)
+    : title;
+}
+
+/**
+ * Do two names label the same movie? Equal after normalization, or equal once
+ * a leading article is dropped on both sides (L6).
+ */
+function sameTitle(left: string, right: string): boolean {
+  const a = normalizeTitleForMatch(left);
+  const b = normalizeTitleForMatch(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return withoutLeadingArticle(a) === withoutLeadingArticle(b);
+}
+
+/**
+ * S2 + L6: a release that only the text search found has to prove it is the
+ * right movie from its own name — no ids came back with it. The name must
+ * carry the year (±1: release and premiere dates disagree upstream; a name
+ * with no year is unusable) **and** its parsed title must be one of the names
+ * the movie is known by. The year alone cannot tell sequels apart: The Matrix,
+ * The Matrix Reloaded and The Matrix Revolutions are all 1999 releases.
  */
 function strictTextMatch(
   release: ParsedRelease,
   query: IndexerQuery,
 ): boolean {
   if (release.year === undefined) return false;
-  if (typeof query.year !== 'number' || !Number.isFinite(query.year)) {
-    return true;
+  if (typeof query.year === 'number' && Number.isFinite(query.year)) {
+    if (Math.abs(release.year - query.year) > 1) return false;
   }
-  return Math.abs(release.year - query.year) <= 1;
+  return titleMatchesQuery(release.title, query);
+}
+
+/** Is this release title one of the names the requested movie is known by? */
+function titleMatchesQuery(releaseTitle: string, query: IndexerQuery): boolean {
+  for (const variant of [query.title, ...(query.altTitles ?? [])]) {
+    if (typeof variant !== 'string') continue;
+    if (sameTitle(releaseTitle, variant)) return true;
+  }
+  return false;
 }
 
 /** Descending score order that stays sane with `-Infinity` (rejected). */
@@ -213,6 +288,75 @@ export function sanitizeTitle(title: string): string {
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/**
+ * The one place that decides what an indexer search asks for (T1/S1): the ids
+ * TMDB knows, the year (which separates sequels and remakes that share a
+ * title) and every name the movie is known by.
+ *
+ * Shared by the library routes and the download fallback chain (L6) so a retry
+ * searches exactly what the first attempt searched instead of the localized
+ * title only: the ids reach the indexers that support an id search (YTS,
+ * RuTor), the 80+ text-only ones (The Pirate Bay, 1337x…) are only reachable
+ * through the titles, and the localized title alone is not enough — a Spanish
+ * title is only in the Spanish dubs' names, while the original and the English
+ * titles find the rest (live evidence L2).
+ *
+ * The English title is a `language=en-US` details call; TMDB failing there or
+ * having no English title only means the search runs without that variant.
+ */
+export async function searchQueryFor(
+  tmdb: Pick<Tmdb, 'englishTitle'>,
+  tmdbId: number,
+  movie: Pick<TmdbMovieDetails, 'imdbId' | 'title' | 'originalTitle' | 'year'>,
+): Promise<IndexerQuery> {
+  const english = await tmdb.englishTitle(tmdbId).catch(() => null);
+  return {
+    tmdbId,
+    imdbId: movie.imdbId ?? undefined,
+    title: movie.title,
+    // Sanitized, deduped and emptied by the indexer, which owns the query
+    // shape: one place decides which terms are worth a request.
+    altTitles: [movie.originalTitle, english ?? ''],
+    year: movie.year ?? undefined,
+  };
+}
+
+/**
+ * The candidates an automatic pick may choose from (L6): the ones an id term
+ * found when there is at least one eligible (not always-rejected) one, else
+ * every candidate.
+ *
+ * Adding a text-only indexer must not change what a normal Download fetches
+ * for a movie the id indexers already know — live evidence L6 moved The Matrix
+ * from its YTS BRRip to a 7.6 GB text-only WEB-DL — while a movie only the
+ * text indexers have still downloads. Text hits are the fallback, never a
+ * preference.
+ */
+export function autoPickPool<T extends IndexerCandidate>(
+  candidates: readonly T[],
+  profile: QualityProfile,
+  options: QualityOptions = {},
+): T[] {
+  const byId = candidates.filter((candidate) => candidate.found === 'id');
+  const eligible = byId.some((candidate) =>
+    Number.isFinite(score(candidate, profile, options)),
+  );
+  return eligible ? byId : [...candidates];
+}
+
+/**
+ * The release a normal Download takes: `pickRelease` over `autoPickPool`, so
+ * the request flow, the availability hint, the download fallback chain, the
+ * better-version search and the picker's *Recommended* row all agree (L6).
+ */
+export function pickAutoRelease<T extends IndexerCandidate>(
+  candidates: readonly T[],
+  profile: QualityProfile,
+  options: QualityOptions = {},
+): T | null {
+  return pickRelease(autoPickPool(candidates, profile, options), profile, options);
 }
 
 /**
@@ -385,6 +529,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
       magnetUrl: asText(raw.magnetUrl),
       infoHash,
       indexer: asText(raw.indexer),
+      found: source === 'id' ? 'id' : 'text',
       release,
       score: score(base, profile, qualityOptions),
       rejectedReason,

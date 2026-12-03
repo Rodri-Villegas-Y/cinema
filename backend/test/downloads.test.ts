@@ -175,11 +175,13 @@ function candidate(
   infoHash: string,
   seeders = 10,
   magnetUrl: string | null = null,
+  found: 'id' | 'text' = 'text',
 ): IndexerCandidate {
   const release = parseRelease(title);
   const size = 4 * GB;
   return {
     title,
+    found,
     size,
     seeders,
     leechers: 0,
@@ -220,6 +222,17 @@ function build(): void {
     library,
     indexer,
     torrent,
+    // T1/S1 + L6: the fallback chain searches the same title variants the
+    // request did, so a retry reaches the text-only indexers again.
+    tmdb: {
+      movieDetails: async () => ({
+        imdbId: 'tt0133093',
+        title: 'The Matrix',
+        originalTitle: 'Matrix',
+        year: 1999,
+      }),
+      englishTitle: async () => 'The Matrix',
+    },
     savePath: SAVE_PATH,
     downloadDir: SAVE_PATH,
     broadcast: (event) => broadcasts.push(event),
@@ -327,10 +340,23 @@ describe('startDownload', () => {
       { hashes: ['aaa'], deleteFiles: true },
       { hashes: ['bbb'], deleteFiles: true },
     ]);
-    // aaa is the stored release; each fallback re-runs the indexer search.
+    // aaa is the stored release; each fallback re-runs the indexer search,
+    // with the same title variants the request searched (L6).
     expect(indexer.queries).toEqual([
-      { tmdbId: 603, imdbId: undefined, year: 1999, title: 'The Matrix' },
-      { tmdbId: 603, imdbId: undefined, year: 1999, title: 'The Matrix' },
+      {
+        tmdbId: 603,
+        imdbId: 'tt0133093',
+        year: 1999,
+        title: 'The Matrix',
+        altTitles: ['Matrix', 'The Matrix'],
+      },
+      {
+        tmdbId: 603,
+        imdbId: 'tt0133093',
+        year: 1999,
+        title: 'The Matrix',
+        altTitles: ['Matrix', 'The Matrix'],
+      },
     ]);
     expect(torrent.started).toEqual([]);
 
@@ -1219,5 +1245,86 @@ describe('pollUpgrades (S8)', () => {
     broadcasts.length = 0;
     await downloads.pollDownloads();
     expect(broadcasts.map((event) => event.itemId)).toEqual([media.id]);
+  });
+});
+
+// --- L6: the fallback chain prefers what the id indexers know --------------
+
+describe('fallback chain (L6)', () => {
+  it('searches the same title variants the request searched', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [RAR_FILE]);
+    indexer.results = [
+      candidate('The.Matrix.1999.1080p.WEB-DL.H.264-GOOD', 'bbb', 50),
+    ];
+    torrent.setFiles('bbb', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    // The retry no longer searches the localized title alone: a text-only
+    // indexer that answered the original/English name answers it again.
+    expect(indexer.queries).toEqual([
+      {
+        tmdbId: 603,
+        imdbId: 'tt0133093',
+        year: 1999,
+        title: 'The Matrix',
+        altTitles: ['Matrix', 'The Matrix'],
+      },
+    ]);
+  });
+
+  it('prefers an id-found release over a better-scoring text-only one', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [RAR_FILE]);
+    const byId = candidate(
+      'The.Matrix.1999.1080p.BluRay.H.264-YIFY',
+      'bbb',
+      8,
+      null,
+      'id',
+    );
+    const textOnly = candidate(
+      'The.Matrix.1999.1080p.WEB-DL.H.264-PiRaTeS',
+      'ccc',
+      40,
+      null,
+      'text',
+    );
+    // Auto ranks WEB-DL above BluRay, so the text-only name scores higher...
+    expect(textOnly.score).toBeGreaterThan(byId.score);
+    indexer.results = [textOnly, byId];
+    torrent.setFiles('bbb', [MOVIE_FILE]);
+    torrent.setFiles('ccc', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    // ...and the retry still takes the id-found torrent.
+    expect(torrent.added.map((entry) => entry.infoHash)).toEqual([
+      'aaa',
+      'bbb',
+    ]);
+    expect(library.get(item.id)?.selectedInfoHash).toBe('bbb');
+  });
+
+  it('takes a text-only release when no id-found candidate is left', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [RAR_FILE]);
+    const textOnly = candidate(
+      'The.Matrix.1999.1080p.WEB-DL.H.264-PiRaTeS',
+      'ccc',
+      40,
+      null,
+      'text',
+    );
+    indexer.results = [textOnly];
+    torrent.setFiles('ccc', [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(torrent.added.map((entry) => entry.infoHash)).toEqual([
+      'aaa',
+      'ccc',
+    ]);
   });
 });

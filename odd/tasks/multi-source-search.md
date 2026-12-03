@@ -80,3 +80,41 @@ Workers read this file until `## Log`, plus `AGENTS.md` and
   falls back to text-only candidates only when no id-term candidate exists;
   Advanced download (releases listing) shows everything. The fallback chain in
   `backend/src/downloads.ts` must search with the same variants.
+- **L7** — Correction round for L6 (T1 stays done). `strictTextMatch` now also
+  requires the parsed release title to equal one of the query's title variants
+  after normalisation (`normalizeTitleForMatch`: NFD, diacritics stripped,
+  lowercased, every non letter/digit run → one space so Hangul/CJK survive,
+  trimmed) or to equal it once a leading article (`the`, `el`, `la`, `los`,
+  `las`, `le`, `les`, `un`, `una`) is dropped on both sides; id-term hits keep
+  exactly the old rules. Candidates carry `found: 'id' | 'text'` (a hash found
+  by both counts as `id`, the merge already preferred the id copy); the field is
+  internal — the route DTOs enumerate their fields, so nothing new leaves the
+  server and `/releases` keeps its exact payload. New `autoPickPool` +
+  `pickAutoRelease` in `indexer.ts` are the single pick rule: the id-found
+  candidates when at least one is eligible (not always-rejected), every
+  candidate otherwise. Used by the request flow, the availability hint (which
+  now counts that pool, so the hint says what a Download could fetch), the
+  releases listing's `recommended`, `pickUpgrade` and the download fallback
+  chain (media retry `pickAutoRelease`, upgrade `pickUpgrade`). The query
+  builder moved from the route into `indexer.ts` (`searchQueryFor`) and
+  `DownloadsOptions.tmdb` lets the fallback chain build the same terms, so a
+  retry searches the variants too. Evidence: backend 653 passed / 2 skipped
+  (+21 tests: matrix sequels dropped, accents/case/punctuation/article/Hangul
+  and the three variants, id hit without title match kept, `found` marking, the
+  pick preference in indexer/route/upgrade/fallback, and the fallback query
+  carrying `altTitles`), web 351, both typechecks and the web build clean. RED
+  observed by running the new tests against HEAD's `backend/src` (18 failures,
+  including the deliberately updated "rejects an unsafe release" assertion
+  which now expects the variants). Differential check against HEAD's
+  `backend/src` (scratch copy run with `tsx`) for an id-only fixture: identical
+  candidates, identical pick and identical `/releases` listing. One existing
+  assertion changed on purpose: "still searches when the English-title lookup
+  fails" now uses a Korean-named text hit, because an English-named release
+  cannot prove itself when TMDB's English title is unknown. Left for the
+  parent: `backend/src/index.ts` is outside this round's edit surfaces, so the
+  production `createDownloads({...})` still gets no `tmdb` — one line (`tmdb,`)
+  wires the shared builder into the live fallback chain; until then a retry
+  searches the item's stored facts (localized title + ids) exactly as before.
+- **L8** — Parent approved option 1 of the worker's open question: wired
+  `tmdb` into `createDownloads` in `backend/src/index.ts` (one line), so the
+  production fallback chain searches the same title variants.
