@@ -163,16 +163,46 @@ Screens:
     keeps it keyboard accessible and every row is a large hit target.
     - `GET /api/library/releases?tmdbId=` → `{ releases: [{ id, name,
       resolution, source, codec, bitDepth, audio, sizeBytes, seeders, leechers,
-      languages, recommended, eligible, rejectedReason }] }`, best first by the
-      item's saved (else default) quality profile, with the automatic pick
-      flagged. `id` is the only handle: the lowercase info hash. Magnet urls,
-      Prowlarr proxy urls and api keys never appear in the payload.
+      languages, recommended, current, eligible, rejectedReason }] }`, best
+      first by the item's saved (else default) quality profile, with the
+      automatic pick flagged. `id` is the only handle: the lowercase info
+      hash. Magnet urls, Prowlarr proxy urls and api keys never appear in the
+      payload.
+    - `current: true` (T2) marks the release the movie's file on disk came
+      from — the item of that TMDB id exists, has a `filePath` and its stored
+      `selectedInfoHash` matches the row's id, case-insensitively — so the
+      picker of a playable movie can label it *Current* and refuse to
+      download it again. A movie without a file flags nothing: the hash a
+      failed attempt stored is not a current release, so that row stays
+      chooseable for the retry.
     - `POST /api/library/request` accepts that `id` as `releaseId`: the backend
       resolves the magnet itself from a fresh (short-cached) indexer search,
       never from the body, and answers `404 release_not_found` — changing
       nothing — for an id it no longer knows. Free-space guard and the no-op on
       `ready`/`downloading`/`importing` items are unchanged, and a request
       without `releaseId` behaves exactly as before.
+  - **Replace the current version** (S1, T2): on a movie that is already
+    playable a regular *Choose another version* button sits next to *Look for a
+    better version* and opens the same picker, in replace mode: the copy says
+    the current file stays playable until the new one is downloaded and that
+    subtitles are kept and re-synced, the row flagged `current` shows a
+    *Current* pill and cannot be chosen, a lower resolution is allowed (with a
+    muted "lower resolution than your current file" note) and the confirm
+    button reads *Replace with this release*. This is how the user takes the
+    720p that carries the original audio over the 1080p they already have; the
+    detail screen then shows the same upgrading label and progress bar the
+    better-version flow uses.
+    - `POST /api/library/:itemId/upgrade { releaseId }` starts the same
+      upgrade run (the `upgrade_*` fields, `startUpgrade`, the same atomic
+      claim, the free-space guard, `ready`-only, archived items refused) with
+      exactly that release. The search includes the releases the profile
+      rejects and the **strictly-better filter is skipped on purpose**: a
+      lower resolution is the point. The magnet is resolved server-side from
+      the id, never accepted from the client. An unknown id answers
+      `404 release_not_found` and the release the file came from answers
+      `409 already_current` (both change nothing); without a `releaseId` the
+      better-version search is byte-identical to before. The activity log says
+      `Chosen version: <title> (<quality>)` instead of "Better version found".
 - **Library** — items with independent media and subtitle status, play
   button as soon as the media is ready. **Membership is independent of the
   download** (S6): a movie added from Browse or Detail is listed with a
@@ -467,6 +497,20 @@ The comparison (`isBetterRelease`) is lexicographic over three ranks:
 Size, seeders and the swarm decide *which* of the better candidates is taken
 (`pickRelease`), never *whether* an upgrade happens — and the torrent the item
 already plays is never a candidate, however its name parses.
+
+**Choosing the release instead (S1, T2).** The comparison above answers "is
+there something better?". The other question — "I want *that* release" — is
+answered by the same run with a `releaseId` in the body: the release is
+resolved from the picker's own search (rejected releases included), the
+strictly-better filter is skipped and the chosen torrent starts the upgrade
+run. A lower resolution is therefore allowed; what the user gains is whatever
+the name says (the original-language audio the sharper file lacks). The file
+on disk stays playable, the swap and its guards are exactly the ones
+(`importUpgrade`) — the swap never looks at the resolution — the subtitle
+tracks are kept and re-validated, and the old torrent is removed after the
+swap. Two answers change nothing: `404 release_not_found` for an id the
+indexers no longer return, `409 already_current` when the chosen id is the
+torrent the item plays today (`sameInfoHash`, case-insensitive).
 
 A run left in `searching` by a restart is recovered by the upgrade poller:
 outside a live start in this process the state can never advance (and the

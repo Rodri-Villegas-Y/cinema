@@ -27,6 +27,8 @@ export interface ReleaseRow {
   languages: string[];
   /** The release the automatic pick would download. */
   recommended: boolean;
+  /** T2: the release the item's file on disk came from. */
+  current: boolean;
   /** False when the profile would reject it. */
   eligible: boolean;
   /** The muted note under the row, `null` when there is none. */
@@ -57,6 +59,7 @@ export function releaseSeedersLabel(seeders: number): string {
  * hash (there is nothing to send back, so it is not selectable at all).
  */
 export function releaseNote(release: ReleaseOption): string | null {
+  if (release.current) return 'This is the file you have now';
   if (release.rejectedReason) {
     return `Not eligible for your profile — ${release.rejectedReason}`;
   }
@@ -75,6 +78,8 @@ export function releaseRow(release: ReleaseOption): ReleaseRow {
     seeders: releaseSeedersLabel(release.seeders),
     languages: [...release.languages],
     recommended: release.recommended,
+    // Older payloads (before T2) simply have no flag.
+    current: Boolean(release.current),
     eligible: release.eligible,
     note: releaseNote(release),
   };
@@ -92,7 +97,54 @@ export function recommendedRelease(
   return releases.find((release) => release.recommended) ?? null;
 }
 
-/** A release with no info hash cannot be sent back to the backend. */
+/** T2: the release the item's file on disk came from, or `null`. */
+export function currentRelease(
+  releases: readonly ReleaseOption[],
+): ReleaseOption | null {
+  return releases.find((release) => release.current) ?? null;
+}
+
+/** `720p` → 720; anything that is not a resolution → `null`. */
+export function resolutionRank(resolution: string | null): number | null {
+  const match = /^(\d{3,4})p$/.exec((resolution ?? '').trim());
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * T2: the muted line under a replacement that is not sharper than the file on
+ * disk. It is a note, never a block: choosing the 720p that carries the
+ * original audio is the whole point of the screen.
+ */
+export function replacementNote(
+  release: ReleaseOption,
+  current: ReleaseOption | null,
+): string | null {
+  if (!current) return null;
+  const next = resolutionRank(release.resolution);
+  const now = resolutionRank(current.resolution);
+  if (next === null || now === null || next >= now) return null;
+  return 'Lower resolution than your current file';
+}
+
+/**
+ * The rows of the replace mode: the same list, plus the "Current" mark and
+ * the lower-resolution warning. The current row stays visible (the user has
+ * to see which release the file came from) but `isSelectable` refuses it.
+ */
+export function replacementRows(
+  releases: readonly ReleaseOption[],
+): ReleaseRow[] {
+  const current = currentRelease(releases);
+  return releases.map((release) => {
+    const row = releaseRow(release);
+    const notes = [replacementNote(release, current), row.note].filter(
+      (note): note is string => note !== null,
+    );
+    return { ...row, note: notes.length > 0 ? notes.join(' · ') : null };
+  });
+}
+
+/** A release with no info hash (or the current one) cannot be chosen. */
 export function isSelectable(row: ReleaseRow): boolean {
-  return row.id !== null;
+  return row.id !== null && !row.current;
 }

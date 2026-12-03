@@ -100,6 +100,8 @@ interface MovieDetailProps {
   onDownload: () => void;
   onAdvancedDownload: () => void;
   onUpgrade: () => void;
+  /** T2: open the picker that replaces the file of a playable movie. */
+  onChooseVersion: () => void;
   onRetrySubtitles: () => void;
   onToggleLibrary: () => void;
   onToggleWatched: () => void;
@@ -121,6 +123,7 @@ function MovieDetail({
   onDownload,
   onAdvancedDownload,
   onUpgrade,
+  onChooseVersion,
   onRetrySubtitles,
   onToggleLibrary,
   onToggleWatched,
@@ -267,15 +270,28 @@ function MovieDetail({
             // S8: "Download again" is gone. On a playable movie the useful
             // action is finding a strictly better release and swapping the
             // file, keeping what the user already watched working meanwhile.
-            <button
-              type="button"
-              className="btn btn--ghost btn--xl"
-              disabled={upgradeBusy}
-              onClick={onUpgrade}
-              title="Search indexers for a better release of this movie"
-            >
-              {upgrading ? upgrading : 'Look for a better version'}
-            </button>
+            // S1 (T2): the second action is the user's own choice — any
+            // release, a lower resolution included, replaces the file.
+            <>
+              <button
+                type="button"
+                className="btn btn--ghost btn--xl"
+                disabled={upgradeBusy}
+                onClick={onUpgrade}
+                title="Search indexers for a better release of this movie"
+              >
+                {upgrading ? upgrading : 'Look for a better version'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={upgradeBusy}
+                onClick={onChooseVersion}
+                title="Pick another release and replace the current file with it (subtitles are kept)"
+              >
+                Choose another version
+              </button>
+            </>
           ) : (
             // S1: the same download, but the user chooses the release. It is
             // the answer to "the automatic 1080p has no original audio".
@@ -352,6 +368,8 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
   // S1: the advanced-download picker is open.
   const [pickingRelease, setPickingRelease] = useState(false);
+  // S1 (T2): the same picker, replacing the file of a playable movie.
+  const [pickingVersion, setPickingVersion] = useState(false);
   const [adding, setAdding] = useState(false);
   const [libraryError, setLibraryError] = useState<unknown>(null);
   // S19: the watched mark is its own list (it also exists for movies that are
@@ -473,6 +491,7 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
             onDownload={download}
             onAdvancedDownload={() => setPickingRelease(true)}
             onUpgrade={requestUpgrade}
+            onChooseVersion={() => setPickingVersion(true)}
             onRetrySubtitles={retrySubtitles}
             onToggleLibrary={toggleLibrary}
             onToggleWatched={toggleWatched}
@@ -509,6 +528,23 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
           onStarted={(item) => {
             setPickingRelease(false);
             setRequest({ state: 'done', item });
+          }}
+        />
+      )}
+
+      {pickingVersion && playable && movieState.status === 'ready' && (
+        // S1 (T2): replace the file with the release the user picks. The
+        // item's own `upgrade` state then drives the same progress label and
+        // bar the better-version flow shows.
+        <ReleasePicker
+          tmdbId={tmdbId}
+          title={movieState.data.title}
+          replaceItemId={playable.id}
+          onCancel={() => setPickingVersion(false)}
+          onStarted={() => {
+            setPickingVersion(false);
+            setUpgrade({ state: 'idle' });
+            setLibraryVersion((version) => version + 1);
           }}
         />
       )}

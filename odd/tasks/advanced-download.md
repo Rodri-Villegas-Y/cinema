@@ -20,7 +20,7 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1 | Release picker for a new download: backend lists candidate releases (resolution, source, codec, size, seeders, language tags from the name) and starts the download with the chosen one; Detail "Advanced download" UI | done | — |
-| T2 | S1 | The same picker on a movie that already has a file: choose any release (also a lower resolution) to replace the current one, reusing the T8 safe swap; no "strictly better" restriction when the user chooses | pending | — |
+| T2 | S1 | The same picker on a movie that already has a file: choose any release (also a lower resolution) to replace the current one, reusing the T8 safe swap; no "strictly better" restriction when the user chooses | done | — |
 | T3 | S2 | Player audio track selector: list the audio streams Jellyfin reports (language, codec, channels), switch track mid-playback (renegotiate with `AudioStreamIndex`, keep position), remember the choice; defaults stay as today | pending | — |
 
 ## Log
@@ -79,3 +79,41 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
   no new theme block beyond the videoclub pill contrast; the Detail button is
   a regular-size `btn` next to *Download* and only on a movie that is not
   playable. Replacing a `ready` movie's file stays T2.
+- **L5** — T2 done. `POST /api/library/:itemId/upgrade` takes an optional
+  `{ releaseId }`: the candidate is resolved server-side from the same
+  `includeRejected` (short-cached) search the picker listed — reusing T1's
+  resolution, now `findReleaseById` in `backend/src/releases.ts` — and the
+  strictly-better filter is skipped, so a lower resolution or a
+  profile-rejected release starts the run on purpose. An unknown id answers
+  `404 release_not_found`, the torrent the file plays today answers
+  `409 already_current` (`sameInfoHash`, case-insensitive); both change
+  nothing, and every existing guard (atomic claim, `ready`-only 409, archived
+  404, free-space 507, `upgrade_in_progress`) sits in the same order as
+  before. The event reads `Chosen version: <title> (<quality>)`; without a
+  `releaseId` the route is unchanged (`no_better_release` included).
+  `GET /api/library/releases` gained an additive `current: boolean`, true on
+  the row whose info hash matches the item's stored `selectedInfoHash` — only
+  when the item actually has a file, so the hash of a failed attempt is not
+  called current and stays chooseable for the retry.
+  Web: `web/src/lib/releases.ts` gained `currentRelease`, `resolutionRank`,
+  `replacementNote` ("Lower resolution than your current file") and
+  `replacementRows` (marks the current row, composes the muted notes); the
+  shared `ReleaseRow` gained `current`, and `isSelectable` refuses it.
+  `ReleasePicker` takes `replaceItemId` — replace mode copy, *Current* pill,
+  no "the normal Download would take" line, confirm *Replace with this
+  release* — and posts `api.upgradeItem(itemId, releaseId)`. `DetailScreen`
+  adds the regular-size *Choose another version* button next to *Look for a
+  better version* and reuses the `upgrade` state/`upgradeLabel` progress bar;
+  `.relpill--current` is a theme-variable pill, so Classic/Biomech/Videoclub
+  need no extra block. Design note: the upgrade *fallback* chain in
+  `downloads.ts` still applies the strictly-better rule when the chosen
+  release stalls (it never downgrades the file, and the old file stays
+  playable), so a stalled choice is retried on a better release instead of a
+  lower one. Tests: 11 new HTTP tests + the listing `current` flag, one swap
+  test for a lower-resolution file, `releases.test.ts` and `api.test.ts`.
+  Full run: backend 598 passed (2 skipped), web 327 passed.
+- **L6** — Found while reviewing T2: `candidateDto` (the `selected` field of
+  `POST /api/library/request` and `/upgrade`) returned the indexer
+  `downloadUrl`, which for Prowlarr carries its api key. No web code used it.
+  Removed from the DTO and pinned by a test ("never echoes the indexer
+  download url when a release is chosen").

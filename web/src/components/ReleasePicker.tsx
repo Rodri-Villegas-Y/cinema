@@ -10,6 +10,7 @@ import {
   recommendedRelease,
   releaseQualityLabel,
   releaseRows,
+  replacementRows,
 } from '../lib/releases';
 import { ErrorNotice } from './Status';
 
@@ -22,8 +23,15 @@ interface ReleasePickerProps {
   tmdbId: number;
   /** Movie title, for the dialog heading. */
   title: string;
+  /**
+   * S1/T2: the item whose file this release replaces. When present the dialog
+   * is the "replace the current version" mode: the release on disk is marked
+   * Current (and cannot be chosen), a lower resolution is allowed and the
+   * choice starts an upgrade instead of a first download.
+   */
+  replaceItemId?: number;
   onCancel: () => void;
-  /** Called with the item once the backend started the chosen download. */
+  /** Called with the item once the backend started the download/upgrade. */
   onStarted: (item: LibraryItem) => void;
 }
 
@@ -40,13 +48,20 @@ interface ReleasePickerProps {
  * The list is data the backend already decided (`pickRelease` flags it), so
  * this dialog only presents it. Choosing sends the opaque id; the magnet never
  * reaches the browser.
+ *
+ * S1 (T2): the same dialog also replaces the file of a movie that is already
+ * playable (`replaceItemId`). There the row flagged `current` is the release
+ * on disk — marked "Current" and not chooseable — and every other release can
+ * be taken, a lower resolution included.
  */
 export function ReleasePicker({
   tmdbId,
   title,
+  replaceItemId,
   onCancel,
   onStarted,
 }: ReleasePickerProps) {
+  const replacing = replaceItemId !== undefined;
   const [list, setList] = useState<ListState>({ status: 'loading' });
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +90,12 @@ export function ReleasePicker({
     if (busy || chosen === null) return;
     setBusy(true);
     setError(null);
-    api.requestDownload({ tmdbId, releaseId: chosen }).then(
+    // The magnet never leaves the backend: it resolves the id itself, and in
+    // the replace mode the same run the better-version button starts (S8).
+    const start = replacing
+      ? api.upgradeItem(replaceItemId, chosen)
+      : api.requestDownload({ tmdbId, releaseId: chosen });
+    start.then(
       ({ item }) => {
         setBusy(false);
         onStarted(item);
@@ -88,7 +108,9 @@ export function ReleasePicker({
   }
 
   const releases = list.status === 'ready' ? list.releases : [];
-  const rows = releaseRows(releases);
+  // The replace mode also marks the current row and warns about a lower
+  // resolution; the download mode has neither.
+  const rows = replacing ? replacementRows(releases) : releaseRows(releases);
   const recommended =
     list.status === 'ready' ? recommendedRelease(releases) : null;
 
@@ -102,12 +124,14 @@ export function ReleasePicker({
         aria-describedby="releases-desc"
       >
         <h2 className="dialog__title" id="releases-title">
-          Choose a release for “{title}”
+          {replacing
+            ? `Choose another version of “${title}”`
+            : `Choose a release for “${title}”`}
         </h2>
         <p className="dialog__text" id="releases-desc">
-          These are the releases the indexers found. “Recommended” is the one
-          the normal Download takes; picking another one downloads that release
-          instead.
+          {replacing
+            ? 'The current file stays playable until the new one is downloaded; subtitles are kept and re-synced. Picking a lower resolution is allowed — that is how a release with the original audio is chosen.'
+            : 'These are the releases the indexers found. “Recommended” is the one the normal Download takes; picking another one downloads that release instead.'}
         </p>
 
         {list.status === 'loading' && (
@@ -132,8 +156,10 @@ export function ReleasePicker({
         {list.status === 'ready' && rows.length === 0 && (
           <p className="dialog__text" role="status">
             No release found for this movie right now. The indexers may be down
-            or the movie may not be out yet — the normal Download would find
-            nothing either.
+            or the movie may not be out yet —{' '}
+            {replacing
+              ? 'the file you have stays as it is.'
+              : 'the normal Download would find nothing either.'}
           </p>
         )}
 
@@ -159,6 +185,11 @@ export function ReleasePicker({
                     <span className="rmopt__body">
                       <span className="relopt__head">
                         <span className="rmopt__label">{row.quality}</span>
+                        {row.current && (
+                          <span className="relpill relpill--current">
+                            Current
+                          </span>
+                        )}
                         {row.recommended && (
                           <span className="relpill">Recommended</span>
                         )}
@@ -187,7 +218,7 @@ export function ReleasePicker({
           </fieldset>
         )}
 
-        {recommended !== null && (
+        {!replacing && recommended !== null && (
           <p className="relsummary" aria-live="polite">
             The normal Download would take {releaseQualityLabel(recommended)}.
           </p>
@@ -210,7 +241,11 @@ export function ReleasePicker({
             onClick={confirm}
             disabled={busy || chosen === null}
           >
-            {busy ? 'Starting…' : 'Download this release'}
+            {busy
+              ? 'Starting…'
+              : replacing
+                ? 'Replace with this release'
+                : 'Download this release'}
           </button>
         </div>
       </div>

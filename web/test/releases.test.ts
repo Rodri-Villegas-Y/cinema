@@ -2,9 +2,12 @@ import { describe, it, expect } from 'vitest';
 import type { ReleaseOption } from '../src/lib/api';
 import {
   isSelectable,
+  currentRelease,
   recommendedRelease,
   releaseNote,
   releaseQualityLabel,
+  replacementNote,
+  replacementRows,
   releaseRows,
   releaseSeedersLabel,
 } from '../src/lib/releases';
@@ -26,6 +29,7 @@ function release(overrides: Partial<ReleaseOption> = {}): ReleaseOption {
     leechers: 4,
     languages: ['Korean'],
     recommended: false,
+    current: false,
     eligible: true,
     rejectedReason: null,
     ...overrides,
@@ -131,5 +135,80 @@ describe('release rows (S1)', () => {
     ).toBe('fff666');
     expect(recommendedRelease([release()])).toBeNull();
     expect(recommendedRelease([])).toBeNull();
+  });
+});
+
+// --- T2: replacing the file of a playable movie (S1) ----------------------
+
+describe('the current release (T2)', () => {
+  it('marks the row the file on disk came from and refuses to choose it', () => {
+    const rows = releaseRows([
+      release({ id: 'aaa111' }),
+      release({ id: 'fff666', current: true }),
+    ]);
+
+    expect(rows.map((row) => row.current)).toEqual([false, true]);
+    expect(isSelectable(rows[0])).toBe(true);
+    expect(isSelectable(rows[1])).toBe(false);
+  });
+
+  it('says the row is already the file on disk', () => {
+    expect(releaseNote(release({ current: true }))).toBe(
+      'This is the file you have now',
+    );
+  });
+
+  it('finds the current release of a list', () => {
+    expect(
+      currentRelease([release(), release({ id: 'aaa111', current: true })])
+        ?.id,
+    ).toBe('aaa111');
+    expect(currentRelease([release()])).toBeNull();
+    expect(currentRelease([])).toBeNull();
+  });
+});
+
+describe('replacing the current version (T2)', () => {
+  const current = release({ id: 'aaa111', resolution: '1080p', current: true });
+
+  it('notes a lower resolution than the current file', () => {
+    expect(replacementNote(release({ resolution: '720p' }), current)).toBe(
+      'Lower resolution than your current file',
+    );
+    expect(replacementNote(release({ resolution: '1080p' }), current)).toBeNull();
+    expect(replacementNote(release({ resolution: '2160p' }), current)).toBeNull();
+  });
+
+  it('says nothing when either side has no resolution', () => {
+    expect(replacementNote(release({ resolution: null }), current)).toBeNull();
+    expect(replacementNote(release({ resolution: '720p' }), null)).toBeNull();
+  });
+
+  it('keeps the profile note and adds the lower-resolution warning', () => {
+    const rows = replacementRows([
+      current,
+      release({
+        id: 'ccc333',
+        resolution: '720p',
+        eligible: false,
+        rejectedReason: 'CAM release',
+      }),
+    ]);
+
+    expect(rows[0]).toMatchObject({
+      current: true,
+      note: 'This is the file you have now',
+    });
+    expect(rows[1]).toMatchObject({
+      current: false,
+      note: 'Lower resolution than your current file · Not eligible for your profile — CAM release',
+    });
+  });
+
+  it('allows a lower resolution: the row stays chooseable', () => {
+    const rows = replacementRows([current, release({ resolution: '720p' })]);
+
+    expect(isSelectable(rows[0])).toBe(false);
+    expect(isSelectable(rows[1])).toBe(true);
   });
 });

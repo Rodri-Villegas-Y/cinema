@@ -19,6 +19,7 @@ import {
   type QualityOptions,
   type QualityProfile,
 } from './quality.js';
+import { sameInfoHash } from './upgrade.js';
 
 /** One row of the picker, ready to render. */
 export interface ReleaseOption {
@@ -43,6 +44,11 @@ export interface ReleaseOption {
   languages: string[];
   /** The release the automatic pick (`pickRelease`) would download. */
   recommended: boolean;
+  /**
+   * S1 (T2): the release the item's file on disk came from, so the picker of
+   * a playable movie can mark it "Current" and refuse to download it again.
+   */
+  current: boolean;
   /** False when the always-reject rules drop it for every profile. */
   eligible: boolean;
   /** Why it is not eligible, or `null`. */
@@ -72,6 +78,7 @@ export function buildReleaseOptions(
   candidates: readonly IndexerCandidate[],
   profile: QualityProfile,
   options: QualityOptions = {},
+  currentInfoHash: string | null = null,
 ): ReleaseOption[] {
   // The recommendation is computed on the candidates as the request flow sees
   // them (indexer order), so it is the release Download itself would take.
@@ -105,11 +112,30 @@ export function buildReleaseOptions(
       leechers: candidate.leechers,
       languages: [...release.languages],
       recommended: candidate === recommended,
+      current: sameInfoHash(candidate.infoHash, currentInfoHash),
       eligible: candidate.rejectedReason === null,
       rejectedReason: candidate.rejectedReason,
     });
   }
   return releases;
+}
+
+/**
+ * The release a client chose, by the only handle it has: the opaque id (an
+ * info hash). The magnet is never sent by the browser, so every route that
+ * accepts a choice resolves it here from its own indexer search (S1, T2).
+ */
+export function findReleaseById(
+  candidates: readonly IndexerCandidate[],
+  releaseId: string,
+): IndexerCandidate | null {
+  const wanted = releaseId.trim().toLowerCase();
+  if (!wanted) return null;
+  return (
+    candidates.find(
+      (candidate) => candidate.infoHash?.toLowerCase() === wanted,
+    ) ?? null
+  );
 }
 
 /** The body of `GET /api/library/releases`. */

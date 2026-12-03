@@ -730,6 +730,42 @@ describe('importUpgrade (S8)', () => {
     ]);
   });
 
+  it('swaps a lower-resolution release the user chose and keeps the tracks', async () => {
+    const { item, video, subtitle, newMain } = playedItem(
+      'Hope.2026.720p.WEB-DL.H.264-GRP.mkv',
+    );
+    // T2: the user replaced the 1080p file with the 720p that carries the
+    // original audio, so the new file is *worse* by resolution on purpose.
+    library.update(item.id, {
+      selectedTitle: 'Hope.2026.1080p.WEB-DL.H.264-GRP',
+      selectedQuality: '1080p WEB-DL H.264',
+      upgradeTitle: 'Hope.2026.720p.WEB-DL.H.264-GRP',
+      upgradeQuality: '720p WEB-DL H.264',
+    });
+
+    await upgradeImports().importUpgrade(item.id);
+
+    const stored = library.get(item.id) as LibraryItem;
+    expect(stored).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      selectedInfoHash: 'new-hash',
+      selectedTitle: 'Hope.2026.720p.WEB-DL.H.264-GRP',
+      selectedQuality: '720p WEB-DL H.264',
+      subtitleState: 'pending',
+      upgradeState: null,
+    });
+    expect(fs.readFileSync(video)).toEqual(fs.readFileSync(newMain));
+    // The subtitle tracks survive the swap and are re-synced by the pipeline.
+    expect(fs.readFileSync(subtitle, 'utf8')).toBe('subs');
+    expect(library.listTracks(item.id)).toEqual([
+      expect.objectContaining({ language: 'es', source: 'opensubtitles' }),
+    ]);
+    expect(torrentDeletes).toEqual([
+      { hashes: 'old-hash', deleteFiles: true },
+    ]);
+  });
+
   it('ignores an item without an upgrade to import', async () => {
     const { item, video } = playedItem();
     library.update(item.id, { upgradeState: null });

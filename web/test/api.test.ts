@@ -423,6 +423,18 @@ describe('look for a better version (S8) and watched (S19)', () => {
     expect(body).toEqual({ upgraded: false, reason: 'no_better_release' });
   });
 
+  it('posts the chosen release when replacing the current file (T2)', async () => {
+    const calls = stubFetch({ upgraded: true, item: { id: 7 } });
+
+    await api.upgradeItem(7, 'fff666');
+
+    expect(calls[0].url).toBe('/api/library/7/upgrade');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      releaseId: 'fff666',
+    });
+  });
+
   it('lists the watched TMDB ids without a stale cache', async () => {
     const calls = stubFetch({ tmdbIds: [603] });
 

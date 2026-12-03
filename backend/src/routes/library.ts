@@ -22,7 +22,7 @@ import {
   qualityLabel,
   type QualityProfile,
 } from '../quality.js';
-import { buildReleaseOptions } from '../releases.js';
+import { buildReleaseOptions, findReleaseById } from '../releases.js';
 import {
   MEDIA_STATES,
   SUBTITLE_STATES,
@@ -35,7 +35,7 @@ import type { Downloads, ItemProgress } from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
-import { pickUpgrade } from '../upgrade.js';
+import { pickUpgrade, sameInfoHash } from '../upgrade.js';
 import type { SettingsStore } from '../settings.js';
 import type { Storage } from '../storage.js';
 
@@ -79,6 +79,19 @@ const AvailabilityQuery = z.object({
 
 const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
 
+/**
+ * S1/T2: the release the user picked, in the advanced-download list or to
+ * replace the file of a playable movie. It is the opaque id the listing sent
+ * (an info hash), never a magnet or a url. An empty value means "let the
+ * backend pick", exactly like omitting it.
+ */
+const releaseIdSchema = z
+  .preprocess(
+    (value) => (value === '' || value === null ? undefined : value),
+    z.string().trim().min(1).max(80).optional(),
+  )
+  .optional();
+
 const RequestBody = z.object({
   tmdbId: z.coerce.number().int().positive(),
   qualityProfile: z
@@ -87,22 +100,21 @@ const RequestBody = z.object({
       z.enum(QUALITY_PROFILES).optional(),
     )
     .optional(),
-  /**
-   * S1: the release the user picked in the advanced-download list. It is the
-   * opaque id the listing sent (an info hash), never a magnet or a url. An
-   * empty value means "let the backend pick", exactly like omitting it.
-   */
-  releaseId: z
-    .preprocess(
-      (value) => (value === '' || value === null ? undefined : value),
-      z.string().trim().min(1).max(80).optional(),
-    )
-    .optional(),
+  releaseId: releaseIdSchema,
 });
 
 /** S6: add a movie to the library without searching or downloading it. */
 const AddBody = z.object({
   tmdbId: z.coerce.number().int().positive(),
+});
+
+/**
+ * S8/T2: the better-version run. Without a body it searches for a strictly
+ * better release; `releaseId` replaces the current file with the release the
+ * user chose, even a lower resolution.
+ */
+const UpgradeBody = z.object({
+  releaseId: releaseIdSchema,
 });
 
 /**
@@ -133,7 +145,7 @@ function candidateDto(candidate: IndexerCandidate) {
     seeders: candidate.seeders,
     leechers: candidate.leechers,
     indexer: candidate.indexer,
-    downloadUrl: candidate.downloadUrl,
+    // No `downloadUrl`: the indexer's link carries its api key (never sent).
     infoHash: candidate.infoHash,
     score: candidate.score,
     year: release.year ?? null,
@@ -324,10 +336,17 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     const candidates = await indexer.search(searchQueryFor(tmdbId, movie), {
       includeRejected: true,
     });
+    // T2: the picker of a playable movie marks the release it already has. A
+    // movie without a file has no "current" release: its stored hash is the
+    // one a failed attempt used, and that row must stay chooseable.
+    const stored = library.findByTmdb(tmdbId);
     return {
-      releases: buildReleaseOptions(candidates, profileFor(tmdbId), {
-        preferH264: capabilities ? capabilities.preferH264() : preferH264,
-      }),
+      releases: buildReleaseOptions(
+        candidates,
+        profileFor(tmdbId),
+        { preferH264: capabilities ? capabilities.preferH264() : preferH264 },
+        stored?.filePath ? stored.selectedInfoHash : null,
+      ),
     };
   });
 
@@ -428,13 +447,11 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     // backend. An id the indexer no longer knows changes nothing.
     let chosen: IndexerCandidate | null = null;
     if (body.releaseId) {
-      const wanted = body.releaseId.toLowerCase();
       const candidates = await indexer.search(
         searchQueryFor(body.tmdbId, movie),
         { includeRejected: true },
       );
-      chosen =
-        candidates.find((candidate) => candidate.infoHash === wanted) ?? null;
+      chosen = findReleaseById(candidates, body.releaseId);
       if (!chosen) {
         return reply.status(404).send({ error: 'release_not_found' });
       }
@@ -568,9 +585,19 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
    * The current file stays playable for the whole download; `imports.ts`
    * replaces it only once the new video is in place. The media state is never
    * touched here, so request-ignoring on `ready` keeps working unchanged.
+   *
+   * S1 (T2): with `{ releaseId }` the user chose the release in the picker, so
+   * the strictly-better filter is skipped and their choice is downloaded
+   * instead — a lower resolution is allowed on purpose (the 720p that carries
+   * the original audio). Everything else is the same run: the same claim, the
+   * free-space guard, the same swap and the same failure handling. An id the
+   * indexer no longer knows answers `404 release_not_found`, and the release
+   * the file already came from answers `409 already_current`; both change
+   * nothing.
    */
   app.post('/:itemId/upgrade', claimedUpgrade(async (req, reply) => {
     const { itemId } = parse(ItemParams, req.params);
+    const body = parse(UpgradeBody, req.body ?? {});
     const item = library.get(itemId);
     // An archived item left the library: nothing would ever poll its upgrade.
     if (!item || item.archivedAt !== null) {
@@ -601,10 +628,34 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       preferH264: capabilities ? capabilities.preferH264() : preferH264,
     };
     const movie = await tmdb.movieDetails(item.tmdbId);
-    const candidates = await indexer.search(
-      searchQueryFor(item.tmdbId, movie),
-    );
-    const selected = pickUpgrade(candidates, item, profile, options);
+
+    // T2: the user chose the release, so the strictly-better rule does not
+    // apply: replacing a 1080p file with the 720p that carries the original
+    // audio is exactly the point. The id is resolved here — the browser never
+    // sends a magnet — from the same search the picker listed, rejected
+    // releases included.
+    let selected: IndexerCandidate | null;
+    let chosenByUser = false;
+    if (body.releaseId) {
+      const candidates = await indexer.search(
+        searchQueryFor(item.tmdbId, movie),
+        { includeRejected: true },
+      );
+      selected = findReleaseById(candidates, body.releaseId);
+      if (!selected) {
+        return reply.status(404).send({ error: 'release_not_found' });
+      }
+      // The file on disk already came from this torrent: nothing to replace.
+      if (sameInfoHash(selected.infoHash, item.selectedInfoHash)) {
+        return reply.status(409).send({ error: 'already_current' });
+      }
+      chosenByUser = true;
+    } else {
+      const candidates = await indexer.search(
+        searchQueryFor(item.tmdbId, movie),
+      );
+      selected = pickUpgrade(candidates, item, profile, options);
+    }
 
     if (!selected) {
       events?.add(itemId, 'download', 'No better version found', 'warn');
@@ -628,7 +679,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     events?.add(
       itemId,
       'download',
-      `Better version found: ${selected.title} (${quality})`,
+      chosenByUser
+        ? `Chosen version: ${selected.title} (${quality})`
+        : `Better version found: ${selected.title} (${quality})`,
     );
 
     // Fire-and-forget, exactly like a first download: adding the torrent and

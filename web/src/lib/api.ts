@@ -271,6 +271,8 @@ export interface ReleaseOption {
   languages: string[];
   /** The release the automatic pick would download. */
   recommended: boolean;
+  /** T2: the release the item's file on disk came from (`Current`). */
+  current: boolean;
   /** False when the quality profile would never pick it by itself. */
   eligible: boolean;
   /** Why it is not eligible, or `null`. */
@@ -298,7 +300,10 @@ export interface DownloadAccepted {
 /** What `POST /api/library/:itemId/upgrade` answers (S8). */
 export interface UpgradeAnswer {
   upgraded: boolean;
-  /** Why nothing was started: `no_better_release` | `upgrade_in_progress`. */
+  /**
+   * Why nothing was started: `no_better_release` | `upgrade_in_progress`.
+   * (`release_not_found` and `already_current` are HTTP errors, not answers.)
+   */
   reason?: 'no_better_release' | 'upgrade_in_progress';
   item: LibraryItem;
   /** The release the upgrade will download, when one was found. */
@@ -687,8 +692,16 @@ export const api = {
    * S8: search for a strictly better release and download it while the
    * current file stays playable. `upgraded: false` is a normal answer.
    */
-  upgradeItem: (itemId: number) =>
-    request<UpgradeAnswer>(upgradePath(itemId), { method: 'POST' }),
+  /**
+   * S8/T2: start the upgrade run of one item. Without `releaseId` it searches
+   * for a strictly better release; with it the chosen release replaces the
+   * current file, even at a lower resolution.
+   */
+  upgradeItem: (itemId: number, releaseId?: string) =>
+    request<UpgradeAnswer>(upgradePath(itemId), {
+      method: 'POST',
+      ...(releaseId ? { body: JSON.stringify({ releaseId }) } : {}),
+    }),
   /** S19: the TMDB ids marked watched (never cached: it is a live mark). */
   watchedIds: () =>
     request<{ tmdbIds: number[] }>(watchedPath, { cache: 'no-store' }),

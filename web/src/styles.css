@@ -2149,6 +2149,14 @@ button {
   border-radius: 999px;
 }
 
+/* "Current" (T2): the release the file on disk came from — neither a pick nor
+   a recommendation, so it reads as a neutral tag in every theme. */
+.relpill--current {
+  color: var(--text);
+  background: rgba(127, 127, 160, 0.22);
+  border-color: var(--line);
+}
+
 /* "Not eligible for your profile": a note, never a disabled row on its own. */
 .relnote {
   color: var(--muted);
