@@ -10,6 +10,17 @@ No TV app to install — the TV just opens a URL on your home network.
 > Install: [`docs/INSTALL.md`](docs/INSTALL.md) · Task log:
 > [`odd/tasks/cinema-phase1.md`](odd/tasks/cinema-phase1.md).
 
+## Screenshots
+
+Shown with the **Videoclub** theme (see [Themes](#themes)). Posters and cast
+photos come from TMDB.
+
+| Browse | Library |
+| --- | --- |
+| ![Browse with genre, country, year, cast and director filters](docs/screenshots/browse.png) | ![Library with posters, separate state badges and a download bar](docs/screenshots/library.png) |
+| **Movie detail** | **Player** |
+| ![Movie detail with original title, quality, cast and actions](docs/screenshots/movie-detail.png) | ![Player with subtitle picker and sync offset](docs/screenshots/player.png) |
+
 ## ⚠️ Legal notice
 
 This project is a tool. **You** are responsible for complying with the
