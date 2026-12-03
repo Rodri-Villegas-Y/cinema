@@ -1163,13 +1163,6 @@ button {
   margin-top: auto;
 }
 
-.libcard__quality {
-  color: var(--muted);
-  font-size: 0.8rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .libcard__hint {
   color: var(--muted);
   font-size: 0.8rem;
@@ -1803,22 +1796,6 @@ button {
   height: 100%;
   background: var(--accent, #7c5cff);
   transition: width 0.3s ease;
-}
-
-.libcard__delete {
-  align-self: flex-start;
-  border: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  border-radius: 10px;
-  padding: 0.45rem 0.8rem;
-  font-size: 0.85rem;
-}
-
-.libcard__delete:hover,
-.libcard__delete:focus-visible {
-  color: var(--text);
-  background: var(--bg-hover);
 }
 
 /* --- Activity log (T17) -------------------------------------------------- */

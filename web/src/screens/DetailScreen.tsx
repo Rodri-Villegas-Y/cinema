@@ -175,6 +175,12 @@ function MovieDetail({
             <dt>Original language</dt>
             <dd>{movie.originalLanguage || '—'}</dd>
           </div>
+          {tracked?.selectedQuality && (
+            <div className="facts__item">
+              <dt>Quality</dt>
+              <dd>{tracked.selectedQuality}</dd>
+            </div>
+          )}
           <div className="facts__item facts__item--wide">
             <dt>Genres</dt>
             <dd>{genres}</dd>

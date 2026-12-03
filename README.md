@@ -86,6 +86,9 @@ networks entirely — use at your own risk.
 - A better version on its way shows the same bar with **Upgrading to 1080p…**
   while the current file stays playable, and the poster keeps its eye pill when
   the movie is marked watched.
+- Library cards are **compact** (poster, title, year, the two pills and
+  Play/Download); the release quality and removal live on the movie's detail
+  screen, where the `In library` toggle opens the remove dialog.
 - **Remove asks what to delete**: the video file (with its size), the
   downloaded subtitles and the AI/transcribed subtitles — the last group is
   **kept by default** because it cost GPU time. The dialog shows a live

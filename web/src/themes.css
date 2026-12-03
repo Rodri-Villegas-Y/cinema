@@ -548,7 +548,6 @@ body::before {
   text-transform: uppercase;
 }
 
-[data-theme='videoclub'] .libcard__quality,
 [data-theme='videoclub'] .libcard__hint {
   color: #5b4a36;
 }
@@ -1030,4 +1029,76 @@ body::before {
   .themes {
     grid-template-columns: 1fr;
   }
+}
+
+/* --- compact library grid (preview: 1.5x cards per row) ----------------- */
+
+.libgrid {
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.7rem;
+}
+
+.libgrid .libcard {
+  gap: 0.45rem;
+  padding: 0.5rem 0.55rem 0.65rem;
+}
+
+.libgrid .libcard__body,
+.libgrid .libcard__states,
+.libgrid .libcard__actions {
+  gap: 0.3rem;
+}
+
+.libgrid .libcard__title {
+  padding: 0.15rem 0.2rem;
+}
+
+.libgrid .libcard__name {
+  font-size: 0.95rem;
+  line-height: 1.2;
+}
+
+.libgrid .libcard__meta,
+.libgrid .libcard__hint {
+  font-size: 0.72rem;
+}
+
+.libgrid .libcard__hint {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.libgrid .badge {
+  padding: 0.15rem 0.5rem;
+  font-size: 0.7rem;
+}
+
+.libgrid .libcard .btn {
+  min-height: 2.1rem;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+/* Compact cards stack their actions: quality, then a full-width button. */
+.libgrid .libcard__actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.libgrid .libcard__actions .btn {
+  width: 100%;
+}
+
+.libgrid .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.libgrid .prog__meta {
+  flex-wrap: wrap;
+  gap: 0 0.4rem;
+  font-size: 0.68rem;
 }

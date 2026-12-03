@@ -17,8 +17,6 @@ interface LibraryCardProps {
   item: LibraryItem;
   /** True when the movie was marked watched (S19): an eye pill on the poster. */
   watched?: boolean;
-  /** Opens the S7 remove dialog; the card itself never deletes anything. */
-  onRemove: () => void;
   /** Asks the backend to download an item that was added without one (S6). */
   onDownload: () => void;
 }
@@ -27,13 +25,13 @@ interface LibraryCardProps {
  * One library card: the poster (S5), the title, the two independent state
  * pills (media + subtitles, S3), the download bar while it downloads (S2) and
  * the action that fits the state — Play when the media is ready, Download for
- * a movie that is only in the library (S6). Remove asks what to delete (S7).
+ * a movie that is only in the library (S6). Quality, the profile and removal
+ * live on the Detail screen, so the card stays compact.
  * Every action is a `<button>` (pointer-first for the TV).
  */
 export function LibraryCard({
   item,
   watched = false,
-  onRemove,
   onDownload,
 }: LibraryCardProps) {
   const playable = isPlayable(item);
@@ -86,9 +84,6 @@ export function LibraryCard({
         )}
 
         <div className="libcard__actions">
-          <span className="libcard__quality">
-            {item.selectedQuality ?? item.qualityProfile}
-          </span>
           {playable && (
             <button
               type="button"
@@ -110,21 +105,7 @@ export function LibraryCard({
               ↓ Download
             </button>
           )}
-          {!playable && !downloadable && (
-            <span className="libcard__hint">
-              Play unlocks when the media is ready
-            </span>
-          )}
         </div>
-
-        <button
-          type="button"
-          className="libcard__delete"
-          onClick={onRemove}
-          aria-label={`Remove ${item.title} from library`}
-        >
-          Remove
-        </button>
       </div>
     </article>
   );

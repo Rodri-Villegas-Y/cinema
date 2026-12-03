@@ -4,13 +4,12 @@ import { watchedSet } from '../lib/watched';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { LibraryCard } from '../components/LibraryCard';
-import { RemoveDialog } from '../components/RemoveDialog';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 
 /**
  * Everything that is in the library, with its independent media and subtitle
  * states. A movie added without a download is listed too, with a Download
- * action (S6); media `ready` → Play. Removing asks what to delete (S7).
+ * action (S6); media `ready` → Play. Removal lives on the Detail screen (S7).
  */
 export function LibraryScreen() {
   // Bumping the key reloads the list after a change (useAsync reloads on the
@@ -29,7 +28,6 @@ export function LibraryScreen() {
     `library:items:${version}`,
     live,
   );
-  const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
 
   // S19: the eye pill on a poster is a local mark, fetched separately from
@@ -76,23 +74,11 @@ export function LibraryScreen() {
                 key={item.id}
                 item={item}
                 watched={watched.has(item.tmdbId)}
-                onRemove={() => setRemovalTarget(item)}
                 onDownload={() => handleDownload(item)}
               />
             ))}
           </div>
         ))}
-
-      {removalTarget !== null && (
-        <RemoveDialog
-          item={removalTarget}
-          onCancel={() => setRemovalTarget(null)}
-          onRemoved={() => {
-            setRemovalTarget(null);
-            reload();
-          }}
-        />
-      )}
     </div>
   );
 }

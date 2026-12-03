@@ -504,3 +504,12 @@ Player UX changes. Branch `feat/themes-ux`. Workers read this file until
   grandes que otros visualmente se ve mal". Card titles always reserve two
   lines and cards fill their row/grid cell, so every card in a row has the same
   height (checked with Edge headless on Biomech and Videoclub rows and grid).
+- **L23** — User feedback on Library: "los cards de pelis son muy grandes" →
+  previewed half size, then "talvez en vez de 100% un 50%" → cards ≥ 10rem
+  (≈7 per row at 1872 px), approved: "ya queda mucho mejor asi". Then:
+  "quitar `1080p WEBRip H.264` `auto` `Play unlocks when the media is ready`
+  ya que toda esta info esta en el detalle, talvez en el detalle no esta la
+  calidad de la peli [...] tambien quita del library en los cards el btn de
+  remove". Done: library cards drop quality/profile, the "Play unlocks" hint
+  and Remove (removal stays on the Detail `In library` toggle); Detail gains a
+  `Quality` fact when the item has a selected release.
