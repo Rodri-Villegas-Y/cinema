@@ -65,3 +65,18 @@ Workers read this file until `## Log`, plus `AGENTS.md` and
 - **L5** — Left for the parent on purpose: `backend/src/downloads.ts` (the
   retry/fallback chain) still searches with `title` only — it is outside T1's
   edit surfaces; the id terms cover it and `altTitles` is optional.
+- **L6** — Live check after deploy (parent, tmdb 51608 and tmdb 603): The Pirate
+  Bay results now appear next to YTS (51608: 2 YTS + 2 TPB Spanish dubs, 11 s
+  first search, 0 s cached). Two problems found: (1) text-only hits can be a
+  different movie with a similar title and the same year in the name — for
+  tmdb 603 (The Matrix) "The Matrix Reloaded (1999)" and "The Matrix
+  Revolutions (1999)" were listed; the year rule (S2) cannot tell them apart;
+  (2) the automatic recommendation for The Matrix moved from the YTS BRRip to
+  a 7.6 GB "YT WEB-DL ... PiRaTeS" text-only hit, i.e. adding a text indexer
+  changed what a normal Download fetches. Decisions for the correction:
+  text-only hits must also match one of the title variants (normalized equality
+  of the parsed title); the automatic pick (request flow, availability hint,
+  fallback chain, upgrade search) prefers candidates found by an id term and
+  falls back to text-only candidates only when no id-term candidate exists;
+  Advanced download (releases listing) shows everything. The fallback chain in
+  `backend/src/downloads.ts` must search with the same variants.
