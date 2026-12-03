@@ -118,3 +118,15 @@ Workers read this file until `## Log`, plus `AGENTS.md` and
 - **L8** — Parent approved option 1 of the worker's open question: wired
   `tmdb` into `createDownloads` in `backend/src/index.ts` (one line), so the
   production fallback chain searches the same title variants.
+- **L9** — Independent verify of `a421c7e..a960759` (risk item 3): S1 and S2
+  met, no regression for id-only movies (candidates, pick, availability and
+  releases payload identical to `c0d1030`), pick rule and fallback chain
+  verified, no magnet, download url or api key in any response, suites green
+  (backend 653 / web 351). Live on the deployed backend: tmdb 603 lists YTS +
+  The Pirate Bay, no Matrix Reloaded/Revolutions, recommended = YTS 1080p
+  BRRip; tmdb 51608 lists YTS + The Pirate Bay. Advisories: each search costs
+  one extra cached TMDB call and up to 3 extra Prowlarr requests (first search
+  of a movie takes ~11-13 s, cached repeats are instant); the 20-row cap can
+  hide lower-ranked text-only rows. Extra tests proposed by the verifier
+  (route-level sequel and leak checks, retry without `tmdb`, no-ids text hit)
+  were not added.
