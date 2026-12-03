@@ -163,3 +163,13 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
   the reference TV (the menu inherits the CC styling). Tests: 15 new backend
   HTTP/unit tests, 22 new web tests (`audio-tracks.test.ts` + `api.test.ts`).
   Full run: backend 614 passed (2 skipped), web 349 passed.
+- **L8** — Close: full suites green on `bc3ba8f` (backend 614 passed / 2
+  skipped, web 349 passed, typechecks + build OK). Deployed to the local Docker
+  and probed live: `/api/library/releases?tmdbId=51608` lists the 1080p
+  (recommended, current) and the 720p; `/api/playback/:id/start` returns
+  `audioTracks` / `selectedAudioIndex` for the ready movies (all have a single
+  track today, so the selector stays hidden). Native assess: medium,
+  `reviewDue` false (under budget), no review started. Not verified: an audio
+  switch on a real multi-audio file, the picker/selector in the browser with
+  a session, and the TV. Limitation: release names rarely state audio
+  languages, so the picker shows language tags only when the name has them.
