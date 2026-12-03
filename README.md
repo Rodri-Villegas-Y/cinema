@@ -69,6 +69,11 @@ networks entirely — use at your own risk.
   torrent is removed after the swap. "No better release" changes nothing.
 
 **Download**
+- **Advanced download** — pick the release yourself when the automatic choice
+  is wrong, for example the 720p that carries the original audio instead of
+  the default 1080p. The picker lists every release the indexers found with
+  its quality, size, seeders and the language tags read from its name, marks
+  the one the normal Download would take, and starts the one you choose.
 - Availability is checked **per movie, on demand** through Prowlarr (never for
   whole lists — indexers rate-limit).
 - **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only

@@ -10,7 +10,7 @@
 
 import { parseRelease, type ParsedRelease } from './release.js';
 import {
-  isRejected,
+  rejectionReason,
   score,
   type QualityOptions,
   type QualityProfile,
@@ -38,6 +38,12 @@ export interface IndexerCandidate extends ScoreableRelease {
   release: ParsedRelease;
   /** Quality score for the indexer's configured profile. */
   score: number;
+  /**
+   * Why the always-reject rules drop this release, or `null` when they keep
+   * it. Only `includeRejected` searches return a candidate with a reason; the
+   * request flow never sees those releases at all (S1).
+   */
+  rejectedReason: string | null;
 }
 
 export interface IndexerQuery {
@@ -53,7 +59,20 @@ export interface IndexerQuery {
 }
 
 export interface Indexer {
-  search(query: IndexerQuery): Promise<IndexerCandidate[]>;
+  search(
+    query: IndexerQuery,
+    options?: IndexerSearchOptions,
+  ): Promise<IndexerCandidate[]>;
+}
+
+export interface IndexerSearchOptions {
+  /**
+   * Also return the releases the always-reject rules drop, flagged with
+   * `rejectedReason` and a `-Infinity` score (sorted last). The release
+   * picker shows them so the user can still choose one (S1); the automatic
+   * pick and the download fallback chain never pass this flag.
+   */
+  includeRejected?: boolean;
 }
 
 export type IndexerFetch = (
@@ -149,6 +168,14 @@ function matchesRequest(
   return true;
 }
 
+/** Descending score order that stays sane with `-Infinity` (rejected). */
+function compareScores(a: number, b: number): number {
+  const left = Number.isFinite(a) ? a : Number.NEGATIVE_INFINITY;
+  const right = Number.isFinite(b) ? b : Number.NEGATIVE_INFINITY;
+  if (left === right) return 0;
+  return left > right ? -1 : 1;
+}
+
 /** Search terms are plain words: strip punctuation indexers choke on. */
 export function sanitizeTitle(title: string): string {
   return title
@@ -220,6 +247,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
   function toCandidate(
     raw: RawRelease,
     query: IndexerQuery,
+    includeRejected: boolean,
   ): IndexerCandidate | null {
     const title = asText(raw.title);
     const infoHash = asText(raw.infoHash)?.toLowerCase() ?? null;
@@ -227,7 +255,8 @@ export function createIndexer(options: IndexerOptions): Indexer {
     if (raw.protocol !== 'torrent') return null;
 
     const release = parseRelease(title);
-    if (isRejected(release)) return null;
+    const rejectedReason = rejectionReason(release);
+    if (rejectedReason !== null && !includeRejected) return null;
     if (!matchesRequest(raw, release, query)) return null;
 
     const base: ScoreableRelease = {
@@ -246,6 +275,7 @@ export function createIndexer(options: IndexerOptions): Indexer {
       indexer: asText(raw.indexer),
       release,
       score: score(base, profile, qualityOptions),
+      rejectedReason,
     };
   }
 
@@ -260,11 +290,15 @@ export function createIndexer(options: IndexerOptions): Indexer {
   }
 
   return {
-    async search(query: IndexerQuery) {
+    async search(
+      query: IndexerQuery,
+      searchOptions: IndexerSearchOptions = {},
+    ) {
+      const includeRejected = searchOptions.includeRejected === true;
       const terms = queryTerms(query);
       if (terms.length === 0) return [];
 
-      const key = cacheKeyFor(terms, query);
+      const key = `${cacheKeyFor(terms, query)}#${includeRejected ? 'all' : 'picked'}`;
       const hit = cache.get(key);
       if (hit && hit.expiresAt > now()) return hit.value;
 
@@ -277,10 +311,12 @@ export function createIndexer(options: IndexerOptions): Indexer {
 
       const candidates: IndexerCandidate[] = [];
       for (const release of raw) {
-        const candidate = toCandidate(release, query);
+        const candidate = toCandidate(release, query, includeRejected);
         if (candidate) candidates.push(candidate);
       }
-      candidates.sort((a, b) => b.score - a.score);
+      // Best first. A rejected release scores `-Infinity`, so it sorts last
+      // without ever making the comparison NaN.
+      candidates.sort((a, b) => compareScores(a.score, b.score));
       const capped = candidates.slice(0, limit);
 
       cache.set(key, { expiresAt: now() + cacheTtlMs, value: capped });

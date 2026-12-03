@@ -37,6 +37,12 @@ export interface ParsedRelease {
   audio?: AudioCodec;
   /** Scene group, i.e. the `-GROUP` suffix. */
   group?: string;
+  /**
+   * Languages the name claims, normalised to readable labels (`Korean`,
+   * `Spanish`, `Multi`…) in the order they appear. Empty when the name says
+   * nothing: absence is not "English" (S1).
+   */
+  languages: string[];
   complete: boolean;
   proper: boolean;
   repack: boolean;
@@ -238,6 +244,117 @@ function detectAudio(text: string): AudioCodec | undefined {
 }
 
 /**
+ * Language tags a scene name can carry, keyed by their lowercase token and
+ * valued with the label the UI shows (S1).
+ *
+ * Only tokens, never substrings: `The.English.Patient` must not claim an
+ * English audio track — the tag part of the name starts after the tech token
+ * (or inside brackets), which is where these are read from.
+ *
+ * `Multi` and `Dual audio` do not name a language, they describe the track
+ * layout; they are kept because they are the tags the user actually sees.
+ */
+const LANGUAGE_TOKENS: Record<string, string> = {
+  multi: 'Multi',
+  multisub: 'Multi',
+  multiaudio: 'Multi',
+  dual: 'Dual audio',
+  dualaudio: 'Dual audio',
+  korean: 'Korean',
+  kor: 'Korean',
+  english: 'English',
+  eng: 'English',
+  spanish: 'Spanish',
+  español: 'Spanish',
+  espanol: 'Spanish',
+  latino: 'Spanish',
+  castellano: 'Spanish',
+  spa: 'Spanish',
+  esp: 'Spanish',
+  french: 'French',
+  fre: 'French',
+  fra: 'French',
+  truefrench: 'French',
+  vff: 'French',
+  german: 'German',
+  ger: 'German',
+  deu: 'German',
+  portuguese: 'Portuguese',
+  port: 'Portuguese',
+  por: 'Portuguese',
+  dublado: 'Portuguese',
+  brazilian: 'Portuguese (BR)',
+  'pt-br': 'Portuguese (BR)',
+  ptbr: 'Portuguese (BR)',
+  japanese: 'Japanese',
+  jpn: 'Japanese',
+  jap: 'Japanese',
+  hindi: 'Hindi',
+  hin: 'Hindi',
+  italian: 'Italian',
+  ita: 'Italian',
+  russian: 'Russian',
+  rus: 'Russian',
+  chinese: 'Chinese',
+  chi: 'Chinese',
+  cht: 'Chinese',
+  chs: 'Chinese',
+  mandarin: 'Chinese',
+  cantonese: 'Chinese',
+  turkish: 'Turkish',
+  tur: 'Turkish',
+  thai: 'Thai',
+  tha: 'Thai',
+  polish: 'Polish',
+  pol: 'Polish',
+  dutch: 'Dutch',
+  dut: 'Dutch',
+  nld: 'Dutch',
+  swedish: 'Swedish',
+  swe: 'Swedish',
+  danish: 'Danish',
+  dan: 'Danish',
+  norwegian: 'Norwegian',
+  nor: 'Norwegian',
+  czech: 'Czech',
+  cze: 'Czech',
+  hungarian: 'Hungarian',
+  hun: 'Hungarian',
+  arabic: 'Arabic',
+  ara: 'Arabic',
+  greek: 'Greek',
+  gre: 'Greek',
+};
+
+/** `[Korean]`, `(VF)`: bracket contents are tag positions, not title ones. */
+const BRACKETED_SEGMENT = /\[([^\]]*)\]|\(([^)]*)\)/g;
+
+/**
+ * Language labels of one release name (S1).
+ *
+ * Read from the tag part only — the tokens after the title cut, plus whatever
+ * sits inside brackets — and deduplicated, so `KOREAN.KOR` is one language.
+ */
+function detectLanguages(raw: string, tokens: string[], cut: number): string[] {
+  const labels: string[] = [];
+  const add = (token: string): void => {
+    const label = LANGUAGE_TOKENS[token.toLowerCase()];
+    if (label && !labels.includes(label)) labels.push(label);
+  };
+
+  for (const token of tokens.slice(cut)) add(token);
+
+  for (const match of raw.matchAll(BRACKETED_SEGMENT)) {
+    const segment = match[1] ?? match[2] ?? '';
+    for (const token of segment.split(/[^A-Za-z0-9-]+/)) {
+      if (token) add(token);
+    }
+  }
+
+  return labels;
+}
+
+/**
  * Release year: a parenthesized year wins (it is the film's year), then the
  * first year-shaped token after the title, then any year-shaped token.
  */
@@ -287,6 +404,7 @@ export function parseRelease(raw: string): ParsedRelease {
     bitDepth: detectBitDepth(body),
     audio: detectAudio(body),
     group,
+    languages: detectLanguages(source, tokens, cut),
     complete: /\bcomplete\b/i.test(body),
     proper: /\bproper\b/i.test(body),
     repack: /\brepack\b/i.test(body),

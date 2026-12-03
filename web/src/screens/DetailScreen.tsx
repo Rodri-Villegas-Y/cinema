@@ -31,6 +31,7 @@ import { LibraryToggle } from '../components/LibraryToggle';
 import { MainCast } from '../components/MainCast';
 import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
+import { ReleasePicker } from '../components/ReleasePicker';
 import { Synopsis } from '../components/Synopsis';
 import { WatchedPill } from '../components/WatchedPill';
 import { WatchedToggle } from '../components/WatchedToggle';
@@ -97,6 +98,7 @@ interface MovieDetailProps {
   /** The watched mark is being written. */
   watching: boolean;
   onDownload: () => void;
+  onAdvancedDownload: () => void;
   onUpgrade: () => void;
   onRetrySubtitles: () => void;
   onToggleLibrary: () => void;
@@ -117,6 +119,7 @@ function MovieDetail({
   watched,
   watching,
   onDownload,
+  onAdvancedDownload,
   onUpgrade,
   onRetrySubtitles,
   onToggleLibrary,
@@ -274,15 +277,28 @@ function MovieDetail({
               {upgrading ? upgrading : 'Look for a better version'}
             </button>
           ) : (
-            <button
-              type="button"
-              className="btn btn--xl btn--primary"
-              disabled={busy}
-              onClick={onDownload}
-              title="Search indexers and start the download"
-            >
-              {busy ? 'Requesting…' : 'Download'}
-            </button>
+            // S1: the same download, but the user chooses the release. It is
+            // the answer to "the automatic 1080p has no original audio".
+            <>
+              <button
+                type="button"
+                className="btn btn--xl btn--primary"
+                disabled={busy}
+                onClick={onDownload}
+                title="Search indexers and start the download"
+              >
+                {busy ? 'Requesting…' : 'Download'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={busy}
+                onClick={onAdvancedDownload}
+                title="See the releases the indexers found and pick the one to download"
+              >
+                Advanced download
+              </button>
+            </>
           )}
           {retryable && (
             <button
@@ -334,6 +350,8 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const [retry, setRetry] = useState<RetryState>({ state: 'idle' });
   const [upgrade, setUpgrade] = useState<UpgradeState>({ state: 'idle' });
   const [removalTarget, setRemovalTarget] = useState<LibraryItem | null>(null);
+  // S1: the advanced-download picker is open.
+  const [pickingRelease, setPickingRelease] = useState(false);
   const [adding, setAdding] = useState(false);
   const [libraryError, setLibraryError] = useState<unknown>(null);
   // S19: the watched mark is its own list (it also exists for movies that are
@@ -453,6 +471,7 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
             watched={watched}
             watching={watching}
             onDownload={download}
+            onAdvancedDownload={() => setPickingRelease(true)}
             onUpgrade={requestUpgrade}
             onRetrySubtitles={retrySubtitles}
             onToggleLibrary={toggleLibrary}
@@ -476,6 +495,20 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
           onRemoved={() => {
             setRemovalTarget(null);
             setLibraryVersion((version) => version + 1);
+          }}
+        />
+      )}
+
+      {pickingRelease && movieState.status === 'ready' && (
+        // S1: the user picks the release; the same state the normal Download
+        // shows is set once the backend started it.
+        <ReleasePicker
+          tmdbId={tmdbId}
+          title={movieState.data.title}
+          onCancel={() => setPickingRelease(false)}
+          onStarted={(item) => {
+            setPickingRelease(false);
+            setRequest({ state: 'done', item });
           }}
         />
       )}

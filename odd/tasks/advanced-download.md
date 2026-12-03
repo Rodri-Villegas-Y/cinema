@@ -19,7 +19,7 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
 
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | S1 | Release picker for a new download: backend lists candidate releases (resolution, source, codec, size, seeders, language tags from the name) and starts the download with the chosen one; Detail "Advanced download" UI | in progress | — |
+| T1 | S1 | Release picker for a new download: backend lists candidate releases (resolution, source, codec, size, seeders, language tags from the name) and starts the download with the chosen one; Detail "Advanced download" UI | done | — |
 | T2 | S1 | The same picker on a movie that already has a file: choose any release (also a lower resolution) to replace the current one, reusing the T8 safe swap; no "strictly better" restriction when the user chooses | pending | — |
 | T3 | S2 | Player audio track selector: list the audio streams Jellyfin reports (language, codec, channels), switch track mid-playback (renegotiate with `AudioStreamIndex`, keep position), remember the choice; defaults stay as today | pending | — |
 
@@ -55,3 +55,27 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
   the player has no audio selector (the HLS URL carries a fixed
   `AudioStreamIndex`). Uncommitted fix carried on this branch's working tree:
   playback re-resolves the Jellyfin item id per session (`backend/src/playback.ts`).
+- **L4** — T1 done. `GET /api/library/releases?tmdbId=` returns every
+  candidate of the same indexer search the request flow runs (the indexer
+  `search` gained an `includeRejected` option, a separate cache entry), best
+  first by the item's saved else default quality profile, with
+  `recommended: true` on the release `pickRelease` would take and
+  `eligible: false` + `rejectedReason` on the always-rejected ones. The only
+  handle in the payload is `id` (the lowercase info hash): no magnet, no
+  Prowlarr proxy url with its api key, no download url. `ParsedRelease` gained
+  `languages: string[]` (readable labels: `Multi`, `Dual audio`, `Korean`,
+  `Spanish`, `Portuguese (BR)`…), read only from the tag part of the name —
+  the tokens after the title cut plus bracket contents, so
+  `The.English.Patient` stays language-free — and never used by ranking:
+  `parseRelease`'s old fields were diffed against the previous implementation
+  over 24 real names with 0 differences. `POST /api/library/request` accepts
+  an optional `releaseId`: the magnet is resolved server-side from a fresh
+  (short-cached) `includeRejected` search, an unknown id answers `404
+  release_not_found` before anything is stored, a rejected-by-profile release
+  can still be chosen, and the flow without `releaseId` is unchanged
+  (free-space 507 and the L53 no-op included). Web: `web/src/lib/releases.ts`
+  (labels/size/swarm notes) + `ReleasePicker` dialog reusing the remove
+  dialog's `scrim`/`dialog`/`rmopts` markup, so Classic/Biomech/Videoclub need
+  no new theme block beyond the videoclub pill contrast; the Detail button is
+  a regular-size `btn` next to *Download* and only on a movie that is not
+  playable. Replacing a `ready` movie's file stays T2.

@@ -281,3 +281,44 @@ describe('indexer: downloadable source fields', () => {
     expect(candidate.magnetUrl).toBeNull();
   });
 });
+
+describe('indexer: releases the picker shows (S1)', () => {
+  /** Always rejected by the profile rules, but a user may still choose it. */
+  const CAM_RELEASE = {
+    ...BR_1982_NOID,
+    guid: 'scene-br-1982-cam',
+    title: 'Blade.Runner.1982.HDCAM.x264-BAD',
+    infoHash: 'AAAA0000BBBB1111CCCC2222DDDD3333EEEE4444',
+  };
+
+  it('drops an always-rejected release unless the caller asks for it', async () => {
+    const prowlarr = stub([BR_1982, CAM_RELEASE]);
+    const indexer = createIndexer({
+      baseUrl: BASE,
+      apiKey: KEY,
+      fetch: prowlarr.fetch,
+    });
+
+    const picked = await indexer.search({ tmdbId: 78, title: 'Blade Runner' });
+    expect(picked.map((c) => c.title)).toEqual([BR_1982.title]);
+    expect(picked[0].rejectedReason).toBeNull();
+
+    // A separate cache entry: the request flow must never see the rejected
+    // releases just because the picker asked for them.
+    const all = await indexer.search(
+      { tmdbId: 78, title: 'Blade Runner' },
+      { includeRejected: true },
+    );
+    expect(all.map((c) => c.title).sort()).toEqual(
+      [BR_1982.title, CAM_RELEASE.title].sort(),
+    );
+
+    const cam = all.find((c) => c.title === CAM_RELEASE.title);
+    expect(cam?.rejectedReason).toBe('CAM release');
+    expect(cam?.score).toBe(Number.NEGATIVE_INFINITY);
+    expect(cam?.infoHash).toBe(CAM_RELEASE.infoHash.toLowerCase());
+    // The listing is best-first, so a rejected release sorts last.
+    expect(all[all.length - 1].title).toBe(CAM_RELEASE.title);
+    expect(queries(prowlarr.calls)).toEqual(['tmdbid:78', 'tmdbid:78']);
+  });
+});

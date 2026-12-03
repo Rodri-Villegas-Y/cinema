@@ -664,6 +664,19 @@ body::before {
   border-color: rgba(122, 47, 176, 0.55);
 }
 
+/* The release picker's rows are `.rmopt`s; only the recommended one gets a
+   colour, and the paper dialog needs its own green to stay visible. */
+[data-theme='videoclub'] .relopt--pick {
+  border-color: rgba(38, 120, 80, 0.8);
+}
+
+/* Dark ink on paper: the classic pill is light-on-green, unreadable here. */
+[data-theme='videoclub'] .relpill {
+  color: #10351f;
+  background: rgba(38, 160, 85, 0.18);
+  border-color: rgba(38, 120, 80, 0.6);
+}
+
 [data-theme='videoclub'] .scrim {
   background: rgba(11, 7, 22, 0.82);
 }

@@ -22,6 +22,7 @@ import {
   qualityLabel,
   type QualityProfile,
 } from '../quality.js';
+import { buildReleaseOptions } from '../releases.js';
 import {
   MEDIA_STATES,
   SUBTITLE_STATES,
@@ -84,6 +85,17 @@ const RequestBody = z.object({
     .preprocess(
       (value) => (value === '' || value === null ? undefined : value),
       z.enum(QUALITY_PROFILES).optional(),
+    )
+    .optional(),
+  /**
+   * S1: the release the user picked in the advanced-download list. It is the
+   * opaque id the listing sent (an info hash), never a magnet or a url. An
+   * empty value means "let the backend pick", exactly like omitting it.
+   */
+  releaseId: z
+    .preprocess(
+      (value) => (value === '' || value === null ? undefined : value),
+      z.string().trim().min(1).max(80).optional(),
     )
     .optional(),
 });
@@ -232,6 +244,19 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   }
 
   /**
+   * The quality profile the automatic pick uses for one movie: the one stored
+   * on its item (a request saves it there), otherwise the saved setting and
+   * finally the config default. The advanced-download list recommends by the
+   * same rule so its "Recommended" row and Download agree (S1).
+   */
+  function profileFor(tmdbId: number): QualityProfile {
+    const stored = library.findByTmdb(tmdbId)?.qualityProfile;
+    if (isQualityProfile(stored)) return stored;
+    const saved = settings?.get('quality_profile');
+    return isQualityProfile(saved) ? saved : defaultProfile;
+  }
+
+  /**
    * S5: items stored before the `poster_path` migration (or requested when
    * TMDB had no poster yet) have none. Filling them on the list is the
    * simplest robust option: no extra job and no TMDB call from a migration,
@@ -283,6 +308,26 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     return {
       available: capped.length > 0,
       candidates: capped.map(candidateDto),
+    };
+  });
+
+  /**
+   * S1: the advanced-download list. Same search as the request flow, but the
+   * releases the profile would reject are kept (and flagged) so the user can
+   * still choose one — the whole reason the screen exists is "the automatic
+   * pick has the wrong audio". Read-only: nothing is persisted and the search
+   * is served from the indexer's short cache when the request follows it.
+   */
+  app.get('/releases', async (req) => {
+    const { tmdbId } = parse(AvailabilityQuery, req.query);
+    const movie = await tmdb.movieDetails(tmdbId);
+    const candidates = await indexer.search(searchQueryFor(tmdbId, movie), {
+      includeRejected: true,
+    });
+    return {
+      releases: buildReleaseOptions(candidates, profileFor(tmdbId), {
+        preferH264: capabilities ? capabilities.preferH264() : preferH264,
+      }),
     };
   });
 
@@ -377,6 +422,24 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
     const movie = await tmdb.movieDetails(body.tmdbId);
 
+    // S1: a release chosen by the user. The id is the only thing the client
+    // sends — the magnet is resolved here from a fresh (short-cached) indexer
+    // search, so a Prowlarr url with its api key never has to leave the
+    // backend. An id the indexer no longer knows changes nothing.
+    let chosen: IndexerCandidate | null = null;
+    if (body.releaseId) {
+      const wanted = body.releaseId.toLowerCase();
+      const candidates = await indexer.search(
+        searchQueryFor(body.tmdbId, movie),
+        { includeRejected: true },
+      );
+      chosen =
+        candidates.find((candidate) => candidate.infoHash === wanted) ?? null;
+      if (!chosen) {
+        return reply.status(404).send({ error: 'release_not_found' });
+      }
+    }
+
     const item = existing
       ? (library.update(existing.id, {
           imdbId: movie.imdbId,
@@ -398,20 +461,25 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
 
     events?.add(item.id, 'request', existing ? 'Requested again' : 'Requested');
 
-    let candidates: IndexerCandidate[];
-    try {
-      candidates = await indexer.search(searchQueryFor(body.tmdbId, movie));
-    } catch (err) {
-      // Keep the persisted item honest about why it never got a release.
-      library.update(item.id, {
-        mediaState: 'failed',
-        error: 'indexer_unavailable',
+    let selected: IndexerCandidate | null = chosen;
+    if (!selected) {
+      // A chosen release needs no second search: the id resolution above
+      // already found it. The automatic path is byte-identical to T6.
+      let candidates: IndexerCandidate[];
+      try {
+        candidates = await indexer.search(searchQueryFor(body.tmdbId, movie));
+      } catch (err) {
+        // Keep the persisted item honest about why it never got a release.
+        library.update(item.id, {
+          mediaState: 'failed',
+          error: 'indexer_unavailable',
+        });
+        throw err;
+      }
+      selected = pickRelease(candidates, profile, {
+        preferH264: capabilities ? capabilities.preferH264() : preferH264,
       });
-      throw err;
     }
-    const selected = pickRelease(candidates, profile, {
-      preferH264: capabilities ? capabilities.preferH264() : preferH264,
-    });
 
     if (!selected) {
       events?.add(item.id, 'request', 'No release found', 'warn');

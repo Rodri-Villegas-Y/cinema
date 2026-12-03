@@ -173,3 +173,118 @@ describe('release parser: tolerance', () => {
     });
   });
 });
+
+describe('release parser: language tags (S1)', () => {
+  it('reads the language words and scene codes of the tag section', () => {
+    expect(
+      parseRelease('Parasite.2019.KOREAN.1080p.BluRay.x264.DTS-HD.MA.5.1-WiKi')
+        .languages,
+    ).toEqual(['Korean']);
+    expect(
+      parseRelease('Hope.2026.KOR.1080p.WEBRip.AAC2.0.H.264-NTb').languages,
+    ).toEqual(['Korean']);
+  });
+
+  it('reads MULTi and DUAL audio', () => {
+    expect(
+      parseRelease('Hope.2024.1080p.WEB-DL.MULTi.DDP5.1.H.264-GROUP').languages,
+    ).toEqual(['Multi']);
+    expect(
+      parseRelease('Hope.2024.720p.WEB-DL.DUAL.AAC2.0-GROUP').languages,
+    ).toEqual(['Dual audio']);
+  });
+
+  it('normalises the Spanish and Portuguese variants', () => {
+    for (const name of [
+      'Movie.2020.1080p.WEB-DL.Latino.AAC-GRP',
+      'Movie.2020.1080p.WEB-DL.Castellano.AAC-GRP',
+      'Movie.2020.1080p.WEB-DL.Español.AAC-GRP',
+      'Movie.2020.1080p.WEB-DL.Spanish.AAC-GRP',
+    ]) {
+      expect(parseRelease(name).languages, name).toEqual(['Spanish']);
+    }
+    expect(
+      parseRelease('Movie.2020.1080p.WEB-DL.PT-BR.AAC-GRP').languages,
+    ).toEqual(['Portuguese (BR)']);
+    expect(
+      parseRelease('Movie.2020.1080p.WEB-DL.Portuguese.AAC-GRP').languages,
+    ).toEqual(['Portuguese']);
+  });
+
+  it('keeps the order of the name and never repeats a language', () => {
+    expect(
+      parseRelease('Movie.2020.1080p.WEBRip.ENG.KOR.AAC-GRP').languages,
+    ).toEqual(['English', 'Korean']);
+    expect(
+      parseRelease('Movie.2020.1080p.WEBRip.KOREAN.KOR.AAC-GRP').languages,
+    ).toEqual(['Korean']);
+  });
+
+  it('reads a bracketed language tag (YTS / Prowlarr naming)', () => {
+    // `normalize` strips the brackets, so the tag has to be read from the raw
+    // name as well as from the token list.
+    expect(
+      parseRelease('Parasite (2019) [1080p] [BluRay] [Korean] [YTS.MX]')
+        .languages,
+    ).toEqual(['Korean']);
+    expect(
+      parseRelease('Parasite (2019) [1080p] [BluRay] [French] [YTS.MX]')
+        .languages,
+    ).toEqual(['French']);
+  });
+
+  it('never reads a language out of the title itself', () => {
+    expect(
+      parseRelease('The.English.Patient.1996.1080p.WEB-DL.x264-GRP').languages,
+    ).toEqual([]);
+    expect(
+      parseRelease('Los.Rusos.No.Lloran.2019.1080p.WEBRip.x264-GRP').languages,
+    ).toEqual([]);
+  });
+
+  it('is an empty list when the name says nothing', () => {
+    expect(parseRelease(SCENE).languages).toEqual([]);
+    expect(parseRelease('Unparseable Release').languages).toEqual([]);
+  });
+});
+
+describe('release parser: the old fields are unchanged (S1)', () => {
+  it('returns exactly the previous fields plus languages', () => {
+    const { languages, ...rest } = parseRelease(SCENE);
+    expect(languages).toEqual([]);
+    expect(rest).toEqual({
+      title: 'Hope',
+      year: 2024,
+      resolution: '1080p',
+      source: 'WEB-DL',
+      codec: 'H.264',
+      bitDepth: undefined,
+      audio: 'E-AC3',
+      group: 'GROUP',
+      complete: false,
+      proper: false,
+      repack: false,
+      raw: SCENE,
+    });
+  });
+
+  it('parses a name whose language tag was already recognised before', () => {
+    const name = 'Parasite.2019.KOREAN.1080p.BluRay.x264.DTS-HD.MA.5.1-WiKi';
+    const { languages, ...rest } = parseRelease(name);
+    expect(languages).toEqual(['Korean']);
+    expect(rest).toEqual({
+      title: 'Parasite',
+      year: 2019,
+      resolution: '1080p',
+      source: 'BluRay',
+      codec: 'H.264',
+      bitDepth: undefined,
+      audio: 'DTS',
+      group: 'WiKi',
+      complete: false,
+      proper: false,
+      repack: false,
+      raw: name,
+    });
+  });
+});

@@ -3,6 +3,7 @@ import { parseRelease } from '../src/release.js';
 import {
   isRejected,
   pickRelease,
+  rejectionReason,
   qualityLabel,
   score,
   type ScoreableRelease,
@@ -126,5 +127,34 @@ describe('quality label', () => {
     expect(
       qualityLabel(parseRelease('Hope.2024.1080p.WEB-DL.x264.AAC-GRP')),
     ).toBe('1080p WEB-DL H.264');
+  });
+});
+
+describe('rejection reasons (S1)', () => {
+  it('names why the always-reject rules drop a release', () => {
+    expect(rejectionReason(parseRelease('Hope.2026.HDCAM.x264.AAC-BAD'))).toBe(
+      'CAM release',
+    );
+    expect(rejectionReason(parseRelease('Hope.2026.HDTS.x264.AAC-BAD'))).toBe(
+      'Telesync release',
+    );
+    expect(rejectionReason(parseRelease('Hope.2026.HDTC.x264.AAC-BAD'))).toBe(
+      'Telecine release',
+    );
+    expect(rejectionReason(parseRelease('Hope.2026.DVDSCR.XviD-AXT'))).toBe(
+      'Screener release',
+    );
+    expect(
+      rejectionReason(parseRelease('Anime.2019.1080p.BluRay.x264.Hi10P-GRP')),
+    ).toBe('H.264 10-bit is not playable');
+  });
+
+  it('has no reason for a release the profiles accept', () => {
+    expect(
+      rejectionReason(parseRelease('Hope.2024.1080p.WEB-DL.H.264-GRP')),
+    ).toBeNull();
+    expect(isRejected(parseRelease('Hope.2024.1080p.WEB-DL.H.264-GRP'))).toBe(
+      false,
+    );
   });
 });

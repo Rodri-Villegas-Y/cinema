@@ -17,6 +17,7 @@ import {
   peoplePath,
   playbackStartPath,
   removalPreviewPath,
+  releasesPath,
   searchPath,
   subtitleListPath,
   subtitleOffsetPath,
@@ -62,6 +63,7 @@ describe('api paths', () => {
       moviePath(603),
       playbackStartPath(7),
       availabilityPath(603),
+      releasesPath(603),
       subtitleListPath(7),
       subtitleUrl(7, 3, -500),
       subtitleOffsetPath(7, 3),
@@ -142,6 +144,10 @@ describe('api paths', () => {
     expect(playbackStartPath(7)).toBe('/api/playback/7/start');
   });
 
+  it('builds the advanced-download release list path (S1)', () => {
+    expect(releasesPath(603)).toBe('/api/library/releases?tmdbId=603');
+  });
+
   it('builds the per-item activity log path (T17)', () => {
     expect(itemEventsPath(7)).toBe('/api/library/7/events');
   });
@@ -201,6 +207,24 @@ describe('api client', () => {
     expect(calls[0].url).toBe('/api/library/request');
     expect(calls[0].init?.method).toBe('POST');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ tmdbId: 603 });
+  });
+
+  it('sends the chosen release id with a download request (S1)', async () => {
+    const calls = stubFetch({ item: { id: 3 } });
+    await api.requestDownload({ tmdbId: 603, releaseId: 'fff666' });
+    expect(calls[0].url).toBe('/api/library/request');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      tmdbId: 603,
+      releaseId: 'fff666',
+    });
+  });
+
+  it('reads the release list of one movie bypassing the cache (S1)', async () => {
+    const calls = stubFetch({ releases: [] });
+    await expect(api.releases(603)).resolves.toEqual({ releases: [] });
+    expect(calls[0].url).toBe('/api/library/releases?tmdbId=603');
+    expect(calls[0].init?.cache).toBe('no-store');
   });
 
   it('starts playback with the detected capabilities', async () => {

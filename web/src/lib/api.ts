@@ -245,9 +245,48 @@ export interface Availability {
   candidates: ReleaseCandidate[];
 }
 
+/**
+ * One release of the advanced-download list (S1). Everything the picker shows
+ * and nothing the browser must not have: no magnet, no Prowlarr url, no api
+ * key — the backend resolves those from the chosen `id`.
+ */
+export interface ReleaseOption {
+  /**
+   * Opaque id of the release: its lowercase info hash. `null` when the
+   * indexer sent none, which makes the release impossible to choose.
+   */
+  id: string | null;
+  /** The release name, as the indexer reported it. */
+  name: string;
+  resolution: string | null;
+  source: string | null;
+  codec: string | null;
+  bitDepth: number | null;
+  audio: string | null;
+  /** Total size in bytes. */
+  sizeBytes: number;
+  seeders: number;
+  leechers: number;
+  /** Readable language labels read from the name (`Korean`, `Multi`…). */
+  languages: string[];
+  /** The release the automatic pick would download. */
+  recommended: boolean;
+  /** False when the quality profile would never pick it by itself. */
+  eligible: boolean;
+  /** Why it is not eligible, or `null`. */
+  rejectedReason: string | null;
+}
+
+/** `GET /api/library/releases?tmdbId=` (S1), best first. */
+export interface ReleaseList {
+  releases: ReleaseOption[];
+}
+
 export interface DownloadRequest {
   tmdbId: number;
   qualityProfile?: QualityProfile;
+  /** S1: the release the user picked, from the `ReleaseOption` id. */
+  releaseId?: string;
 }
 
 /** `selected` is absent when no release matched the quality profile. */
@@ -336,6 +375,8 @@ export const playbackBasePath = '/api/playback';
 export const libraryItemsPath = '/api/library/items';
 export const libraryRequestPath = '/api/library/request';
 export const libraryAvailabilityPath = '/api/library/availability';
+/** S1: the releases the advanced-download picker lists. */
+export const libraryReleasesPath = '/api/library/releases';
 /** S19: the local watched marks, independent of the library rows. */
 export const watchedPath = '/api/library/watched';
 export const subtitlesBasePath = '/api/subtitles';
@@ -362,6 +403,7 @@ export const API_PATHS = {
   libraryItems: libraryItemsPath,
   libraryRequest: libraryRequestPath,
   libraryAvailability: libraryAvailabilityPath,
+  libraryReleases: libraryReleasesPath,
   watched: watchedPath,
   subtitles: subtitlesBasePath,
 } as const;
@@ -401,6 +443,11 @@ export function playbackStartPath(itemId: number): string {
 /** On-demand indexer check for the detail page. */
 export function availabilityPath(tmdbId: number): string {
   return `${libraryAvailabilityPath}?tmdbId=${tmdbId}`;
+}
+
+/** S1: every release the indexers found for one movie, best first. */
+export function releasesPath(tmdbId: number): string {
+  return `${libraryReleasesPath}?tmdbId=${tmdbId}`;
 }
 
 /** Track list of one library item. */
@@ -589,6 +636,13 @@ export const api = {
   libraryItems: () => request<{ items: LibraryItem[] }>(libraryItemsPath),
   availability: (tmdbId: number) =>
     request<Availability>(availabilityPath(tmdbId)),
+  /**
+   * S1: the releases the advanced-download picker lists. `no-store`: the list
+   * is a live indexer answer, and a cached one could offer a release the
+   * backend no longer resolves.
+   */
+  releases: (tmdbId: number) =>
+    request<ReleaseList>(releasesPath(tmdbId), { cache: 'no-store' }),
   requestDownload: (body: DownloadRequest) =>
     request<DownloadAccepted>(libraryRequestPath, {
       method: 'POST',

@@ -148,6 +148,31 @@ Screens:
     request. The payload is the list row plus `originalTitle`, `runtime`
     (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
     (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
+  - **Advanced download** (S1): on a movie that is not playable yet a regular
+    *Advanced download* button sits next to *Download* and opens a picker with
+    every release the indexers found — the quality label (`1080p WEB-DL
+    H.265`), the size, the seeders, the language tags read from the name, the
+    release name small and truncated — so the user downloads the release they
+    choose instead of the automatic pick. The classic case is exactly this:
+    the default 1080p carries only English audio while the 720p has the
+    original Korean track. The row marked *Recommended* is what the plain
+    *Download* takes; releases the profile would always reject are listed with
+    a muted "not eligible for your profile" note so they can still be chosen.
+    The dialog reuses the remove dialog's markup (`scrim`/`dialog`/`rmopts`),
+    so it needs no per-theme rules of its own: a `fieldset` with native radios
+    keeps it keyboard accessible and every row is a large hit target.
+    - `GET /api/library/releases?tmdbId=` → `{ releases: [{ id, name,
+      resolution, source, codec, bitDepth, audio, sizeBytes, seeders, leechers,
+      languages, recommended, eligible, rejectedReason }] }`, best first by the
+      item's saved (else default) quality profile, with the automatic pick
+      flagged. `id` is the only handle: the lowercase info hash. Magnet urls,
+      Prowlarr proxy urls and api keys never appear in the payload.
+    - `POST /api/library/request` accepts that `id` as `releaseId`: the backend
+      resolves the magnet itself from a fresh (short-cached) indexer search,
+      never from the body, and answers `404 release_not_found` — changing
+      nothing — for an id it no longer knows. Free-space guard and the no-op on
+      `ready`/`downloading`/`importing` items are unchanged, and a request
+      without `releaseId` behaves exactly as before.
 - **Library** — items with independent media and subtitle status, play
   button as soon as the media is ready. **Membership is independent of the
   download** (S6): a movie added from Browse or Detail is listed with a
@@ -285,7 +310,12 @@ The orchestrator and the **only** component the client talks to.
     movie, not by the item, so it outlives the library row.
 - **Indexer service** — Prowlarr search by TMDB/IMDb id and title; returns
   candidates with seeders, size, codecs, source group. Results are cached
-  briefly; per-indexer rate limits are respected.
+  briefly; per-indexer rate limits are respected. The release-name parser also
+  reads the language tags the name carries (`MULTi`, `DUAL`, `KOREAN`/`KOR`,
+  `LATINO`, `PT-BR`…) as readable labels; they are **display only** — ranking,
+  the automatic pick and the better-version comparison never look at them — and
+  the same search can optionally return the releases the always-reject rules
+  drop, flagged with a reason, which is what feeds the release picker (S1).
 - **Torrent service** — qBittorrent Web API:
   - **pre-download safety check:** add the magnet paused, wait for
     metadata, inspect the file list; reject (state `rejected`, try the next
