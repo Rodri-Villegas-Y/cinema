@@ -15,7 +15,7 @@
  * everything else — the path T9 built.
  */
 
-import type { DeviceProfile, Jellyfin } from './jellyfin.js';
+import type { DeviceProfile, Jellyfin, JellyfinAudioStream } from './jellyfin.js';
 import type { LibraryStore } from './library.js';
 
 /** Same-origin prefix the player URL and the proxy routes share. */
@@ -38,6 +38,22 @@ export interface PlaybackCapabilities {
 /** How the player is fed: the original file, or Jellyfin's HLS. */
 export type Delivery = 'direct' | 'hls';
 
+/** One audio track Jellyfin offers for the media source (S2). */
+export interface AudioTrack {
+  /** Jellyfin stream index: the value a renegotiation sends back. */
+  index: number;
+  /** ISO language code as Jellyfin reports it; `null` when it says nothing. */
+  language: string | null;
+  /** Human label (Jellyfin's title or the language name), never a path. */
+  label: string;
+  /** Codec (`aac`, `ac3`, `dts`, …); `''` when Jellyfin does not say. */
+  codec: string;
+  /** Channel count; `0` when Jellyfin does not say. */
+  channels: number;
+  /** Jellyfin's default audio stream for this source. */
+  isDefault: boolean;
+}
+
 /** A started playback: the URL the player loads and how to play it. */
 export interface PlaybackStream {
   streamUrl: string;
@@ -46,6 +62,10 @@ export interface PlaybackStream {
    * hls.js/native HLS through the proxy. Same-origin either way.
    */
   delivery: Delivery;
+  /** Every audio track of the file, in Jellyfin's order (S2). */
+  audioTracks: AudioTrack[];
+  /** The track this negotiation plays; `null` when the file has no audio. */
+  selectedAudioIndex: number | null;
 }
 
 /** The `MediaSources[0]` facts the delivery decision reads. */
@@ -93,10 +113,16 @@ export interface PlaybackOptions {
 }
 
 export interface Playback {
-  /** Negotiate a stream for a library item and return the proxied URL. */
+  /**
+   * Negotiate a stream for a library item and return the proxied URL.
+   *
+   * `audioStreamIndex` is one of the indexes of the returned `audioTracks`: a
+   * renegotiation that makes the HLS session carry that audio stream (S2).
+   */
   getStream(
     itemId: number,
     capabilities?: PlaybackCapabilities,
+    audioStreamIndex?: number,
   ): Promise<PlaybackStream>;
   /** Forward one proxied request (playlist or segment) to Jellyfin. */
   proxy(itemId: number, rest: string, query: string): Promise<ProxiedStream>;
@@ -271,6 +297,161 @@ export function buildDeviceProfile(
   };
 }
 
+/** Home-media language codes (2- and 3-letter) → readable names. */
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English',
+  eng: 'English',
+  es: 'Spanish',
+  spa: 'Spanish',
+  pt: 'Portuguese',
+  por: 'Portuguese',
+  fr: 'French',
+  fre: 'French',
+  fra: 'French',
+  de: 'German',
+  ger: 'German',
+  deu: 'German',
+  it: 'Italian',
+  ita: 'Italian',
+  ja: 'Japanese',
+  jpn: 'Japanese',
+  ko: 'Korean',
+  kor: 'Korean',
+  zh: 'Chinese',
+  chi: 'Chinese',
+  zho: 'Chinese',
+  ru: 'Russian',
+  rus: 'Russian',
+  hi: 'Hindi',
+  hin: 'Hindi',
+  ar: 'Arabic',
+  ara: 'Arabic',
+  nl: 'Dutch',
+  dut: 'Dutch',
+  nld: 'Dutch',
+  pl: 'Polish',
+  pol: 'Polish',
+  tr: 'Turkish',
+  tur: 'Turkish',
+  sv: 'Swedish',
+  swe: 'Swedish',
+  no: 'Norwegian',
+  nor: 'Norwegian',
+  da: 'Danish',
+  dan: 'Danish',
+  fi: 'Finnish',
+  fin: 'Finnish',
+  cs: 'Czech',
+  cze: 'Czech',
+  ces: 'Czech',
+  el: 'Greek',
+  gre: 'Greek',
+  ell: 'Greek',
+  he: 'Hebrew',
+  heb: 'Hebrew',
+  hu: 'Hungarian',
+  hun: 'Hungarian',
+  id: 'Indonesian',
+  ind: 'Indonesian',
+  th: 'Thai',
+  tha: 'Thai',
+  uk: 'Ukrainian',
+  ukr: 'Ukrainian',
+  vi: 'Vietnamese',
+  vie: 'Vietnamese',
+  ro: 'Romanian',
+  rum: 'Romanian',
+  ron: 'Romanian',
+  bg: 'Bulgarian',
+  bul: 'Bulgarian',
+  fa: 'Persian',
+  per: 'Persian',
+  fas: 'Persian',
+  ms: 'Malay',
+  may: 'Malay',
+  msa: 'Malay',
+  tl: 'Tagalog',
+  tgl: 'Tagalog',
+  ca: 'Catalan',
+  cat: 'Catalan',
+  hr: 'Croatian',
+  hrv: 'Croatian',
+  sr: 'Serbian',
+  srp: 'Serbian',
+  sk: 'Slovak',
+  slo: 'Slovak',
+  slk: 'Slovak',
+  sl: 'Slovenian',
+  slv: 'Slovenian',
+  et: 'Estonian',
+  est: 'Estonian',
+  lv: 'Latvian',
+  lav: 'Latvian',
+  lt: 'Lithuanian',
+  lit: 'Lithuanian',
+};
+
+/** Readable name of a language code (`kor`, `ko`, `pt-BR`); `null` if unknown. */
+export function languageName(code: string | null | undefined): string | null {
+  const base = (code ?? '').trim().toLowerCase().split(/[-_]/)[0];
+  if (!base) return null;
+  return LANGUAGE_NAMES[base] ?? null;
+}
+
+/**
+ * A label is a human name, never a path: no separators, no drive letter and no
+ * URL. Jellyfin's titles are human, but the backend must never echo a path a
+ * misconfigured library reports (T17 rule).
+ */
+function looksLikePath(value: string): boolean {
+  return (
+    value.includes('/') ||
+    value.includes('\\') ||
+    /^[a-z]:/i.test(value) ||
+    value.includes('://')
+  );
+}
+
+/** Jellyfin's own labels, best first; then the language name, then a number. */
+function audioLabel(
+  stream: JellyfinAudioStream,
+  language: string | null,
+): string {
+  for (const candidate of [stream.displayTitle, stream.title]) {
+    const value = candidate.trim();
+    if (value && !looksLikePath(value)) return value;
+  }
+  return languageName(language) ?? `Track ${stream.index}`;
+}
+
+/** The audio track list the player shows, mapped from Jellyfin's streams. */
+export function audioTrackList(
+  streams: readonly JellyfinAudioStream[] | undefined,
+): AudioTrack[] {
+  return (streams ?? []).map((stream) => {
+    const language = stream.language.trim() || null;
+    return {
+      index: stream.index,
+      language,
+      label: audioLabel(stream, language),
+      codec: stream.codec.trim().toLowerCase(),
+      channels: stream.channels > 0 ? stream.channels : 0,
+      isDefault: stream.isDefault === true,
+    };
+  });
+}
+
+/**
+ * The track a negotiation without a choice plays: Jellyfin's default stream,
+ * else the first one, else nothing (the file has no audio stream at all).
+ */
+export function defaultAudioIndex(
+  tracks: readonly AudioTrack[],
+): number | null {
+  if (tracks.length === 0) return null;
+  return (tracks.find((track) => track.isDefault) ?? tracks[0]).index;
+}
+
 /** Path segments with empty, `.` and `..` entries dropped (no traversal). */
 function safeSegments(value: string): string[] {
   return value
@@ -298,6 +479,28 @@ function stripApiKey(query: string): string {
       return name !== 'api_key' && name !== 'apikey';
     })
     .join('&');
+}
+
+/** `true` when the query already names the audio stream to play. */
+function hasAudioStreamIndex(query: string): boolean {
+  return query
+    .split('&')
+    .some((param) => /^audiostreemindex=/i.test(param));
+}
+
+/**
+ * Make sure the proxied URL names the chosen audio stream, even if Jellyfin
+ * left it out of the session it returned (S2).
+ */
+function withAudioStreamIndex(
+  query: string,
+  audioStreamIndex: number | undefined,
+): string {
+  if (audioStreamIndex === undefined) return query;
+  if (hasAudioStreamIndex(query)) return query;
+  return query
+    ? `${query}&AudioStreamIndex=${audioStreamIndex}`
+    : `AudioStreamIndex=${audioStreamIndex}`;
 }
 
 /**
@@ -446,22 +649,46 @@ export function createPlayback(options: PlaybackOptions): Playback {
   }
 
   return {
-    async getStream(itemId, capabilities = {}) {
+    async getStream(itemId, capabilities = {}, audioStreamIndex) {
       // A new playback session always asks Jellyfin which item it is now: a
       // better version (T8) replaces the file, so Jellyfin drops the old item
       // and indexes a new one under a new id. Remembering the old id answered
       // 502 `upstream` for the rest of the process lifetime. Segment and file
       // requests of a running session keep using the ids this negotiation
-      // stores below.
+      // stores below. A switch of audio track is one more negotiation (S2).
       jellyfinIds.delete(itemId);
       mediaSources.delete(itemId);
       const id = await jellyfinItemId(itemId);
       const source = await jellyfin.playbackInfo(
         id,
         buildDeviceProfile(capabilities),
+        audioStreamIndex,
       );
 
-      if (chooseDelivery(source, capabilities) === 'direct') {
+      const audioTracks = audioTrackList(source.audioStreams);
+      const defaultIndex = defaultAudioIndex(audioTracks);
+      // A requested stream must exist in this file: otherwise the player would
+      // mark one track while Jellyfin played another (or the default).
+      if (
+        audioStreamIndex !== undefined &&
+        !audioTracks.some((track) => track.index === audioStreamIndex)
+      ) {
+        throw new PlaybackError(
+          `audio stream ${audioStreamIndex} is not in item ${itemId}`,
+          400,
+        );
+      }
+      const selectedAudioIndex = audioStreamIndex ?? defaultIndex;
+      // A progressive `<video src>` of a multi-audio file always plays the
+      // file's own default track, so a chosen non-default one must come from
+      // Jellyfin's HLS (S2). Everything else keeps the T9d decision.
+      const nonDefaultChoice =
+        audioStreamIndex !== undefined && audioStreamIndex !== defaultIndex;
+      const delivery: Delivery = nonDefaultChoice
+        ? 'hls'
+        : chooseDelivery(source, capabilities);
+
+      if (delivery === 'direct') {
         // The original file, same origin, no Jellyfin host and no key: the
         // player only needs a `<video src>` (T9d).
         mediaSources.set(itemId, {
@@ -471,6 +698,8 @@ export function createPlayback(options: PlaybackOptions): Playback {
         return {
           streamUrl: `${PROXY_PREFIX}/${itemId}/file`,
           delivery: 'direct',
+          audioTracks,
+          selectedAudioIndex,
         };
       }
 
@@ -481,11 +710,14 @@ export function createPlayback(options: PlaybackOptions): Playback {
       const raw = source.transcodingUrl.trim() || source.directStreamUrl.trim();
       if (!raw) throw new PlaybackError(`jellyfin has no stream for ${id}`);
 
-      const { child, query } = parseSourceUrl(raw, jellyfin.baseUrl);
-      const url = `${PROXY_PREFIX}/${itemId}/stream/${child}`;
+      const parsed = parseSourceUrl(raw, jellyfin.baseUrl);
+      const url = `${PROXY_PREFIX}/${itemId}/stream/${parsed.child}`;
+      const query = withAudioStreamIndex(parsed.query, audioStreamIndex);
       return {
         streamUrl: query ? `${url}?${query}` : url,
         delivery: 'hls',
+        audioTracks,
+        selectedAudioIndex,
       };
     },
 

@@ -1274,6 +1274,14 @@ button {
   animation: player-spin 0.9s linear infinite;
 }
 
+/* The audio switch says what it is doing; buffering keeps the ring alone. */
+.player__spinner-label {
+  margin-left: 0.9rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
 @keyframes player-spin {
   to {
     transform: rotate(360deg);
@@ -1598,7 +1606,8 @@ button {
 }
 
 /* Above the button, inside the stage: never clipped by the overlay edge. */
-.player__ccmenu {
+.player__ccmenu,
+.player__audiomenu {
   position: absolute;
   right: 0;
   bottom: calc(100% + 0.55rem);
@@ -1617,7 +1626,8 @@ button {
   pointer-events: auto;
 }
 
-.player__ccitem {
+.player__ccitem,
+.player__audioitem {
   min-height: 3.1rem;
   padding: 0.45rem 0.8rem;
   font-size: 1.05rem;
@@ -1628,15 +1638,53 @@ button {
 }
 
 .player__ccitem:hover,
-.player__ccitem:focus-visible {
+.player__ccitem:focus-visible,
+.player__audioitem:hover,
+.player__audioitem:focus-visible {
   background: rgba(255, 255, 255, 0.16);
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
-.player__ccitem--active {
+.player__ccitem--active,
+.player__audioitem--active {
   font-weight: 700;
   background: rgba(255, 255, 255, 0.2);
+}
+
+/* --- audio tracks (S2) ------------------------------------------------- */
+
+/* Same box as the CC menu, two lines per row: name on top, detail under it. */
+.player__audioitem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  align-items: flex-start;
+}
+
+.player__audiolabel {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 1.05rem;
+  line-height: 1.2;
+}
+
+.player__audiotag {
+  padding: 0.05rem 0.4rem;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  opacity: 0.8;
+}
+
+.player__audiodetail {
+  font-size: 0.82rem;
+  color: rgba(255, 255, 255, 0.7);
 }
 
 /* −0.5 s / +0.5 s: the cure for subtitles that do not fit the release. */

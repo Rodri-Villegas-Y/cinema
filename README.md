@@ -127,6 +127,11 @@ networks entirely — use at your own risk.
   Jellyfin as HLS (remux, or transcode only when the codec is unsupported).
 - Player with auto-hiding controls, seek bar, ±10/30 s, volume, fullscreen.
   *Back* returns to the movie's detail page.
+- **Audio tracks.** A multi-language file lists its audio tracks (language,
+  codec, channels) behind the *Audio* button; picking one switches the sound
+  mid-film and keeps the position, the play/pause state and the volume. The
+  original-language track is often the second one, so this is how it gets
+  heard. The choice is remembered per movie.
 
 **Subtitles** — the differentiator. For every movie, in order, stopping as
 soon as the wanted language is covered:

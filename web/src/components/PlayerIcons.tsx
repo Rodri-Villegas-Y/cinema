@@ -153,6 +153,29 @@ export function FullscreenExitIcon({ className }: IconProps) {
   );
 }
 
+/**
+ * Audio tracks: a waveform, deliberately unlike the volume speaker (which
+ * means loudness) and the CC box (which means subtitles).
+ */
+export function AudioIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={iconClass(className)}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M2.6 12h2.4M7 7.4v9.2M11 4.6v14.8M15 8.2v7.6M18.4 10.4v3.2M21.4 12h-1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 /** Subtitles: the closed-caption mark, drawn (no font dependency). */
 export function SubtitlesIcon({ className }: IconProps) {
   return (

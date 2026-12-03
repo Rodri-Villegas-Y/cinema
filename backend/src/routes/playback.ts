@@ -31,6 +31,12 @@ const StartBody = z.object({
       ac3: z.boolean().optional(),
     })
     .optional(),
+  /**
+   * S2: Jellyfin audio stream index of the track to play. Absent (or `null`)
+   * keeps the default negotiation; anything that is not a non-negative integer
+   * is `invalid_request` before Jellyfin is called.
+   */
+  audioStreamIndex: z.number().int().min(0).nullish(),
 });
 
 const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
@@ -66,7 +72,12 @@ export const playbackRoutes: FastifyPluginAsync<PlaybackRouteOptions> = async (
       return reply.status(503).send({ error: 'unavailable' });
     }
     if (err instanceof PlaybackError) {
-      const error = err.status === 404 ? 'not_found' : 'upstream';
+      const error =
+        err.status === 404
+          ? 'not_found'
+          : err.status === 400
+            ? 'invalid_request'
+            : 'upstream';
       return reply.status(err.status).send({ error });
     }
     // A PlaybackInfo/Jellyfin failure: never echo the key or the host.
@@ -82,7 +93,11 @@ export const playbackRoutes: FastifyPluginAsync<PlaybackRouteOptions> = async (
   app.post('/:itemId/start', async (req) => {
     const { itemId } = parse(ItemParams, req.params);
     const body = parse(StartBody, req.body ?? {});
-    return playback.getStream(itemId, body.capabilities ?? {});
+    return playback.getStream(
+      itemId,
+      body.capabilities ?? {},
+      body.audioStreamIndex ?? undefined,
+    );
   });
 
   /** Shared by `/stream?...` and `/stream/<child>?...`. */

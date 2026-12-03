@@ -249,6 +249,35 @@ describe('api client', () => {
     });
   });
 
+  it('renegotiates with the chosen audio stream (S2)', async () => {
+    const calls = stubFetch({
+      streamUrl: '/api/playback/7/stream/master.m3u8?AudioStreamIndex=2',
+      delivery: 'hls',
+      audioTracks: [{ index: 2, label: 'Español AC-3 5.1' }],
+      selectedAudioIndex: 2,
+    });
+
+    const stream = await api.startPlayback(7, { hevc: true, ac3: true }, 2);
+
+    expect(calls[0].url).toBe('/api/playback/7/start');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      capabilities: { hevc: true, ac3: true },
+      audioStreamIndex: 2,
+    });
+    expect(stream.selectedAudioIndex).toBe(2);
+    expect(stream.audioTracks).toHaveLength(1);
+  });
+
+  it('leaves the index out when no track was chosen (S2)', async () => {
+    const calls = stubFetch({ streamUrl: '/api/playback/7/file' });
+
+    await api.startPlayback(7, undefined, undefined);
+
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      capabilities: {},
+    });
+  });
+
   it('keeps the backend error code on a failed call', async () => {
     stubFetch({ error: 'not_found' }, 404);
     const failure = await api.startPlayback(7).catch((error) => error);

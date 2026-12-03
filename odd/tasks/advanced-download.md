@@ -21,7 +21,7 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
 | --- | --- | --- | --- | --- |
 | T1 | S1 | Release picker for a new download: backend lists candidate releases (resolution, source, codec, size, seeders, language tags from the name) and starts the download with the chosen one; Detail "Advanced download" UI | done | — |
 | T2 | S1 | The same picker on a movie that already has a file: choose any release (also a lower resolution) to replace the current one, reusing the T8 safe swap; no "strictly better" restriction when the user chooses | done | — |
-| T3 | S2 | Player audio track selector: list the audio streams Jellyfin reports (language, codec, channels), switch track mid-playback (renegotiate with `AudioStreamIndex`, keep position), remember the choice; defaults stay as today | pending | — |
+| T3 | S2 | Player audio track selector: list the audio streams Jellyfin reports (language, codec, channels), switch track mid-playback (renegotiate with `AudioStreamIndex`, keep position), remember the choice; defaults stay as today | done | — |
 
 ## Log
 
@@ -117,3 +117,49 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
   `downloadUrl`, which for Prowlarr carries its api key. No web code used it.
   Removed from the DTO and pinned by a test ("never echoes the indexer
   download url when a release is chosen").
+- **L7** — T3 done (S2). Backend: `jellyfin.playbackInfo` returns
+  `audioStreams` (every `MediaStreams` entry with `Type = Audio`: `Index`,
+  `Language`, `Title`, `DisplayTitle`, `Codec`, `Channels`, `IsDefault`) and
+  takes an optional `audioStreamIndex`, which it sends as Jellyfin 12's
+  `AudioStreamIndex` in the PlaybackInfo body — the key is absent when no
+  track is chosen, so the request stays byte-identical to before.
+  `getStream(itemId, capabilities, audioStreamIndex?)` answers
+  `audioTracks: [{ index, language, label, codec, channels, isDefault }]` and
+  `selectedAudioIndex` (the requested one, else Jellyfin's default stream,
+  else the first, else `null`). Labels come from `DisplayTitle` → `Title` →
+  language name → `Track <index>`; a candidate containing `/`, `\`, a drive
+  prefix or `://` is refused, so a misconfigured library can never leak a path
+  the way the T17 rule requires. A requested index that is not in the list
+  answers `400 invalid_request` (the routes' PlaybackError mapping gained the
+  400 case) and changes nothing. A requested **non-default** track forces HLS
+  even for a direct-playable MP4 — `<video src>` always plays the file's own
+  default track — while a requested default track takes the normal decision
+  (direct included). The index is also appended to the proxied URL when
+  Jellyfin leaves it out of its session. Web: `lib/audio-tracks.ts` holds the
+  pure logic (language names for 2- and 3-letter codes, channel labels,
+  track/detail text, `defaultAudioIndex`, `resolveAudioIndex` for a remembered
+  index the file no longer has, and the per-movie storage key
+  `cinema.player.track.<itemId>` with the usual guarded `localStorage` — note
+  the volume preference already owns `cinema.player.audio`), all unit tested
+  in `web/test/audio-tracks.test.ts`. `AudioMenu` reuses the CC menu's
+  `player__slot`/menu/item rules through grouped selectors (plus a two-line
+  label/detail row and a *Default* pill), so Classic/Biomech/Videoclub need no
+  new theme block; the control does not exist for a single-track file. In the
+  player, a switch captures `{ currentTime, playing }` and negotiates again
+  (`startPlayback(itemId, capabilities, index)`), then restores the position
+  at `loadedmetadata` (direct/native) or `MANIFEST_PARSED` (hls.js) — the
+  subtitle timeline map is rebuilt for the new session and the volume/mute
+  live on the element, untouched — showing “Switching audio…” in the spinner
+  meanwhile. A failure falls back once to the track that was playing (the
+  stale remembered index is forgotten) and then shows the existing error
+  notice; the notice is separate from the fatal `status` so the film keeps
+  playing. Deliberate test change: the T9d direct-delivery test asserted the
+  exact response body, which now also carries `audioTracks` and
+  `selectedAudioIndex`; the URL, the delivery and the request body are
+  unchanged and pinned by a new byte-identical test. Not verified without a
+  real multi-audio file: that Jellyfin's live transcode session honours
+  `AudioStreamIndex` end to end (the mocked fetch only echoes it), that
+  hls.js' seek at `MANIFEST_PARSED` lands exactly on the TV, and the look on
+  the reference TV (the menu inherits the CC styling). Tests: 15 new backend
+  HTTP/unit tests, 22 new web tests (`audio-tracks.test.ts` + `api.test.ts`).
+  Full run: backend 614 passed (2 skipped), web 349 passed.

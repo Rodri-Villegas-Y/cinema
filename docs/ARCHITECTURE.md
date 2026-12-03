@@ -275,9 +275,18 @@ Screens:
     poll draws the bar even when the WebSocket channel misses events.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
   stream proxied by the backend; subtitle tracks loaded as WebVTT from the
-  backend; offset correction (±0.5 s steps) persisted per file. *Back* reads
-  the library item once to resolve its TMDB id and returns to
-  `/movie/{tmdbId}` (there is no Library button, the top menu has Library).
+  backend; offset correction (±0.5 s steps) persisted per file. **Audio track
+  selector** (S2): the overlay's *Audio* button (next to CC) lists the audio
+  streams Jellyfin reports — label, language, codec and channels — and
+  switching one re-negotiates the stream with Jellyfin's `AudioStreamIndex`,
+  swapping the source and resuming at the same position with the same
+  play/pause state and volume; the picture and the subtitles keep their own
+  timeline, so cue timing and the seek bar are unaffected. The choice is
+  remembered per movie (one `localStorage` key each, guarded) and a
+  remembered index the file no longer has falls back to the default. A
+  single-track file hides the control. *Back* reads the library item once to
+  resolve its TMDB id and returns to `/movie/{tmdbId}` (there is no Library
+  button, the top menu has Library).
 - **Settings** — disk usage, minimum free space, quality profile, subtitle
   languages, capability tier, and the **Appearance** section (S1) with one
   card per theme (label, description, live preview).
@@ -376,6 +385,20 @@ The orchestrator and the **only** component the client talks to.
     profiles/levels, HEVC, AAC, AC3…);
   - the backend builds a Jellyfin **DeviceProfile** from them and calls
     `PlaybackInfo`, so Jellyfin decides remux vs transcode for *this* TV;
+  - **audio tracks** (S2): the negotiation answers the file's audio streams
+    (`MediaSources[0].MediaStreams` where `Type = Audio`) as
+    `audioTracks: [{ index, language, label, codec, channels, isDefault }]`
+    plus the `selectedAudioIndex` it negotiated (Jellyfin's default stream
+    unless one was requested). The label is Jellyfin's own title/display title
+    or the language name, never a path. `POST /api/playback/:itemId/start`
+    accepts an optional `audioStreamIndex`: a non-negative integer that must
+    be one of those indexes (`400 invalid_request` otherwise) which is passed
+    to `PlaybackInfo` as Jellyfin's `AudioStreamIndex`, so the HLS session
+    plays that track. A non-default choice **forces HLS** — a progressive
+    `<video src>` of a multi-audio MP4 always plays the file's default track —
+    and the requested index is also appended to the proxied URL when Jellyfin
+    leaves it out. Without the field the negotiation is byte-identical to
+    before, including the direct-play decision;
   - **direct play first** (T9d): an MP4/M4V/MOV whose video (H.264 8-bit,
     or HEVC when the browser claims it) and audio (AAC/MP3, or AC3/E-AC3
     when claimed) the browser can decode is streamed as the **original
@@ -387,7 +410,8 @@ The orchestrator and the **only** component the client talks to.
     re-bases its timeline by several seconds and subtitles drift (L32);
   - everything else (MKV, DTS/TrueHD, unsupported codecs) uses **HLS**;
     the backend **proxies** the playlist/segments, so the Jellyfin token
-    never reaches the browser and there is no CORS issue;
+    never reaches the browser and there is no CORS issue. A chosen non-default
+    audio track also uses HLS for the reason above (S2);
   - subtitles are **not** burned in and **not** served by Jellyfin: the
     backend converts the `.srt` to WebVTT, applies the user's stored offset
     and serves it as a side track. This avoids a forced full video

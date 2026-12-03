@@ -37,6 +37,24 @@ export interface JellyfinMovie {
  */
 export type DeviceProfile = Record<string, unknown>;
 
+/** One audio stream of `MediaSources[0]`, as Jellyfin lists it (S2). */
+export interface JellyfinAudioStream {
+  /** `Index`: the value `AudioStreamIndex` expects. */
+  index: number;
+  /** ISO language code Jellyfin reports (`eng`, `spa`, …); `''` if none. */
+  language: string;
+  /** `Title`, when Jellyfin has one. */
+  title: string;
+  /** `DisplayTitle`, the human label Jellyfin composes. */
+  displayTitle: string;
+  /** Codec (`aac`, `ac3`, `dts`, …); `''` if none. */
+  codec: string;
+  /** Channel count; `0` when Jellyfin does not say. */
+  channels: number;
+  /** Jellyfin's default audio stream for this source. */
+  isDefault: boolean;
+}
+
 /** Stream URLs (`MediaSources[0]`) of a `PlaybackInfo` answer. */
 export interface PlaybackSource {
   /** Relative HLS URL, e.g. `/videos/{id}/master.m3u8?...`; `''` if absent. */
@@ -58,6 +76,11 @@ export interface PlaybackSource {
   videoProfile: string;
   /** Codec of the first audio stream (`aac`, `ac3`, `dts`, …); `''` if none. */
   audioCodec: string;
+  /**
+   * Every audio stream of the source, in Jellyfin's order (S2): the audio
+   * track selector lists them, and `AudioStreamIndex` selects one.
+   */
+  audioStreams: JellyfinAudioStream[];
 }
 
 /** Non-2xx answer from Jellyfin; `status` is its HTTP status. */
@@ -123,10 +146,14 @@ export interface Jellyfin {
   /**
    * `POST /Items/{id}/PlaybackInfo` with a DeviceProfile; returns the stream
    * URLs of the first media source (empty strings when it has none).
+   *
+   * `audioStreamIndex` is Jellyfin's own `AudioStreamIndex`: when given, the
+   * negotiation puts that audio stream into the HLS session it returns (S2).
    */
   playbackInfo(
     itemId: string,
     deviceProfile: DeviceProfile,
+    audioStreamIndex?: number,
   ): Promise<PlaybackSource>;
   /**
    * Raw media GET under `/videos/{itemId}/` for the HLS proxy: same auth
@@ -179,6 +206,32 @@ function firstStream(source: Json, kind: string): Json {
     ? source.MediaStreams.map(asRecord)
     : [];
   return streams.find((stream) => streamType(stream) === kind) ?? {};
+}
+
+/** Every stream of `kind`, in Jellyfin's order. */
+function streamsOf(source: Json, kind: string): Json[] {
+  const streams = Array.isArray(source.MediaStreams)
+    ? source.MediaStreams.map(asRecord)
+    : [];
+  return streams.filter((stream) => streamType(stream) === kind);
+}
+
+/** A boolean Jellyfin may send under either casing; `false` otherwise. */
+function asBoolean(value: unknown): boolean {
+  return value === true || value === 'true';
+}
+
+/**
+ * `MediaStreams[i].Index`, the number `AudioStreamIndex` accepts. Tolerates a
+ * numeric string and falls back to the stream's position in the list.
+ */
+function streamIndex(stream: Json, position: number): number {
+  const raw = stream.Index ?? stream.index;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    return Number.parseInt(raw.trim(), 10);
+  }
+  return position;
 }
 
 /** `ProviderIds.Tmdb`, tolerating an absent or lower-cased payload key. */
@@ -322,6 +375,7 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
     async playbackInfo(
       itemId: string,
       deviceProfile: DeviceProfile,
+      audioStreamIndex?: number,
     ): Promise<PlaybackSource> {
       const res = await request(
         `/Items/${encodeURIComponent(itemId)}/PlaybackInfo`,
@@ -339,6 +393,11 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
             EnableTranscoding: true,
             AllowVideoStreamCopy: true,
             AllowAudioStreamCopy: true,
+            // Only when a track was chosen: an absent key keeps the request
+            // byte-identical to the one before the selector existed (S2).
+            ...(audioStreamIndex === undefined
+              ? {}
+              : { AudioStreamIndex: audioStreamIndex }),
           }),
         },
       );
@@ -362,6 +421,17 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
         videoBitDepth: asNumber(video.BitDepth ?? video.bitDepth),
         videoProfile: asString(video.Profile ?? video.profile),
         audioCodec: asString(audio.Codec ?? audio.codec),
+        // Every audio stream, not just the default: the player lists them and
+        // can renegotiate for another one (S2).
+        audioStreams: streamsOf(source, 'audio').map((stream, position) => ({
+          index: streamIndex(stream, position),
+          language: asString(stream.Language ?? stream.language),
+          title: asString(stream.Title ?? stream.title),
+          displayTitle: asString(stream.DisplayTitle ?? stream.displayTitle),
+          codec: asString(stream.Codec ?? stream.codec),
+          channels: asNumber(stream.Channels ?? stream.channels),
+          isDefault: asBoolean(stream.IsDefault ?? stream.isDefault),
+        })),
       };
     },
 
