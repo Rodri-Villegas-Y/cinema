@@ -109,6 +109,7 @@ const removal = createRemoval({
 const downloads = createDownloads({
   library,
   indexer,
+  tmdb,
   torrent,
   events,
   savePath: config.QBITTORRENT_DOWNLOAD_PATH,

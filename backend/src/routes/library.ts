@@ -11,14 +11,15 @@ import type { FastifyError, FastifyPluginAsync, FastifyReply } from 'fastify';
 import { TmdbError, type Tmdb } from '../tmdb.js';
 import {
   IndexerError,
+  autoPickPool,
+  pickAutoRelease,
+  searchQueryFor,
   type Indexer,
   type IndexerCandidate,
-  type IndexerQuery,
 } from '../indexer.js';
 import {
   QUALITY_PROFILES,
   isQualityProfile,
-  pickRelease,
   qualityLabel,
   type QualityProfile,
 } from '../quality.js';
@@ -161,23 +162,6 @@ function candidateDto(candidate: IndexerCandidate) {
   };
 }
 
-/**
- * What the indexer needs to find this exact movie: the ids when TMDB knows
- * them (the indexer falls back to the title) plus the year, which separates
- * sequels and remakes that share a title.
- */
-function searchQueryFor(
-  tmdbId: number,
-  movie: { imdbId: string | null; title: string; year: number | null },
-): IndexerQuery {
-  return {
-    tmdbId,
-    imdbId: movie.imdbId ?? undefined,
-    title: movie.title,
-    year: movie.year ?? undefined,
-  };
-}
-
 /** Item shape sent to the UI (already camelCase from the store). */
 function itemDto(
   item: LibraryItem,
@@ -315,8 +299,16 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   app.get('/availability', async (req) => {
     const { tmdbId } = parse(AvailabilityQuery, req.query);
     const movie = await tmdb.movieDetails(tmdbId);
-    const candidates = await indexer.search(searchQueryFor(tmdbId, movie));
-    const capped = candidates.slice(0, MAX_CANDIDATES);
+    const candidates = await indexer.search(
+      await searchQueryFor(tmdb, tmdbId, movie),
+    );
+    // L6: the hint counts what a normal Download could fetch, so it counts the
+    // pool the automatic pick walks — the id-found releases when there are
+    // any, every release otherwise. A text-only hit never inflates it.
+    const pool = autoPickPool(candidates, profileFor(tmdbId), {
+      preferH264: capabilities ? capabilities.preferH264() : preferH264,
+    });
+    const capped = pool.slice(0, MAX_CANDIDATES);
     return {
       available: capped.length > 0,
       candidates: capped.map(candidateDto),
@@ -333,9 +325,10 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   app.get('/releases', async (req) => {
     const { tmdbId } = parse(AvailabilityQuery, req.query);
     const movie = await tmdb.movieDetails(tmdbId);
-    const candidates = await indexer.search(searchQueryFor(tmdbId, movie), {
-      includeRejected: true,
-    });
+    const candidates = await indexer.search(
+      await searchQueryFor(tmdb, tmdbId, movie),
+      { includeRejected: true },
+    );
     // T2: the picker of a playable movie marks the release it already has. A
     // movie without a file has no "current" release: its stored hash is the
     // one a failed attempt used, and that row must stay chooseable.
@@ -448,7 +441,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     let chosen: IndexerCandidate | null = null;
     if (body.releaseId) {
       const candidates = await indexer.search(
-        searchQueryFor(body.tmdbId, movie),
+        await searchQueryFor(tmdb, body.tmdbId, movie),
         { includeRejected: true },
       );
       chosen = findReleaseById(candidates, body.releaseId);
@@ -484,7 +477,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       // already found it. The automatic path is byte-identical to T6.
       let candidates: IndexerCandidate[];
       try {
-        candidates = await indexer.search(searchQueryFor(body.tmdbId, movie));
+        candidates = await indexer.search(
+          await searchQueryFor(tmdb, body.tmdbId, movie),
+        );
       } catch (err) {
         // Keep the persisted item honest about why it never got a release.
         library.update(item.id, {
@@ -493,7 +488,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         });
         throw err;
       }
-      selected = pickRelease(candidates, profile, {
+      selected = pickAutoRelease(candidates, profile, {
         preferH264: capabilities ? capabilities.preferH264() : preferH264,
       });
     }
@@ -638,7 +633,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     let chosenByUser = false;
     if (body.releaseId) {
       const candidates = await indexer.search(
-        searchQueryFor(item.tmdbId, movie),
+        await searchQueryFor(tmdb, item.tmdbId, movie),
         { includeRejected: true },
       );
       selected = findReleaseById(candidates, body.releaseId);
@@ -652,7 +647,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
       chosenByUser = true;
     } else {
       const candidates = await indexer.search(
-        searchQueryFor(item.tmdbId, movie),
+        await searchQueryFor(tmdb, item.tmdbId, movie),
       );
       selected = pickUpgrade(candidates, item, profile, options);
     }

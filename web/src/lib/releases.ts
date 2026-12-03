@@ -17,6 +17,8 @@ export interface ReleaseRow {
   id: string | null;
   /** The release name, shown small and truncated. */
   name: string;
+  /** The indexer that found it (`YTS`, `The Pirate Bay`…), `null` when none. */
+  indexer: string | null;
   /** `1080p WEB-DL H.265`. */
   quality: string;
   /** `4.2 GB`. */
@@ -73,6 +75,8 @@ export function releaseRow(release: ReleaseOption): ReleaseRow {
   return {
     id: release.id,
     name: release.name,
+    // Older payloads (before T1) simply have no indexer name.
+    indexer: release.indexer ?? null,
     quality: releaseQualityLabel(release),
     size: formatSize(release.sizeBytes),
     seeders: releaseSeedersLabel(release.seeders),

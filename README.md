@@ -80,11 +80,29 @@ networks entirely — use at your own risk.
 - **Advanced download** — pick the release yourself when the automatic choice
   is wrong, for example the 720p that carries the original audio instead of
   the default 1080p. The picker lists every release the indexers found with
-  its quality, size, seeders and the language tags read from its name, marks
-  the one the normal Download would take, and starts the one you choose. The
-  same picker replaces the file of a movie you already play (see Detail).
+  its quality, size, seeders, the indexer it came from and the language tags
+  read from its name, marks the one the normal Download would take, and starts
+  the one you choose. The same picker replaces the file of a movie you already
+  play (see Detail).
 - Availability is checked **per movie, on demand** through Prowlarr (never for
   whole lists — indexers rate-limit).
+- **Every indexer you add in Prowlarr is used.** A search sends the IMDb/TMDB
+  id (which only YTS and RuTor understand) *and* the movie's titles — the
+  localized one, TMDB's original title and the English one — so the 80+ public
+  text-only indexers (The Pirate Bay, 1337x, LimeTorrents…) contribute too.
+  The same torrent on two indexers is one choice, and a release found by title
+  only has to prove itself with its name: it must carry the movie's year (±1)
+  **and** be one of its known titles (case, accents, punctuation and a leading
+  "The" do not matter), so sequels that share a year are dropped. A release
+  found by id keeps today's rules. **Adding a source** is adding the
+  indexer in Prowlarr (*Indexers → Add*): no Cinema setting, no restart, and
+  the search cache expires after 2 minutes.
+- **The automatic pick stays with the id indexers.** When the movie's id
+  search returns something eligible, a normal Download takes the best of those
+  releases; text-only hits are the fallback for movies the id indexers do not
+  know. Adding The Pirate Bay therefore cannot silently change the release a
+  plain Download fetches, and the picker's *Recommended* row follows the same
+  rule.
 - **Quality profiles** — Auto (1080p, size-capped, H.264 preferred on CPU-only
   hosts), Max, Minimal, Manual. CAM/TS releases and H.264 10-bit are always
   rejected.
@@ -220,8 +238,10 @@ media:      requested → searching → downloading → importing → ready
 subtitles:  pending → searching → syncing → translating → generating → ready | none
 ```
 
-1. You press **Download**: the backend asks Prowlarr for releases, picks one by
-   quality profile, and adds it to qBittorrent.
+1. You press **Download**: the backend asks Prowlarr for releases — by IMDb/
+   TMDB id and by the movie's titles, so text-only indexers answer too — picks
+   one by quality profile (preferring what the id indexers found), and adds it
+   to qBittorrent.
 2. When the file list arrives it is safety-checked, then the download runs
    (dead swarm or stall → next release).
 3. The finished video is **hardlinked** into

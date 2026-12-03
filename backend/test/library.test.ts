@@ -104,6 +104,37 @@ const USENET = {
   indexer: 'TestIndexer',
 };
 
+/**
+ * T1/S1: live evidence L2 — Prowlarr's The Pirate Bay answers the titles
+ * (Spanish, original Korean and English), only YTS answers the IMDb id, so a
+ * search without the title variants never reaches a text-only indexer.
+ */
+const MAN_FROM_NOWHERE_RAW = {
+  id: 51608,
+  title: 'El hombre sin pasado',
+  original_title: '아저씨',
+  imdb_id: 'tt1527788',
+  overview: 'A quiet pawnshop keeper.',
+  poster_path: null,
+  backdrop_path: null,
+  vote_average: 7.8,
+  release_date: '2010-08-04',
+  original_language: 'ko',
+  adult: false,
+};
+
+/** A release only a text-only indexer knows about (no ids at all). */
+const MAN_FROM_NOWHERE_TPB = {
+  title: 'The Man from Nowhere 2010 1080p BluRay x264-PiRaTeS',
+  size: 8 * GB,
+  seeders: 6,
+  leechers: 1,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/51',
+  infoHash: '515151',
+  indexer: 'The Pirate Bay',
+};
+
 // --- fake upstreams ------------------------------------------------------
 
 interface FakeResponse {
@@ -437,6 +468,99 @@ describe('GET /api/library/availability', () => {
 
     const queries = searchCalls().map((u) => u.searchParams.get('query'));
     expect(queries).toEqual(['imdbid:tt0133093', 'tmdbid:603', 'The Matrix']);
+  });
+
+  it('searches the original and English titles too (S1)', async () => {
+    const english: URL[] = [];
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        // The details call is the localized one; the English title is a
+        // second, separately cached call (T1).
+        if (url.searchParams.get('language') === 'en-US') {
+          english.push(url);
+          return { body: { ...MAN_FROM_NOWHERE_RAW, title: 'The Man from Nowhere' } };
+        }
+        return { body: MAN_FROM_NOWHERE_RAW };
+      }
+      if (url.pathname === '/api/v1/search') return { body: [] };
+      return { status: 404, body: {} };
+    };
+
+    const res = await authedGet('/api/library/availability?tmdbId=51608');
+    expect(res.statusCode).toBe(200);
+
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+      '아저씨',
+      'The Man from Nowhere',
+    ]);
+    expect(english).toHaveLength(1);
+    expect(res.json()).toEqual({ available: false, candidates: [] });
+  });
+
+  it('does not repeat a title variant (S1)', async () => {
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        return url.searchParams.get('language') === 'en-US'
+          ? { body: { ...MAN_FROM_NOWHERE_RAW, title: 'El hombre sin pasado' } }
+          : {
+              body: {
+                ...MAN_FROM_NOWHERE_RAW,
+                original_title: 'El hombre sin pasado',
+              },
+            };
+      }
+      if (url.pathname === '/api/v1/search') return { body: [] };
+      return { status: 404, body: {} };
+    };
+
+    await authedGet('/api/library/availability?tmdbId=51608');
+
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+    ]);
+  });
+
+  it('still searches when the English-title lookup fails (S1)', async () => {
+    // A Korean-named text hit, i.e. what the surviving variants can prove
+    // (L6: a name that is none of the known titles no longer counts).
+    const koreanHit = {
+      ...MAN_FROM_NOWHERE_TPB,
+      title: '아저씨 2010 1080p BluRay x264-PiRaTeS',
+      infoHash: '515152',
+    };
+    respond = (url) => {
+      if (url.pathname === '/3/movie/51608') {
+        return url.searchParams.get('language') === 'en-US'
+          ? { status: 500, body: { status_message: 'boom' } }
+          : { body: MAN_FROM_NOWHERE_RAW };
+      }
+      if (url.pathname === '/api/v1/search') {
+        return url.searchParams.get('query') === '아저씨'
+          ? { body: [koreanHit] }
+          : { body: [] };
+      }
+      return { status: 404, body: {} };
+    };
+
+    const res = await authedGet('/api/library/availability?tmdbId=51608');
+
+    expect(res.statusCode).toBe(200);
+    expect(searchCalls().map((u) => u.searchParams.get('query'))).toEqual([
+      'imdbid:tt1527788',
+      'tmdbid:51608',
+      'El hombre sin pasado',
+      '아저씨',
+    ]);
+    // The extra call is an extra term, never a reason to fail the search.
+    expect(res.json()).toMatchObject({
+      available: true,
+      candidates: [{ title: koreanHit.title, indexer: 'The Pirate Bay' }],
+    });
   });
 
   it('reports nothing available when no release survives', async () => {
@@ -1650,6 +1774,28 @@ describe('GET /api/library/releases (S1)', () => {
     expect(releases.filter((r) => r.recommended)).toHaveLength(1);
   });
 
+  it('labels each release with the indexer that found it (T1)', async () => {
+    respond = (url) =>
+      url.pathname === '/api/v1/search'
+        ? {
+            body: [
+              { ...WEB_DL_1080, indexer: 'YTS' },
+              { ...WEB_DL_720, indexer: 'The Pirate Bay' },
+            ],
+          }
+        : defaultResponder(url);
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+    const releases = res.json().releases as { name: string; indexer: string }[];
+
+    expect(
+      Object.fromEntries(releases.map((r) => [r.name, r.indexer])),
+    ).toEqual({
+      [WEB_DL_1080.title]: 'YTS',
+      [WEB_DL_720.title]: 'The Pirate Bay',
+    });
+  });
+
   it('keeps the releases the profile rejects and says why', async () => {
     withKorean();
 
@@ -2181,5 +2327,153 @@ describe('POST /api/library/:itemId/upgrade with a chosen release (S1, T2)', () 
     expect(res.json()).toEqual({ error: 'invalid_request' });
     expect(library.get(item.id)?.upgradeState).toBeNull();
     expect(upgradesStarted).toEqual([]);
+  });
+});
+
+// --- L6: the automatic pick prefers what the id indexers know ---------------
+
+/** The YTS release of The Matrix: an id term finds it, and it scores lower. */
+const L6_YTS_BDRIP = {
+  title: 'The.Matrix.1999.1080p.BluRay.x264-AMIABLE',
+  size: 2 * GB,
+  seeders: 8,
+  leechers: 1,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/l6-yts',
+  magnetUrl: 'https://prowlarr.test/1/download?apikey=key&link=l6-yts',
+  infoHash: 'a0000011',
+  indexer: 'YTS',
+  imdbId: 'tt0133093',
+  tmdbId: 603,
+};
+
+/** The text-only release of the same movie: no ids, a nicer-looking name. */
+const L6_TPB_WEB_DL = {
+  title: 'The Matrix 1999 1080p WEB-DL H.264 PiRaTeS',
+  size: 7.6 * GB,
+  seeders: 40,
+  leechers: 3,
+  protocol: 'torrent',
+  downloadUrl: 'https://prowlarr.test/dl/l6-tpb',
+  magnetUrl: null,
+  infoHash: 'a0000012',
+  indexer: 'The Pirate Bay',
+};
+
+function isIdTerm(url: URL): boolean {
+  const query = url.searchParams.get('query') ?? '';
+  return query.startsWith('imdbid:') || query.startsWith('tmdbid:');
+}
+
+/** Only the id-capable indexer answers the id terms, only TPB the titles. */
+function mixedResponder(url: URL): FakeResponse {
+  if (url.pathname === '/3/movie/603') return { body: MATRIX_RAW };
+  if (url.pathname === '/api/v1/search') {
+    return { body: isIdTerm(url) ? [L6_YTS_BDRIP] : [L6_TPB_WEB_DL] };
+  }
+  return { status: 404, body: { status_message: 'not found' } };
+}
+
+describe('automatic pick: the id indexers win (L6)', () => {
+  it('downloads the id-found release although the text hit scores better', async () => {
+    respond = mixedResponder;
+
+    const res = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(res.statusCode).toBe(200);
+    // Live regression L6: adding a text indexer moved The Matrix from its YTS
+    // BRRip to a 7.6 GB text-only WEB-DL. A normal Download must keep taking
+    // what the id indexers offer.
+    expect(res.json().selected).toMatchObject({
+      infoHash: L6_YTS_BDRIP.infoHash,
+      indexer: 'YTS',
+    });
+    expect(res.json().item.selectedInfoHash).toBe(L6_YTS_BDRIP.infoHash);
+    expect(downloadsStarted).toHaveLength(1);
+  });
+
+  it('lists every release and marks that same one recommended', async () => {
+    respond = mixedResponder;
+
+    const res = await authedGet('/api/library/releases?tmdbId=603');
+
+    const { releases } = res.json();
+    expect(releases.map((r: { id: string }) => r.id).sort()).toEqual([
+      L6_YTS_BDRIP.infoHash,
+      L6_TPB_WEB_DL.infoHash,
+    ]);
+    // "Recommended" in the picker is exactly what Download would fetch.
+    expect(
+      releases
+        .filter((r: { recommended: boolean }) => r.recommended)
+        .map((r: { id: string }) => r.id),
+    ).toEqual([L6_YTS_BDRIP.infoHash]);
+    // Which kind of term found a release stays internal: the payload keeps
+    // exactly the fields the picker already had.
+    expect(Object.keys(releases[0]).sort()).toEqual(
+      [
+        'id',
+        'name',
+        'indexer',
+        'resolution',
+        'source',
+        'codec',
+        'bitDepth',
+        'audio',
+        'sizeBytes',
+        'seeders',
+        'leechers',
+        'languages',
+        'recommended',
+        'current',
+        'eligible',
+        'rejectedReason',
+      ].sort(),
+    );
+  });
+
+  it('counts only what a Download could fetch in the availability hint', async () => {
+    respond = mixedResponder;
+
+    const res = await authedGet('/api/library/availability?tmdbId=603');
+
+    const body = res.json();
+    expect(body.available).toBe(true);
+    expect(body.candidates.map((c: { infoHash: string }) => c.infoHash)).toEqual(
+      [L6_YTS_BDRIP.infoHash],
+    );
+    expect(body.candidates[0]).not.toHaveProperty('found');
+  });
+
+  it('falls back to a text-only release when the id indexers know nothing', async () => {
+    respond = (url) => {
+      if (url.pathname === '/3/movie/603') return { body: MATRIX_RAW };
+      if (url.pathname === '/api/v1/search') return { body: [L6_TPB_WEB_DL] };
+      return { status: 404, body: { status_message: 'not found' } };
+    };
+
+    const request = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    // A movie only the text-only indexers have still downloads.
+    expect(request.json().selected.infoHash).toBe(L6_TPB_WEB_DL.infoHash);
+    const availability = await authedGet(
+      '/api/library/availability?tmdbId=603',
+    );
+    expect(
+      availability
+        .json()
+        .candidates.map((c: { infoHash: string }) => c.infoHash),
+    ).toEqual([L6_TPB_WEB_DL.infoHash]);
+  });
+
+  it('the better-version search prefers the id-found release too', async () => {
+    const { item } = readyItem720();
+    respond = mixedResponder;
+
+    const res = await authedPost(`/api/library/${item.id}/upgrade`, {});
+
+    expect(res.json().upgraded).toBe(true);
+    expect(res.json().selected.infoHash).toBe(L6_YTS_BDRIP.infoHash);
+    expect(library.get(item.id)?.upgradeInfoHash).toBe(L6_YTS_BDRIP.infoHash);
   });
 });

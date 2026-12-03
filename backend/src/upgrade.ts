@@ -14,11 +14,10 @@
  * torrent) is in the library route, `downloads.ts` and `imports.ts`.
  */
 
-import type { IndexerCandidate } from './indexer.js';
+import { pickAutoRelease, type IndexerCandidate } from './indexer.js';
 import type { LibraryItem } from './library.js';
 import {
   isBetterRelease,
-  pickRelease,
   type QualityOptions,
   type QualityProfile,
 } from './quality.js';
@@ -62,5 +61,8 @@ export function pickUpgrade<T extends IndexerCandidate>(
       !sameInfoHash(candidate.infoHash, item.selectedInfoHash) &&
       isBetterRelease(candidate.release, current, profile, options),
   );
-  return pickRelease(better, profile, options);
+  // L6: the same preference the first download uses — what the id indexers
+  // have wins over a text-only hit with a nicer-looking name, and a text-only
+  // hit is taken only when no id-term candidate is better.
+  return pickAutoRelease(better, profile, options);
 }

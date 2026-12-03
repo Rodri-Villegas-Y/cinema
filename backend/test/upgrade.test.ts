@@ -8,9 +8,14 @@ import type { LibraryItem } from '../src/library.js';
 
 const GB = 1024 ** 3;
 
-function candidate(title: string, infoHash: string): IndexerCandidate {
+function candidate(
+  title: string,
+  infoHash: string,
+  found: 'id' | 'text' = 'text',
+): IndexerCandidate {
   const release = parseRelease(title);
   return {
+    found,
     title,
     size: 4 * GB,
     seeders: 20,
@@ -237,6 +242,43 @@ describe('pickUpgrade (S8)', () => {
     );
 
     expect(picked).toBeNull();
+  });
+
+  it('prefers an id-found release over a better-scoring text-only one (L6)', () => {
+    const byId = candidate(
+      'The.Matrix.1999.1080p.BluRay.H.264-GRP',
+      'by-id',
+      'id',
+    );
+    const textOnly = candidate(
+      'The.Matrix.1999.1080p.WEB-DL.H.264-GRP',
+      'text-only',
+      'text',
+    );
+
+    // Auto ranks WEB-DL above BluRay, so the text-only name scores higher...
+    expect(textOnly.score).toBeGreaterThan(byId.score);
+    // ...and the upgrade still takes what the id indexers found.
+    expect(pickUpgrade([textOnly, byId], item(), 'auto')?.infoHash).toBe(
+      'by-id',
+    );
+  });
+
+  it('still takes a text-only release when no better id-found one exists (L6)', () => {
+    const idOnly720 = candidate(
+      'The.Matrix.1999.720p.BluRay.H.264-GRP',
+      'id-720',
+      'id',
+    );
+    const textOnly1080 = candidate(
+      'The.Matrix.1999.1080p.WEB-DL.H.264-GRP',
+      'text-1080',
+      'text',
+    );
+
+    expect(
+      pickUpgrade([idOnly720, textOnly1080], item(), 'auto')?.infoHash,
+    ).toBe('text-1080');
   });
 
   it('never picks a release the profiles reject', () => {

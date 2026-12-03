@@ -2186,6 +2186,15 @@ button {
   white-space: nowrap;
 }
 
+/* The indexer a release came from (T1): the same tag as a language, muted and
+   set apart from the quality label so it never competes with the pick. Tokens
+   only, so it reads on the three themes. */
+.reltag--indexer {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
 .relpill {
   padding: 0.05rem 0.5rem;
   color: #c9f7d4;

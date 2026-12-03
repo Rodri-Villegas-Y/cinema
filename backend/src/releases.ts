@@ -12,9 +12,8 @@
  * leaves the server).
  */
 
-import type { IndexerCandidate } from './indexer.js';
+import { pickAutoRelease, type IndexerCandidate } from './indexer.js';
 import {
-  pickRelease,
   score,
   type QualityOptions,
   type QualityProfile,
@@ -31,6 +30,12 @@ export interface ReleaseOption {
   id: string | null;
   /** The release name as the indexer reported it. */
   name: string;
+  /**
+   * The indexer Prowlarr reports the release from (T1/S1), e.g. `YTS` or
+   * `The Pirate Bay`; `null` when the payload carries none. It is the only
+   * thing about the source the picker shows — never the proxy url or a key.
+   */
+  indexer: string | null;
   resolution: string | null;
   source: string | null;
   codec: string | null;
@@ -81,8 +86,9 @@ export function buildReleaseOptions(
   currentInfoHash: string | null = null,
 ): ReleaseOption[] {
   // The recommendation is computed on the candidates as the request flow sees
-  // them (indexer order), so it is the release Download itself would take.
-  const recommended = pickRelease(candidates, profile, options);
+  // them (indexer order), with the same rule (`pickAutoRelease`, L6), so it is
+  // the release Download itself would take — not just the best-scoring row.
+  const recommended = pickAutoRelease(candidates, profile, options);
 
   const ordered = [...candidates].sort((a, b) => {
     const left = profileScore(a, profile, options);
@@ -102,6 +108,7 @@ export function buildReleaseOptions(
     releases.push({
       id: candidate.infoHash,
       name: candidate.title,
+      indexer: candidate.indexer,
       resolution: release.resolution ?? null,
       source: release.source ?? null,
       codec: release.codec ?? null,

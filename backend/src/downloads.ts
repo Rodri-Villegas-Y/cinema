@@ -23,19 +23,22 @@
 
 import {
   IndexerError,
+  pickAutoRelease,
+  searchQueryFor,
   type Indexer,
   type IndexerCandidate,
+  type IndexerQuery,
 } from './indexer.js';
 import type { LibraryItem, LibraryStore, MediaState } from './library.js';
 import {
   isQualityProfile,
-  pickRelease,
   qualityLabel,
   type QualityProfile,
 } from './quality.js';
 import { parseRelease } from './release.js';
 import { classifyFiles, type TorrentFile } from './safety.js';
 import { QbtError, type QbtTorrentInfo, type TorrentClient } from './torrent.js';
+import type { Tmdb } from './tmdb.js';
 import { pickUpgrade, sameInfoHash } from './upgrade.js';
 import type { Events } from './events.js';
 
@@ -152,6 +155,13 @@ export interface DownloadsOptions {
   /** Injectable clock/sleep so metadata and stall timeouts are deterministic. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * T1/S1 + L6: the TMDB client the fallback chain needs to search the same
+   * title variants the request did (`searchQueryFor`). Without it the retry
+   * searches the item's stored facts only (the localized title), which is what
+   * it always did — the id terms cover the indexers that answer them.
+   */
+  tmdb?: Pick<Tmdb, 'movieDetails' | 'englishTitle'>;
   /** Non-fatal failures (a broadcast or a delete that did not work). */
   onError?: (error: unknown) => void;
   /** Per-item activity log (T17); absent → nothing is recorded. */
@@ -572,6 +582,29 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
+  /**
+   * What the retry searches: the same terms the request used (L6), so a
+   * fallback reaches the text-only indexers again. TMDB is cached and a
+   * failure there only means the query falls back to the stored facts.
+   */
+  async function retryQuery(item: LibraryItem): Promise<IndexerQuery> {
+    const tmdb = options.tmdb;
+    if (tmdb) {
+      try {
+        const movie = await tmdb.movieDetails(item.tmdbId);
+        return await searchQueryFor(tmdb, item.tmdbId, movie);
+      } catch {
+        // Fall through to the item's own facts.
+      }
+    }
+    return {
+      tmdbId: item.tmdbId,
+      imdbId: item.imdbId ?? undefined,
+      year: item.year ?? undefined,
+      title: item.title,
+    };
+  }
+
   async function nextCandidate(
     kind: RunKind,
     item: LibraryItem,
@@ -596,22 +629,18 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       };
     }
 
-    const candidates = await indexer.search({
-      tmdbId: item.tmdbId,
-      imdbId: item.imdbId ?? undefined,
-      year: item.year ?? undefined,
-      title: item.title,
-    });
+    const candidates = await indexer.search(await retryQuery(item));
     const fresh = candidates.filter(
       (candidate) => !session.tried.has(candidateKey(candidate)),
     );
     const profile = profileOf(item);
     // An upgrade fallback must still be strictly better than the file the
     // item plays today (S8); a media retry takes the best of everything.
+    // Both prefer the releases an id term found (L6).
     const picked =
       kind === 'upgrade'
         ? pickUpgrade(fresh, item, profile, { preferH264 })
-        : pickRelease(fresh, profile, { preferH264 });
+        : pickAutoRelease(fresh, profile, { preferH264 });
     if (!picked) return null;
     return {
       key: candidateKey(picked),
