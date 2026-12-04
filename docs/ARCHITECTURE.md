@@ -147,10 +147,18 @@ Screens:
     movie can join the library without being downloaded; removing it opens
     the S7 dialog.
   - `GET /api/catalog/movie/{tmdbId}` → TMDB `/movie/{id}` with
-    `append_to_response=credits`, so cast and directors arrive in the same
-    request. The payload is the list row plus `originalTitle`, `runtime`
-    (minutes or `null`), `cast: [{ id, name, character, profilePath, order }]`
-    (capped at 10, ascending `order`) and `directors: [{ id, name }]`.
+    `append_to_response=credits,videos`, so cast, directors and trailers
+    arrive in the same request. The payload is the list row plus
+    `originalTitle`, `runtime` (minutes or `null`),
+    `cast: [{ id, name, character, profilePath, order }]` (capped at 10,
+    ascending `order`), `directors: [{ id, name }]` and `trailerKey` (S20):
+    the YouTube id of the main trailer — first official `Trailer` on YouTube,
+    else the first unofficial one, `null` when none. Videos are requested in
+    the UI language plus English (`include_video_language`). The detail
+    screen shows a **▶ Trailer** button only when `trailerKey` is set; it opens
+    a modal with a `youtube-nocookie.com` embed (closed by backdrop, Esc,
+    Backspace or the ✕ button). The embed needs internet access from the
+    browser; nothing else depends on it.
   - **Advanced download** (S1): on a movie that is not playable yet a regular
     *Advanced download* button sits next to *Download* and opens a picker with
     every release the indexers found — the quality label (`1080p WEB-DL

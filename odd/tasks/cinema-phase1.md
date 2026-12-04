@@ -984,3 +984,16 @@ commit for native review. Push / PR / merge are the user's decisions.
   VPN kill-switch left optional. All commits are on `feature/cinema-phase1` and
   **not pushed** — push/PR/merge remain the user's decision under ordinary
   repository policy.
+
+- **L57** — Post-phase-1 request: "es posible agregar el trailer en la vista de
+  detalle de la peli?" → "un embed en modal tipo imdb, un solo trailer si el
+  principal". Labelled **S20** in code comments. Backend: `movieDetails` now
+  appends `videos` (`include_video_language=<ui>,en,null`) and exposes
+  `trailerKey` (first official YouTube `Trailer`, else first unofficial, id
+  validated against `[A-Za-z0-9_-]{6,20}`; `null` otherwise). Web:
+  `trailerEmbedUrl` + `TrailerDialog` (youtube-nocookie iframe, close by
+  backdrop/Esc/Backspace/button, close button focused on open) and a "▶
+  Trailer" button on the detail actions. The existing
+  `append_to_response` assertion changed deliberately to `credits,videos`.
+  Not verified: playback inside the Samsung Tizen browser (iframe focus under
+  the pointer remote) — check on the TV.

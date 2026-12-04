@@ -19,6 +19,7 @@ import {
   formatRuntime,
   movieDirectorHref,
   originalTitleLine,
+  trailerEmbedUrl,
 } from '../lib/movie-details';
 import { isWatched } from '../lib/watched';
 import { watchHref } from '../lib/routes';
@@ -33,6 +34,7 @@ import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
 import { ReleasePicker } from '../components/ReleasePicker';
 import { Synopsis } from '../components/Synopsis';
+import { TrailerDialog } from '../components/TrailerDialog';
 import { WatchedPill } from '../components/WatchedPill';
 import { WatchedToggle } from '../components/WatchedToggle';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
@@ -138,6 +140,9 @@ function MovieDetail({
   // S11: `null` when TMDB has no runtime, so the fact is simply not there.
   const runtime = formatRuntime(movie.runtime);
   const directors = movie.directors ?? [];
+  // S20: the trailer opens in a modal; no key, no button.
+  const [trailerOpen, setTrailerOpen] = useState(false);
+  const trailerUrl = trailerEmbedUrl(movie.trailerKey);
   const hint = availabilityHint(availability);
   const busy = request.state === 'busy';
   const retrying = retry.state === 'busy';
@@ -266,6 +271,15 @@ function MovieDetail({
             onToggle={onToggleWatched}
             busy={watching}
           />
+          {trailerUrl && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--xl"
+              onClick={() => setTrailerOpen(true)}
+            >
+              ▶ Trailer
+            </button>
+          )}
           {playable ? (
             // S8: "Download again" is gone. On a playable movie the useful
             // action is finding a strictly better release and swapping the
@@ -336,6 +350,14 @@ function MovieDetail({
         {retry.state === 'failed' && <ErrorNotice error={retry.error} />}
         {upgrade.state === 'failed' && <ErrorNotice error={upgrade.error} />}
       </div>
+
+      {trailerOpen && trailerUrl && (
+        <TrailerDialog
+          title={movie.title}
+          embedUrl={trailerUrl}
+          onClose={() => setTrailerOpen(false)}
+        />
+      )}
     </article>
   );
 }

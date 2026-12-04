@@ -96,3 +96,16 @@ export function synopsisOverflows(box: {
 }): boolean {
   return box.scrollHeight - box.clientHeight > 1;
 }
+
+/** A plain YouTube video id; anything else never reaches an iframe `src`. */
+const YOUTUBE_KEY = /^[A-Za-z0-9_-]{6,20}$/;
+
+/**
+ * The trailer modal's iframe URL (S20): the privacy-friendly YouTube domain,
+ * autoplay on open, no related videos from other channels. `null` when the
+ * movie has no trailer, so the "Trailer" button is simply not there.
+ */
+export function trailerEmbedUrl(key: string | null | undefined): string | null {
+  if (!key || !YOUTUBE_KEY.test(key)) return null;
+  return `https://www.youtube-nocookie.com/embed/${key}?autoplay=1&rel=0&modestbranding=1`;
+}

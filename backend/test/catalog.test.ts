@@ -415,6 +415,8 @@ describe('catalog routes', () => {
         { id: 9340, name: 'Lana Wachowski' },
         { id: 9341, name: 'Lilly Wachowski' },
       ],
+      // No `videos` block in this payload: no trailer (S20).
+      trailerKey: null,
     });
     expect(lastCall().pathname).toBe('/3/movie/603');
   });
@@ -435,14 +437,20 @@ describe('movie details (T3)', () => {
         : { status: 404, body: { status_message: 'not found' } };
   }
 
-  it('appends credits to the single details request', async () => {
+  it('appends credits and videos to the single details request', async () => {
     const res = await authedGet('/api/catalog/movie/603');
     expect(res.statusCode).toBe(200);
 
     // One call, not a second one to /movie/603/credits (S14).
     expect(calls).toHaveLength(1);
     expect(calls[0].pathname).toBe('/3/movie/603');
-    expect(calls[0].searchParams.get('append_to_response')).toBe('credits');
+    expect(calls[0].searchParams.get('append_to_response')).toBe(
+      'credits,videos',
+    );
+    // Trailers are often missing in the UI language: ask for English too (S20).
+    expect(calls[0].searchParams.get('include_video_language')).toBe(
+      'es,en,null',
+    );
     expect(calls[0].searchParams.get('api_key')).toBe(API_KEY);
     expect(calls[0].searchParams.get('language')).toBe('es-ES');
   });
@@ -519,6 +527,66 @@ describe('movie details (T3)', () => {
       runtime: null,
       cast: [],
       directors: [],
+      trailerKey: null,
+    });
+  });
+
+  describe('trailer (S20)', () => {
+    const video = (overrides: Record<string, unknown>) => ({
+      key: 'abc123XYZ_-',
+      site: 'YouTube',
+      type: 'Trailer',
+      official: true,
+      ...overrides,
+    });
+    async function trailerFor(results: unknown[]): Promise<unknown> {
+      detailResponder({ ...MATRIX_DETAIL_RAW, videos: { results } });
+      const res = await authedGet('/api/catalog/movie/603');
+      expect(res.statusCode).toBe(200);
+      return res.json().trailerKey;
+    }
+
+    it('exposes the key of the first official YouTube trailer', async () => {
+      expect(
+        await trailerFor([
+          video({ key: 'unofficial01', official: false }),
+          video({ key: 'official001' }),
+          video({ key: 'official002' }),
+        ]),
+      ).toBe('official001');
+    });
+
+    it('falls back to an unofficial trailer when no official one exists', async () => {
+      expect(
+        await trailerFor([
+          video({ key: 'teaser00001', type: 'Teaser' }),
+          video({ key: 'unofficial01', official: false }),
+        ]),
+      ).toBe('unofficial01');
+    });
+
+    it('ignores teasers, clips and non-YouTube sites', async () => {
+      expect(
+        await trailerFor([
+          video({ type: 'Teaser' }),
+          video({ type: 'Clip' }),
+          video({ site: 'Vimeo' }),
+        ]),
+      ).toBeNull();
+    });
+
+    it('ignores keys that are not plain YouTube ids', async () => {
+      expect(
+        await trailerFor([
+          video({ key: 'a"onload="x' }),
+          video({ key: '' }),
+          video({ key: 42 }),
+        ]),
+      ).toBeNull();
+    });
+
+    it('is null for an empty videos block', async () => {
+      expect(await trailerFor([])).toBeNull();
     });
   });
 

@@ -71,6 +71,8 @@ export interface TmdbMovieDetails extends TmdbMovie {
   /** Top-billed cast only, already ordered and capped at `MAIN_CAST_LIMIT`. */
   cast: TmdbCastMember[];
   directors: TmdbDirector[];
+  /** YouTube id of the main trailer; `null` when TMDB has none (S20). */
+  trailerKey: string | null;
 }
 
 /** How many billed cast members the detail screen gets (S14). */
@@ -108,7 +110,7 @@ export interface Tmdb {
   /** `/search/person`: the actor/director filters pick ids from here. */
   searchPeople(query: string): Promise<TmdbPerson[]>;
   /**
-   * `/movie/{id}` with `append_to_response=credits`: one upstream call, so a
+   * `/movie/{id}` with `append_to_response=credits,videos`: one upstream call, so a
    * details page stays inside TMDB's rate limit.
    */
   movieDetails(tmdbId: number): Promise<TmdbMovieDetails>;
@@ -187,6 +189,16 @@ interface RawMovieDetails extends RawMovie {
     cast?: RawCastMember[];
     crew?: RawCrewMember[];
   };
+  videos?: {
+    results?: RawVideo[];
+  };
+}
+
+interface RawVideo {
+  key?: unknown;
+  site?: string;
+  type?: string;
+  official?: boolean;
 }
 
 interface RawPage {
@@ -292,6 +304,25 @@ function mapDirectors(raw: RawCrewMember[] | undefined): TmdbDirector[] {
   return directors;
 }
 
+/** A plain YouTube id: it ends up inside an embed URL, so nothing else passes. */
+const YOUTUBE_KEY = /^[A-Za-z0-9_-]{6,20}$/;
+
+/**
+ * The main trailer (S20): the first official YouTube `Trailer` in TMDB's
+ * order, else the first unofficial one; teasers, clips and other sites never
+ * count.
+ */
+function mapTrailerKey(raw: RawVideo[] | undefined): string | null {
+  const trailers = (raw ?? []).filter(
+    (video): video is RawVideo & { key: string } =>
+      video.site === 'YouTube' &&
+      video.type === 'Trailer' &&
+      typeof video.key === 'string' &&
+      YOUTUBE_KEY.test(video.key),
+  );
+  return (trailers.find((video) => video.official === true) ?? trailers[0])?.key ?? null;
+}
+
 function mapMovieDetails(raw: RawMovieDetails): TmdbMovieDetails {
   // TMDB reports an unknown runtime as 0 (or null): a zero-minute film does
   // not exist, so both mean "no runtime" and the UI hides it (S11).
@@ -305,6 +336,7 @@ function mapMovieDetails(raw: RawMovieDetails): TmdbMovieDetails {
     runtime,
     cast: mapCast(raw.credits?.cast),
     directors: mapDirectors(raw.credits?.crew),
+    trailerKey: mapTrailerKey(raw.videos?.results),
   };
 }
 
@@ -425,7 +457,9 @@ export function createTmdb(options: TmdbOptions): Tmdb {
       // Credits in the same response: the detail screen needs cast and
       // directors, and a second call would double the rate-limit cost (S14).
       const raw = await get<RawMovieDetails>(`/movie/${tmdbId}`, {
-        append_to_response: 'credits',
+        append_to_response: 'credits,videos',
+        // The UI language first, English as the usual fallback (S20).
+        include_video_language: `${language.slice(0, 2)},en,null`,
       });
       return mapMovieDetails(raw);
     },

@@ -66,6 +66,8 @@ export interface MovieDetails extends Movie {
   /** Top-billed cast only, already capped at 10 in billing order. */
   cast: CastMember[];
   directors: MovieDirector[];
+  /** YouTube id of the main trailer; `null` when TMDB has none (S20). */
+  trailerKey: string | null;
 }
 
 export interface HomeFeed {

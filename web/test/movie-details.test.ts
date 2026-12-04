@@ -9,6 +9,7 @@ import {
   originalTitleLine,
   synopsisOverflows,
   topCast,
+  trailerEmbedUrl,
 } from '../src/lib/movie-details';
 
 function member(overrides: Partial<CastMember> = {}): CastMember {
@@ -156,5 +157,20 @@ describe('synopsisOverflows (S15)', () => {
 
   it('reports an unmeasurable box as not overflowing', () => {
     expect(synopsisOverflows({ scrollHeight: 0, clientHeight: 0 })).toBe(false);
+  });
+});
+
+describe('trailerEmbedUrl (S20)', () => {
+  it('builds a privacy-friendly autoplay embed for the YouTube id', () => {
+    expect(trailerEmbedUrl('abc123XYZ_-')).toBe(
+      'https://www.youtube-nocookie.com/embed/abc123XYZ_-?autoplay=1&rel=0&modestbranding=1',
+    );
+  });
+
+  it('is null without a trailer or with an id that is not a plain YouTube id', () => {
+    expect(trailerEmbedUrl(null)).toBeNull();
+    expect(trailerEmbedUrl(undefined)).toBeNull();
+    expect(trailerEmbedUrl('')).toBeNull();
+    expect(trailerEmbedUrl('a"onload="x')).toBeNull();
   });
 });
