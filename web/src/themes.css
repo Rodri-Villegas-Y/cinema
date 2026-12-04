@@ -755,7 +755,6 @@ body::before {
   border: 3px solid #0b0716;
   background: #ffd23f;
   color: #0b0716;
-  box-shadow: 2px 2px 0 #0b0716;
 }
 
 [data-theme='videoclub'] .libtoggle[aria-pressed='true'] {

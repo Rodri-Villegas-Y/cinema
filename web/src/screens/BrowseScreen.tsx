@@ -141,9 +141,10 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
   const libraryIds = new Set(libraryItems.map((item) => item.tmdbId));
   // S19: the eye pill of a poster. Fetched next to the library rows: the mark
   // exists for movies that are not in the library too.
+  const [watchedVersion, setWatchedVersion] = useState(0);
   const watchedState = useAsync<number[]>(
     () => api.watchedIds().then((watched) => watched.tmdbIds),
-    'library:watched',
+    `library:watched:${watchedVersion}`,
     live,
   );
   const watchedIds = watchedSet(
@@ -172,6 +173,27 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
       },
       (error: unknown) => {
         setBusyId(null);
+        setLibraryError(error);
+      },
+    );
+  };
+
+  const [watchedBusyId, setWatchedBusyId] = useState<number | null>(null);
+
+  /** Flip the watched mark straight from the poster, without opening Detail. */
+  const toggleWatched = (tmdbId: number) => {
+    const write = watchedIds.has(tmdbId)
+      ? api.unmarkWatched(tmdbId)
+      : api.markWatched(tmdbId);
+    setWatchedBusyId(tmdbId);
+    setLibraryError(null);
+    write.then(
+      () => {
+        setWatchedBusyId(null);
+        setWatchedVersion((version) => version + 1);
+      },
+      (error: unknown) => {
+        setWatchedBusyId(null);
         setLibraryError(error);
       },
     );
@@ -400,6 +422,8 @@ export function BrowseScreen({ filters }: { filters: BrowseFilters }) {
               watchedIds={watchedIds}
               onToggleLibrary={toggleLibrary}
               toggleBusyId={busyId}
+              onToggleWatched={toggleWatched}
+              watchedBusyId={watchedBusyId}
             />
           )}
           {!isSearch && resultsState.data.totalPages > 1 && (

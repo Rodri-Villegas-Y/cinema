@@ -4,6 +4,7 @@ import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { LibraryToggle } from './LibraryToggle';
 import { WatchedPill } from './WatchedPill';
+import { WatchedToggle } from './WatchedToggle';
 
 interface MovieCardProps {
   movie: Movie;
@@ -15,6 +16,10 @@ interface MovieCardProps {
   onToggleLibrary?: () => void;
   /** The toggle waits while an add/remove is in flight. */
   toggleBusy?: boolean;
+  /** Present → the card offers the eye toggle to mark watched / unwatched. */
+  onToggleWatched?: () => void;
+  /** The watched toggle waits while its mark is being written. */
+  watchedBusy?: boolean;
 }
 
 /**
@@ -28,6 +33,8 @@ export function MovieCard({
   watched = false,
   onToggleLibrary,
   toggleBusy = false,
+  onToggleWatched,
+  watchedBusy = false,
 }: MovieCardProps) {
   const poster = posterUrl(movie.posterPath);
   const year = movie.year ?? '—';
@@ -60,6 +67,17 @@ export function MovieCard({
           onToggle={onToggleLibrary}
           busy={toggleBusy}
           className="card__toggle"
+        />
+      )}
+
+      {onToggleWatched && (
+        <WatchedToggle
+          variant="icon"
+          watched={watched}
+          title={movie.title}
+          onToggle={onToggleWatched}
+          busy={watchedBusy}
+          className="card__watchtoggle"
         />
       )}
     </div>

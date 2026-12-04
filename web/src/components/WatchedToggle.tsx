@@ -6,6 +6,9 @@ interface WatchedToggleProps {
   onToggle: () => void;
   /** The mark is being written: the button waits. */
   busy?: boolean;
+  /** `icon` is the round eye on a Browse poster; `button` the Detail action. */
+  variant?: 'icon' | 'button';
+  className?: string;
 }
 
 /**
@@ -18,8 +21,44 @@ export function WatchedToggle({
   title,
   onToggle,
   busy = false,
+  variant = 'button',
+  className = '',
 }: WatchedToggleProps) {
   const toggle = watchedToggle(watched, title);
+
+  if (variant === 'icon') {
+    return (
+      <button
+        type="button"
+        className={`libtoggle card__toggle watchtoggle ${className}`.trim()}
+        aria-pressed={toggle.pressed}
+        aria-label={toggle.ariaLabel}
+        title={toggle.ariaLabel}
+        disabled={busy}
+        onClick={(event) => {
+          // The card underneath opens the movie; the toggle must not.
+          event.stopPropagation();
+          onToggle();
+        }}
+      >
+        <svg
+          className="icon-svg"
+          viewBox="0 0 24 24"
+          width="18"
+          height="18"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+    );
+  }
 
   return (
     <button

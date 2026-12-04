@@ -11,6 +11,10 @@ interface MovieGridProps {
   onToggleLibrary?: (tmdbId: number) => void;
   /** The movie whose add/remove is in flight, if any. */
   toggleBusyId?: number | null;
+  /** Present → every card offers the eye toggle (mark watched / unwatched). */
+  onToggleWatched?: (tmdbId: number) => void;
+  /** The movie whose watched mark is being written, if any. */
+  watchedBusyId?: number | null;
 }
 
 /** Vertical grid for Browse results; the page scrolls, not the grid. */
@@ -20,6 +24,8 @@ export function MovieGrid({
   watchedIds,
   onToggleLibrary,
   toggleBusyId = null,
+  onToggleWatched,
+  watchedBusyId = null,
 }: MovieGridProps) {
   if (movies.length === 0) {
     return <p className="notice">No movies match these filters.</p>;
@@ -36,6 +42,10 @@ export function MovieGrid({
             onToggleLibrary ? () => onToggleLibrary(movie.id) : undefined
           }
           toggleBusy={toggleBusyId === movie.id}
+          onToggleWatched={
+            onToggleWatched ? () => onToggleWatched(movie.id) : undefined
+          }
+          watchedBusy={watchedBusyId === movie.id}
         />
       ))}
     </div>
