@@ -64,10 +64,13 @@ export function LibraryScreen() {
   return (
     <div className="page">
       <header className="pagehead">
-        <h1 className="pagehead__title">Library</h1>
-        <p className="pagehead__sub">
-          Movies in your library — playable as soon as the media is ready.
-        </p>
+        <h1 className="pagehead__title">
+          {openList ? `Library: ${openList.name}` : 'Library'}
+        </h1>
+        {/* L5: the subtitle exists only once the user has lists. */}
+        {userLists.length > 0 && (
+          <p className="pagehead__sub">Categorized Movies</p>
+        )}
       </header>
 
       {state.status === 'loading' && <LoadingNotice />}
@@ -91,7 +94,6 @@ export function LibraryScreen() {
               >
                 ‹ All lists
               </button>
-              <h2 className="field__label">{openList.name}</h2>
             </div>
             {itemsOfList(state.data, openList.id).length === 0 ? (
               <p className="empty-state">

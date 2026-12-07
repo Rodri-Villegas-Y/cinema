@@ -83,3 +83,15 @@ Deleting a list never deletes movies (S5 keeps them visible unlisted).
   best confirmed on the television. Note: the pre-existing uncommitted
   "M" files on `main` were pure CRLF/LF noise (no content changes); the
   files this feature touched were normalized to LF before committing.
+- **L5 (2026-12-07)** — User review on the deployed build (4 fixes, with
+  screenshots the tool could not ingest; text verbatim): "1- cambiar el
+  `Movies in your library — playable as soon as the media is ready.` a
+  `Categorized Movies` 2- quitar `Movies in your library — playable as
+  soon as the media is ready.` 3- quitar el texto de la lista al lado
+  derecho del btn `all list`, dejar el texto junto con el `Library` asi ->
+  `Library: {list}` ej: `Library: Terror` 4- el dropdown no tiene un style
+  acorde al theme". Applied: pagehead subtitle becomes "Categorized
+  Movies" with lists and disappears without them (1+2); the open list is
+  titled `Library: {name}` in the pagehead and the listbar keeps only the
+  back button (3); the lists dropdown gets a theme-aware `.listmenu` skin
+  (input/panel/active vars) without touching the Browse genre filter (4).

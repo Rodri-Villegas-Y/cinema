@@ -552,6 +552,27 @@ button {
   font-size: 0.8rem;
 }
 
+/*
+ * L5: the lists dropdown of the Detail screen follows the active theme's
+ * palette instead of the hardcoded dark greys above (the genre filter of
+ * Browse keeps its own look: same classes, no `listmenu` root).
+ */
+.listmenu .dropdown__button {
+  background: var(--input-bg);
+  color: var(--input-text);
+}
+
+.listmenu .dropdown__panel {
+  background: var(--panel);
+  border-color: var(--panel-line);
+  color: var(--panel-text);
+}
+
+.listmenu .dropdown__option--active {
+  color: var(--title-color);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
 /* --- browse: year range, people pickers, active filters (T2) ----------- */
 
 .range {

@@ -45,7 +45,7 @@ export function ListsMenu({
   const chosen = lists.filter((list) => memberSet.has(list.id)).length;
 
   return (
-    <div className="dropdown" ref={rootRef}>
+    <div className="dropdown listmenu" ref={rootRef}>
       <button
         type="button"
         className="dropdown__button"
@@ -63,7 +63,7 @@ export function ListsMenu({
         </span>
       </button>
       {open && (
-        <ul className="dropdown__panel" role="menu">
+        <ul className="dropdown__panel" role="menu" aria-label="Lists">
           {lists.map((list) => {
             const member = memberSet.has(list.id);
             return (
