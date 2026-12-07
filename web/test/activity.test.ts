@@ -38,6 +38,7 @@ function item(
     progress: null,
     upgrade: null,
     archivedAt: null,
+    listIds: [],
     createdAt: 0,
     updatedAt: 0,
   };

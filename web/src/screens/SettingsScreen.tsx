@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   api,
+  ApiError,
   type CapabilitiesInfo,
   type StorageInfo,
   type UpdateSettings,
+  type UserList,
 } from '../lib/api';
 import { describeError, ErrorNotice, LoadingNotice } from '../components/Status';
 import { ThemeCards } from '../components/ThemeCards';
@@ -47,11 +49,24 @@ export function SettingsScreen() {
   const [themeSaving, setThemeSaving] = useState(false);
   const [themeError, setThemeError] = useState<unknown>(null);
 
+  // S1: the user's named library segments, managed right here.
+  const [lists, setLists] = useState<UserList[]>([]);
+  const [newListName, setNewListName] = useState('');
+  const [renaming, setRenaming] = useState<{ id: number; name: string } | null>(null);
+  const [listBusy, setListBusy] = useState(false);
+  const [listError, setListError] = useState<unknown>(null);
+
   function load(): void {
-    Promise.all([api.getSettings(), api.storage(), api.capabilities()])
-      .then(([settings, storageInfo, caps]) => {
+    Promise.all([
+      api.getSettings(),
+      api.storage(),
+      api.capabilities(),
+      api.lists(),
+    ])
+      .then(([settings, storageInfo, caps, listsInfo]) => {
         setStorage(storageInfo);
         setCapabilities(caps);
+        setLists(listsInfo.lists);
         setQualityProfile(settings.qualityProfile);
         setSubtitleLanguages(settings.subtitleLanguages.join(', '));
         setCapabilityTier(settings.capabilityTier);
@@ -123,6 +138,62 @@ export function SettingsScreen() {
     }
   }
 
+  /** S1: a duplicate name is the one failure the user can fix by typing. */
+  function describeListError(err: unknown): string {
+    if (err instanceof ApiError && err.code === 'name_taken') {
+      return 'A list with that name already exists.';
+    }
+    return describeError(err);
+  }
+
+  async function createList(event: React.FormEvent): Promise<void> {
+    event.preventDefault();
+    const name = newListName.trim();
+    if (!name || listBusy) return;
+    setListBusy(true);
+    setListError(null);
+    try {
+      const { list } = await api.createList(name);
+      setLists((prev) => [...prev, list]);
+      setNewListName('');
+    } catch (err) {
+      setListError(err);
+    } finally {
+      setListBusy(false);
+    }
+  }
+
+  async function saveRename(listId: number): Promise<void> {
+    const name = renaming?.name.trim();
+    if (!renaming || !name || listBusy) return;
+    setListBusy(true);
+    setListError(null);
+    try {
+      const { list } = await api.renameList(listId, name);
+      setLists((prev) => prev.map((l) => (l.id === list.id ? list : l)));
+      setRenaming(null);
+    } catch (err) {
+      setListError(err);
+    } finally {
+      setListBusy(false);
+    }
+  }
+
+  /** Deleting a list keeps every movie (S5): one tap, nothing to confirm. */
+  async function removeList(listId: number): Promise<void> {
+    if (listBusy) return;
+    setListBusy(true);
+    setListError(null);
+    try {
+      await api.deleteList(listId);
+      setLists((prev) => prev.filter((l) => l.id !== listId));
+    } catch (err) {
+      setListError(err);
+    } finally {
+      setListBusy(false);
+    }
+  }
+
   if (!loaded) {
     return (
       <div className="page">
@@ -170,6 +241,106 @@ export function SettingsScreen() {
               </p>
             )}
           </div>
+        </section>
+
+        <section
+          className="settings__section"
+          aria-labelledby="lists-heading"
+        >
+          <h2 className="field__label" id="lists-heading">
+            Lists
+          </h2>
+          <p className="field__static">
+            Named groups for your library (e.g. koreanas). A movie joins a list
+            from its detail screen, and the Library screen shows one card per
+            list. Deleting a list never deletes movies.
+          </p>
+          <form className="settings__form" onSubmit={createList}>
+            <div className="field">
+              <label className="field__label" htmlFor="new-list">
+                New list
+              </label>
+              <input
+                id="new-list"
+                className="field__input"
+                value={newListName}
+                onChange={(event) => setNewListName(event.target.value)}
+                placeholder="koreanas"
+                spellCheck={false}
+                disabled={listBusy}
+              />
+            </div>
+            <button
+              type="submit"
+              className="btn btn--primary"
+              disabled={listBusy || !newListName.trim()}
+            >
+              {listBusy ? 'Saving…' : 'Add list'}
+            </button>
+          </form>
+          {lists.length === 0 && (
+            <p className="field__static">
+              No lists yet — the Library shows every movie together.
+            </p>
+          )}
+          {lists.map((list) => (
+            <div className="field" key={list.id}>
+              {renaming?.id === list.id ? (
+                <>
+                  <input
+                    className="field__input"
+                    value={renaming.name}
+                    onChange={(event) =>
+                      setRenaming({ id: list.id, name: event.target.value })
+                    }
+                    aria-label={`Rename ${list.name}`}
+                    spellCheck={false}
+                    disabled={listBusy}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => saveRename(list.id)}
+                    disabled={listBusy || !renaming.name.trim()}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => setRenaming(null)}
+                    disabled={listBusy}
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="field__label">{list.name}</span>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setRenaming({ id: list.id, name: list.name })}
+                  >
+                    Rename
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => removeList(list.id)}
+                    disabled={listBusy}
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+          {listError != null && (
+            <p className="field__static" role="alert">
+              {describeListError(listError)}
+            </p>
+          )}
         </section>
 
         {storage && (

@@ -170,6 +170,8 @@ export interface LibraryItem {
   filePath: string | null;
   mediaReadyAt: number | null;
   error: string | null;
+  /** The user lists this movie belongs to (T2/S3); `[]` when in none. */
+  listIds: number[];
   /** Only while `mediaState` is `downloading`, otherwise `null` (S2). */
   progress: DownloadProgress | null;
   /** The better-version download in flight (S8), `null` when there is none. */
@@ -324,6 +326,14 @@ export interface WatchedEntry {
   watchedAt: number;
 }
 
+/** A user-defined list (S1): a named segment of the library. */
+export interface UserList {
+  id: number;
+  name: string;
+  /** Epoch ms of when the list was created. */
+  createdAt: number;
+}
+
 /** One audio track Jellyfin reports for the movie's file (S2). */
 export interface AudioTrack {
   /** Jellyfin stream index: what a renegotiation sends back. */
@@ -409,6 +419,8 @@ export const libraryRequestPath = '/api/library/request';
 export const libraryAvailabilityPath = '/api/library/availability';
 /** S1: the releases the advanced-download picker lists. */
 export const libraryReleasesPath = '/api/library/releases';
+/** S1: the user's named library segments. */
+export const listsPath = '/api/lists';
 /** S19: the local watched marks, independent of the library rows. */
 export const watchedPath = '/api/library/watched';
 export const subtitlesBasePath = '/api/subtitles';
@@ -437,6 +449,7 @@ export const API_PATHS = {
   libraryAvailability: libraryAvailabilityPath,
   libraryReleases: libraryReleasesPath,
   watched: watchedPath,
+  lists: listsPath,
   subtitles: subtitlesBasePath,
 } as const;
 
@@ -532,6 +545,16 @@ export function upgradePath(itemId: number): string {
 /** S19: the mark of one TMDB movie. */
 export function watchedItemPath(tmdbId: number): string {
   return `${watchedPath}/${tmdbId}`;
+}
+
+/** S1: one list, for renaming or deleting it. */
+export function listPath(listId: number): string {
+  return `${listsPath}/${listId}`;
+}
+
+/** S3: the membership of one movie in one list. */
+export function listItemPath(listId: number, itemId: number): string {
+  return `${listPath(listId)}/items/${itemId}`;
 }
 
 /** User-editable settings (T15). */
@@ -739,6 +762,25 @@ export const api = {
       method: 'POST',
       ...(releaseId ? { body: JSON.stringify({ releaseId }) } : {}),
     }),
+  /** S1: the user's lists, never cached (they change as Settings edits them). */
+  lists: () => request<{ lists: UserList[] }>(listsPath, { cache: 'no-store' }),
+  createList: (name: string) =>
+    request<{ list: UserList }>(listsPath, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  renameList: (listId: number, name: string) =>
+    request<{ list: UserList }>(listPath(listId), {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  /** Deleting a list keeps every movie (S5): memberships die, items stay. */
+  deleteList: (listId: number) =>
+    request<void>(listPath(listId), { method: 'DELETE' }),
+  addToList: (listId: number, itemId: number) =>
+    request<void>(listItemPath(listId, itemId), { method: 'PUT' }),
+  removeFromList: (listId: number, itemId: number) =>
+    request<void>(listItemPath(listId, itemId), { method: 'DELETE' }),
   /** S19: the TMDB ids marked watched (never cached: it is a live mark). */
   watchedIds: () =>
     request<{ tmdbIds: number[] }>(watchedPath, { cache: 'no-store' }),
