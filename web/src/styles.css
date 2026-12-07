@@ -557,9 +557,9 @@ button {
  * palette instead of the hardcoded dark greys above (the genre filter of
  * Browse keeps its own look: same classes, no `listmenu` root).
  */
-.listmenu .dropdown__button {
-  background: var(--input-bg);
-  color: var(--input-text);
+.listmenu__button {
+  justify-content: space-between;
+  gap: 0.6rem;
 }
 
 .listmenu .dropdown__panel {
@@ -1104,11 +1104,11 @@ button {
   gap: 0.9rem;
 }
 
-/* S4: the user's lists as square cards. Only the name, styled by the theme. */
+/*
+ * S4: the user's lists as cards. Only the name, styled by the theme. The
+ * columns come from `.libgrid` (L6: as wide as a movie card).
+ */
 .listgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
-  gap: 0.9rem;
   margin-bottom: 1.4rem;
 }
 
@@ -1116,8 +1116,9 @@ button {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 12rem;
-  padding: 1rem;
+  aspect-ratio: 4 / 3;
+  padding: 0.8rem;
+  overflow-wrap: anywhere;
   background: var(--panel);
   border: 1px solid var(--panel-line);
   border-radius: var(--radius);
@@ -1151,6 +1152,10 @@ button {
 /* S5: the loose-movies section starts under the list cards. */
 .library__sectionlabel {
   margin: 1.4rem 0 0.8rem;
+}
+
+.library__sectionlabel--first {
+  margin-top: 0;
 }
 
 .libcard {

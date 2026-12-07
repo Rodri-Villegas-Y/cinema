@@ -95,3 +95,17 @@ Deleting a list never deletes movies (S5 keeps them visible unlisted).
   titled `Library: {name}` in the pagehead and the listbar keeps only the
   back button (3); the lists dropdown gets a theme-aware `.listmenu` skin
   (input/panel/active vars) without touching the Browse genre filter (4).
+- **L6 (2026-12-07)** — Second review on the deployed build, verbatim: "1-
+  pero mira el tipo de letra no es igual, que use la misma que esta abajo
+  `Movies without a list` en `Categorized Movies`. 2- es redundante el
+  `Categorized Movies` dentro de una lista, quitar ese texto. 3- el
+  dropdown en estado dispay sigue sir ser acorde a los btns de los lados.
+  cuando despliega la lista si esta bn (aca revisar por theme). 4- que los
+  card de listas tenga el mismo width de los cards de peli ocupa mucho
+  espacio actualemente". Applied: "Categorized Movies" moved from the
+  pagehead to a section label above the cards with the same
+  `field__label` style as "Movies without a list", shown only on the
+  overview (1+2); the dropdown trigger is now `btn btn--ghost btn--xl`
+  like its neighbours (3; the open panel uses --panel/--accent, which
+  Classic, Biomech and Videoclub all define); list cards share the
+  `.libgrid` columns of the movie cards with a 4:3 shape (4).

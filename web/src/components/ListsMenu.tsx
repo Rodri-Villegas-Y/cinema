@@ -48,7 +48,8 @@ export function ListsMenu({
     <div className="dropdown listmenu" ref={rootRef}>
       <button
         type="button"
-        className="dropdown__button"
+        // L6: the trigger is a regular action button, like its neighbours.
+        className="btn btn--ghost btn--xl listmenu__button"
         onClick={() => setOpen((on) => !on)}
         aria-expanded={open}
         aria-haspopup="menu"

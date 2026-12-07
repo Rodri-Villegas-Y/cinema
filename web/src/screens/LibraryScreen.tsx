@@ -67,10 +67,6 @@ export function LibraryScreen() {
         <h1 className="pagehead__title">
           {openList ? `Library: ${openList.name}` : 'Library'}
         </h1>
-        {/* L5: the subtitle exists only once the user has lists. */}
-        {userLists.length > 0 && (
-          <p className="pagehead__sub">Categorized Movies</p>
-        )}
       </header>
 
       {state.status === 'loading' && <LoadingNotice />}
@@ -127,8 +123,13 @@ export function LibraryScreen() {
           </div>
         ) : (
           <>
-            {/* S4: one square card per list; only the name, per the theme. */}
-            <div className="listgrid">
+            {/* L6: same label style as "Movies without a list", and only on
+                the overview (inside a list it would be redundant). */}
+            <h2 className="field__label library__sectionlabel library__sectionlabel--first">
+              Categorized Movies
+            </h2>
+            {/* S4: one card per list, as wide as a movie card (L6). */}
+            <div className="libgrid listgrid">
               {userLists.map((list) => (
                 <button
                   key={list.id}
