@@ -39,7 +39,7 @@ not a stored list (S5/S6); list-card text must follow the active theme
 | T2 | Backend API + tests (public HTTP interface, `backend/test/lists.test.ts`): list CRUD (`GET/POST /api/lists`, `PATCH /api/lists/:id` rename, `DELETE /api/lists/:id` — items survive, memberships die), membership toggle (`PUT` / `DELETE /api/lists/:id/items/:itemId`), and the library payload carries each item's list ids; tests assert every observable effect incl. stored state | S1, S3, S5, S6 | inline (defines the contract web consumes) | none | pending | — |
 | T3 | Web API client additions (`web/src/lib/api.ts`) + Settings section: create, rename, delete lists; empty-state hint pointing to the feature's purpose | S1 | inline | none | pending | — |
 | T4 | Detail screen dropdown: for the open movie, a dropdown that lists all lists with checked membership, toggling puts/removes the movie in one or several lists (optimistic update + error revert) | S3 | inline | none | pending | — |
-| T5 | Library screen: with lists → list cards **first** (theme-aware text: list name + movie count), then the unlisted movies as today; all movies listed → no loose section; card click (`koreanas`) → grid filtered to that list with a way back; zero lists → exactly today's view (differential check: same rendered result as pre-feature for a no-lists user) | S2, S4, S5, S6, S7 | inline | none | pending | — |
+| T5 | Library screen: with lists → list cards **first** (theme-aware text: the list name only, e.g. `AUN NO SALEN` — no movie counts); then the unlisted movies as today; all movies listed → no loose section; card click (`koreanas`) → the movies of that list rendered **exactly like today's library grid** (an internal filter, not a new page) with a way back; zero lists → exactly today's view (differential check: same rendered result as pre-feature for a no-lists user) | S2, S4, S5, S6, S7 | inline | none | pending | — |
 | T6 | Close: full suites (`backend` tests + typecheck, `web` tests + typecheck + build), README/docs touch-up where the feature is user-visible, live check on the TV flow (S1→S3→S4–S7) | S1–S7 | inline | none | pending | — |
 
 Dependencies: T2 needs T1; T3–T5 need T2's contract. T3/T4/T5 share
@@ -65,3 +65,10 @@ Deleting a list never deletes movies (S5 keeps them visible unlisted).
 - **L2 (2026-12-07)** — ODD document created on branch `feat/movie-lists`
   (this commit). No implementation yet; the user wants to iterate on the
   plan before tasks start.
+- **L3 (2026-12-07)** — User decisions on the open points, verbatim:
+  "1- solo el nombre ej: `AUN NO SALEN`. 2- al pinchar a un card que es
+  una lista, me muestra la pelis que son de esa lista la visualizacion es
+  igual a como se ve ahora en library al final la lista es un tipo de
+  filtro interno nomas. 3- renombrar tambien". Applied: T5 rewritten
+  (card = list name only; opening a list = today's library grid filtered
+  internally, same visualization); rename confirmed in T3.
