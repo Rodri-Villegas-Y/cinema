@@ -1,0 +1,67 @@
+# Movie lists — user-defined segments of the library
+
+Feature: let the admin group their own library into named lists (e.g.
+`koreanas`, `aun no salen`): create the lists from Settings, assign a
+movie to one or more lists from the movie detail, and browse the library
+grouped by list on the Library screen. Workers read this file until
+`## Log` before starting a task.
+
+## Specs
+
+- **S1 — Create lists in Settings.** "en settings que exista la opcion de
+  crear listas, cual es el fin? poder segmentar mi library en grupos
+  cuando tengo muchas pelis"
+- **S2 — No lists, unchanged library.** "si no tengo listas se visualiza
+  la library tal cual"
+- **S3 — Assign from detail, one or several lists.** "en el detalle de
+  peli que exista un dropdown talvez para poder dejar la peli en una
+  lista o varias"
+- **S4 — List cards on Library.** "si hay listas creadas en library
+  muestra en este ejemplo 2 cards en cuadro donde salen las pelis alli
+  sale el texto segun el theme"
+- **S5 — Unlisted movies still visible.** "las pelis que no esten una
+  lista se visualizan tambien despues de los cards de listas"
+- **S6 — No loose section when everything is listed.** "y todas las pelis
+  estan en listas no deberia verse ninguna suelta"
+- **S7 — Open a list from its card.** "si pincho en un card `koreanas`
+  me muestra las pelis que esten en esa lista"
+
+Design implications (non-normative, derived from the quotes): membership
+is many-to-many (S3 "una lista o varias"); "unlisted" is a view filter,
+not a stored list (S5/S6); list-card text must follow the active theme
+(S4); a user with zero lists sees byte-identical library behavior (S2).
+
+## Tasks
+
+| ID | Task | Specs | Route | Risk | Status | Commit |
+|---|---|---|---|---|---|---|
+| T1 | DB migration appended at the **end** of `MIGRATIONS` (`backend/src/db.ts`, next version 14): `lists` (id, unique name, created_at) + `item_lists` join (item_id → items cascade, list_id → lists cascade, unique pair, item order index if needed); update the tests that assert the version list. Movie deletion cascades memberships | S1, S3 | inline | none | pending | — |
+| T2 | Backend API + tests (public HTTP interface, `backend/test/lists.test.ts`): list CRUD (`GET/POST /api/lists`, `PATCH /api/lists/:id` rename, `DELETE /api/lists/:id` — items survive, memberships die), membership toggle (`PUT` / `DELETE /api/lists/:id/items/:itemId`), and the library payload carries each item's list ids; tests assert every observable effect incl. stored state | S1, S3, S5, S6 | inline (defines the contract web consumes) | none | pending | — |
+| T3 | Web API client additions (`web/src/lib/api.ts`) + Settings section: create, rename, delete lists; empty-state hint pointing to the feature's purpose | S1 | inline | none | pending | — |
+| T4 | Detail screen dropdown: for the open movie, a dropdown that lists all lists with checked membership, toggling puts/removes the movie in one or several lists (optimistic update + error revert) | S3 | inline | none | pending | — |
+| T5 | Library screen: with lists → list cards **first** (theme-aware text: list name + movie count), then the unlisted movies as today; all movies listed → no loose section; card click (`koreanas`) → grid filtered to that list with a way back; zero lists → exactly today's view (differential check: same rendered result as pre-feature for a no-lists user) | S2, S4, S5, S6, S7 | inline | none | pending | — |
+| T6 | Close: full suites (`backend` tests + typecheck, `web` tests + typecheck + build), README/docs touch-up where the feature is user-visible, live check on the TV flow (S1→S3→S4–S7) | S1–S7 | inline | none | pending | — |
+
+Dependencies: T2 needs T1; T3–T5 need T2's contract. T3/T4/T5 share
+`web/src/lib/api.ts`, so they are sequential (or the api-client additions
+land first as one small unit) — not parallel writers over a shared file.
+Deleting a list never deletes movies (S5 keeps them visible unlisted).
+
+## Log
+
+- **L1 (2026-12-07)** — User request, verbatim: "en una rama nueva crea
+  un ODD para la siguiente funcionalidad, en settings que exista la
+  opcion de crear listas, cual es el fin? poder segmentar mi library en
+  grupos cuando tengo muchas pelis, si no tengo listas se visualiza la
+  library tal cual pero si tengo ejemplo creo las listas `koreanas` y
+  `aun no salen` y en el detalle de peli que exista un dropdown talvez
+  para poder dejar la peli en una lista o varias. entonces si hay listas
+  creadas en library muestra en este ejemplo 2 cards en cuadro donde
+  salen las pelis alli sale el texto segun el theme, y las pelis que no
+  esten una lista se visualizan tambien despues de los cards de listas,
+  y todas las pelis estan en listas no deberia verse ninguna suelta
+  entonces y si pincho en un card `koreanas` me muestra las pelis que
+  esten en esa lista. se entiende? vamos iretando"
+- **L2 (2026-12-07)** — ODD document created on branch `feat/movie-lists`
+  (this commit). No implementation yet; the user wants to iterate on the
+  plan before tasks start.
