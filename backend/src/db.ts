@@ -191,6 +191,31 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 14,
+    name: 'lists',
+    sql: `
+      -- Movie lists (odd/tasks/movie-lists.md, T1/S1-S3): the user segments
+      -- their library into named groups (e.g. 'koreanas', 'aun no salen').
+      -- Membership is many-to-many; a movie can be in several lists. Deleting
+      -- a list never deletes movies (they simply show unlisted again, S5);
+      -- deleting a movie cascades its memberships.
+      CREATE TABLE lists (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE item_lists (
+        item_id INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+        list_id INTEGER NOT NULL REFERENCES lists (id) ON DELETE CASCADE,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (item_id, list_id)
+      );
+
+      CREATE INDEX idx_item_lists_list ON item_lists (list_id);
+    `,
+  },
 ];
 
 export type Db = Database.Database;
