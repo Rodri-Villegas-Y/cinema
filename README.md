@@ -59,6 +59,10 @@ networks entirely — use at your own risk.
   the library without being downloaded.
 - **Mark as watched / Watched** toggles the local watched mark (also shown as
   an eye pill over the poster).
+- **Add to list** (once you have created lists in Settings) opens a dropdown
+  with a checkbox per list: a movie can be in several lists at once, and
+  removing it from all of them is what puts it back with the ungrouped
+  movies.
 - For a movie you can already play, **Look for a better version** replaces the
   old "Download again" (which did nothing on a playable movie): it searches
   the indexers for a release that is strictly better than the file you have —
@@ -118,6 +122,12 @@ networks entirely — use at your own risk.
 - A movie can be **in the library without being downloaded**: adding it from
   Browse or Detail creates the item, the card shows a `Not downloaded` pill
   and a **Download** action that starts the normal request/download flow.
+- **Your lists** — created, renamed and deleted in Settings. With at least
+  one list, the library opens with one square card per list (its name,
+  styled by the theme); a card shows exactly this grid filtered to that
+  list's movies, with *‹ All lists* to go back. Movies in no list follow
+  under *Movies without a list*, hidden when every movie is grouped. With no
+  lists the screen is exactly the plain grid.
 - Each card shows the movie's **poster** (stored from TMDB when the movie is
   requested) with a placeholder when there is none.
 - The media and subtitle states are **separate pills** (`Ready` +
@@ -181,8 +191,10 @@ file is ready.
   picked, metadata, download progress, import, every subtitle step — so you
   can tell "stuck" from "working".
 - **Settings**: disk usage, minimum free space, default quality profile,
-  subtitle languages, hardware tier (GPU/CPU) display and override, and the
-  **Appearance** theme picker.
+  subtitle languages, hardware tier (GPU/CPU) display and override, the
+  **Appearance** theme picker, and **Lists** — the named groups that segment
+  your library (created, renamed and deleted here; movies join from their
+  detail screen).
 - **Delete** a movie (media + subtitles + torrent) from the library.
 - Pages refresh by themselves while things change (no F5).
 

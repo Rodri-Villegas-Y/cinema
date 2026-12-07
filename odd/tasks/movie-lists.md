@@ -35,11 +35,11 @@ not a stored list (S5/S6); list-card text must follow the active theme
 
 | ID | Task | Specs | Route | Risk | Status | Commit |
 |---|---|---|---|---|---|---|
-| T1 | DB migration appended at the **end** of `MIGRATIONS` (`backend/src/db.ts`, next version 14): `lists` (id, unique name, created_at) + `item_lists` join (item_id → items cascade, list_id → lists cascade, unique pair, item order index if needed); update the tests that assert the version list. Movie deletion cascades memberships | S1, S3 | inline | none | pending | — |
-| T2 | Backend API + tests (public HTTP interface, `backend/test/lists.test.ts`): list CRUD (`GET/POST /api/lists`, `PATCH /api/lists/:id` rename, `DELETE /api/lists/:id` — items survive, memberships die), membership toggle (`PUT` / `DELETE /api/lists/:id/items/:itemId`), and the library payload carries each item's list ids; tests assert every observable effect incl. stored state | S1, S3, S5, S6 | inline (defines the contract web consumes) | none | pending | — |
-| T3 | Web API client additions (`web/src/lib/api.ts`) + Settings section: create, rename, delete lists; empty-state hint pointing to the feature's purpose | S1 | inline | none | pending | — |
-| T4 | Detail screen dropdown: for the open movie, a dropdown that lists all lists with checked membership, toggling puts/removes the movie in one or several lists (optimistic update + error revert) | S3 | inline | none | pending | — |
-| T5 | Library screen: with lists → list cards **first** (theme-aware text: the list name only, e.g. `AUN NO SALEN` — no movie counts); then the unlisted movies as today; all movies listed → no loose section; card click (`koreanas`) → the movies of that list rendered **exactly like today's library grid** (an internal filter, not a new page) with a way back; zero lists → exactly today's view (differential check: same rendered result as pre-feature for a no-lists user) | S2, S4, S5, S6, S7 | inline | none | pending | — |
+| T1 | DB migration appended at the **end** of `MIGRATIONS` (`backend/src/db.ts`, next version 14): `lists` (id, unique name, created_at) + `item_lists` join (item_id → items cascade, list_id → lists cascade, unique pair, item order index if needed); update the tests that assert the version list. Movie deletion cascades memberships | S1, S3 | inline | none | done | `1c02f8b` |
+| T2 | Backend API + tests (public HTTP interface, `backend/test/lists.test.ts`): list CRUD (`GET/POST /api/lists`, `PATCH /api/lists/:id` rename, `DELETE /api/lists/:id` — items survive, memberships die), membership toggle (`PUT` / `DELETE /api/lists/:id/items/:itemId`), and the library payload carries each item's list ids; tests assert every observable effect incl. stored state | S1, S3, S5, S6 | inline (defines the contract web consumes) | none | done | `626edba` |
+| T3 | Web API client additions (`web/src/lib/api.ts`) + Settings section: create, rename, delete lists; empty-state hint pointing to the feature's purpose | S1 | inline | none | done | `bc16b06` |
+| T4 | Detail screen dropdown: for the open movie, a dropdown that lists all lists with checked membership, toggling puts/removes the movie in one or several lists (optimistic update + error revert) | S3 | inline | none | done | `d139eab` |
+| T5 | Library screen: with lists → list cards **first** (theme-aware text: the list name only, e.g. `AUN NO SALEN` — no movie counts); then the unlisted movies as today; all movies listed → no loose section; card click (`koreanas`) → the movies of that list rendered **exactly like today's library grid** (an internal filter, not a new page) with a way back; zero lists → exactly today's view (differential check: same rendered result as pre-feature for a no-lists user) | S2, S4, S5, S6, S7 | inline | none | done | `f209442` |
 | T6 | Close: full suites (`backend` tests + typecheck, `web` tests + typecheck + build), README/docs touch-up where the feature is user-visible, live check on the TV flow (S1→S3→S4–S7) | S1–S7 | inline | none | pending | — |
 
 Dependencies: T2 needs T1; T3–T5 need T2's contract. T3/T4/T5 share
@@ -72,3 +72,14 @@ Deleting a list never deletes movies (S5 keeps them visible unlisted).
   filtro interno nomas. 3- renombrar tambien". Applied: T5 rewritten
   (card = list name only; opening a list = today's library grid filtered
   internally, same visualization); rename confirmed in T3.
+- **L4 (2026-12-07)** — Implementation complete, task by task, one work-unit
+  commit each: T1 `1c02f8b`, T2 `626edba`, T3 `bc16b06`, T4 `453e624`, T5
+  `f209442`, T6 (docs + this closure). Slice boundary: the feature landed as
+  six small reviewable commits (~1.4 k authored lines total) instead of one
+  ~400-line slice; delivery shape (push/PR) is the user's decision.
+  Verification: backend 662 tests + typecheck green, web 361 tests +
+  typecheck + build green. The live TV flow (S1→S3→S4–S7) is still pending
+  the user's hands-on check — S7's way back and the theme-styled card are
+  best confirmed on the television. Note: the pre-existing uncommitted
+  "M" files on `main` were pure CRLF/LF noise (no content changes); the
+  files this feature touched were normalized to LF before committing.
