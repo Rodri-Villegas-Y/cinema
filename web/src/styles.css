@@ -1083,6 +1083,55 @@ button {
   gap: 0.9rem;
 }
 
+/* S4: the user's lists as square cards. Only the name, styled by the theme. */
+.listgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.9rem;
+  margin-bottom: 1.4rem;
+}
+
+.listcard {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 12rem;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-family: var(--font-title);
+  font-style: var(--title-style);
+  color: var(--title-color);
+  font-size: 1.5rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.listcard:hover,
+.listcard:focus-visible {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+/* The open-list bar (S7): the way back sits next to the list name. */
+.library__listbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.library__listbar .field__label {
+  margin: 0;
+}
+
+/* S5: the loose-movies section starts under the list cards. */
+.library__sectionlabel {
+  margin: 1.4rem 0 0.8rem;
+}
+
 .libcard {
   display: flex;
   flex-direction: column;

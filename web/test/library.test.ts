@@ -6,6 +6,7 @@ import {
   findLibraryItem,
   formatSize,
   isPlayable,
+  itemsOfList,
   libraryToggle,
   mediaBadge,
   mediaStateLabel,
@@ -17,6 +18,7 @@ import {
   readyLibraryItem,
   subtitleBadge,
   subtitleStateLabel,
+  unlistedItems,
 } from '../src/lib/library';
 
 function item(overrides: Partial<LibraryItem> = {}): LibraryItem {
@@ -392,5 +394,26 @@ describe('upgrade label (S8)', () => {
     expect(
       upgradeLabel({ state: 'importing', quality: null, progress: null }),
     ).toBe('Importing the new version…');
+  });
+});
+
+describe('list partitioning (S5/S6/S7)', () => {
+  it('collects the movies of one list, in library order (S7)', () => {
+    const korean = item({ id: 1, listIds: [2] });
+    const both = item({ id: 2, listIds: [1, 2] });
+    const other = item({ id: 3, listIds: [1] });
+
+    expect(itemsOfList([korean, both, other], 2)).toEqual([korean, both]);
+    expect(itemsOfList([korean, both, other], 1)).toEqual([both, other]);
+    expect(itemsOfList([korean, both, other], 9)).toEqual([]);
+  });
+
+  it('keeps the unlisted rows for the section after the cards (S5)', () => {
+    const loose = item({ id: 1, listIds: [] });
+    const listed = item({ id: 2, listIds: [1] });
+
+    expect(unlistedItems([loose, listed])).toEqual([loose]);
+    // S6: every movie in a list means the loose section is empty — hidden.
+    expect(unlistedItems([listed])).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { api, type LibraryItem } from '../lib/api';
+import { api, type LibraryItem, type UserList } from '../lib/api';
 import { watchedSet } from '../lib/watched';
+import { itemsOfList, unlistedItems } from '../lib/library';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { LibraryCard } from '../components/LibraryCard';
@@ -41,6 +42,17 @@ export function LibraryScreen() {
     watchedState.status === 'ready' ? watchedState.data : [],
   );
 
+  // S1: the user's lists, read on mount — Settings owns editing them.
+  const listsState = useAsync<UserList[]>(
+    () => api.lists().then((all) => all.lists),
+    'library:lists',
+  );
+  const userLists = listsState.status === 'ready' ? listsState.data : [];
+  // S7 (L3): the open list is an internal filter of the same grid, not a
+  // separate page; `null` is the unfiltered Library.
+  const [openListId, setOpenListId] = useState<number | null>(null);
+  const openList = userLists.find((list) => list.id === openListId) ?? null;
+
   const reload = () => setVersion((current) => current + 1);
 
   function handleDownload(item: LibraryItem): void {
@@ -67,7 +79,40 @@ export function LibraryScreen() {
             Your library is empty — add a movie from Browse, or open one and
             request a download.
           </p>
-        ) : (
+        ) : openList ? (
+          // S7: the movies of that list, rendered exactly like the library
+          // grid above (a filter, L3). The way back is one tap next to it.
+          <>
+            <div className="library__listbar">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => setOpenListId(null)}
+              >
+                ‹ All lists
+              </button>
+              <h2 className="field__label">{openList.name}</h2>
+            </div>
+            {itemsOfList(state.data, openList.id).length === 0 ? (
+              <p className="empty-state">
+                No movies in this list yet — open a movie and use “Add to
+                list”.
+              </p>
+            ) : (
+              <div className="libgrid">
+                {itemsOfList(state.data, openList.id).map((item) => (
+                  <LibraryCard
+                    key={item.id}
+                    item={item}
+                    watched={watched.has(item.tmdbId)}
+                    onDownload={() => handleDownload(item)}
+                  />
+                ))}
+              </div>
+            )}
+          </>
+        ) : userLists.length === 0 ? (
+          // S2: no lists → the library exactly as it was before the feature.
           <div className="libgrid">
             {state.data.map((item) => (
               <LibraryCard
@@ -78,6 +123,42 @@ export function LibraryScreen() {
               />
             ))}
           </div>
+        ) : (
+          <>
+            {/* S4: one square card per list; only the name, per the theme. */}
+            <div className="listgrid">
+              {userLists.map((list) => (
+                <button
+                  key={list.id}
+                  type="button"
+                  className="listcard"
+                  aria-label={`Open the list ${list.name}`}
+                  onClick={() => setOpenListId(list.id)}
+                >
+                  <span className="listcard__name">{list.name}</span>
+                </button>
+              ))}
+            </div>
+            {/* S5: movies in no list, after the cards. S6: hidden when every
+                movie is in a list. */}
+            {unlistedItems(state.data).length > 0 && (
+              <>
+                <h2 className="field__label library__sectionlabel">
+                  Movies without a list
+                </h2>
+                <div className="libgrid">
+                  {unlistedItems(state.data).map((item) => (
+                    <LibraryCard
+                      key={item.id}
+                      item={item}
+                      watched={watched.has(item.tmdbId)}
+                      onDownload={() => handleDownload(item)}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+          </>
         ))}
     </div>
   );

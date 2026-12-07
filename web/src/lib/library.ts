@@ -209,6 +209,26 @@ export function needsDownload(item: LibraryItem): boolean {
 }
 
 /**
+ * S7: the movies of one user list, in library order. A list is an internal
+ * filter, not a separate page — the Library grid renders them exactly as it
+ * renders the unfiltered rows.
+ */
+export function itemsOfList(
+  items: LibraryItem[],
+  listId: number,
+): LibraryItem[] {
+  return items.filter((item) => item.listIds.includes(listId));
+}
+
+/**
+ * S5: rows that belong to no list; they render after the list cards. S6: when
+ * every movie is in a list this is empty and the section is hidden.
+ */
+export function unlistedItems(items: LibraryItem[]): LibraryItem[] {
+  return items.filter((item) => item.listIds.length === 0);
+}
+
+/**
  * The library membership toggle of a card (S6): `✓` + "Remove … from
  * library" when the movie is in the library, `+` + "Add … to library" when
  * it is not. The labels are the accessible names, so the glyph is never the
