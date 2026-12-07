@@ -552,6 +552,27 @@ button {
   font-size: 0.8rem;
 }
 
+/*
+ * L5: the lists dropdown of the Detail screen follows the active theme's
+ * palette instead of the hardcoded dark greys above (the genre filter of
+ * Browse keeps its own look: same classes, no `listmenu` root).
+ */
+.listmenu__button {
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.listmenu .dropdown__panel {
+  background: var(--panel);
+  border-color: var(--panel-line);
+  color: var(--panel-text);
+}
+
+.listmenu .dropdown__option--active {
+  color: var(--title-color);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
 /* --- browse: year range, people pickers, active filters (T2) ----------- */
 
 .range {
@@ -1081,6 +1102,60 @@ button {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
   gap: 0.9rem;
+}
+
+/*
+ * S4: the user's lists as cards. Only the name, styled by the theme. The
+ * columns come from `.libgrid` (L6: as wide as a movie card).
+ */
+.listgrid {
+  margin-bottom: 1.4rem;
+}
+
+.listcard {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 0.8rem;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  font-family: var(--font-title);
+  font-style: var(--title-style);
+  color: var(--title-color);
+  font-size: 1.5rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.listcard:hover,
+.listcard:focus-visible {
+  border-color: var(--accent);
+  filter: brightness(1.08);
+}
+
+/* The open-list bar (S7): the way back sits next to the list name. */
+.library__listbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.library__listbar .field__label {
+  margin: 0;
+}
+
+/* S5: the loose-movies section starts under the list cards. */
+.library__sectionlabel {
+  margin: 1.4rem 0 0.8rem;
+}
+
+.library__sectionlabel--first {
+  margin-top: 0;
 }
 
 .libcard {

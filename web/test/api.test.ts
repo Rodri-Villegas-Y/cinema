@@ -9,6 +9,9 @@ import {
   itemEventsPath,
   libraryItemsPath,
   libraryRequestPath,
+  listItemPath,
+  listPath,
+  listsPath,
   loginPath,
   logoutPath,
   mePath,
@@ -72,6 +75,9 @@ describe('api paths', () => {
       removalPreviewPath(7),
       upgradePath(7),
       watchedPath,
+      listsPath,
+      listPath(2),
+      listItemPath(2, 7),
     ];
     for (const path of paths) {
       expect(path.startsWith('/api/'), path).toBe(true);
@@ -150,6 +156,12 @@ describe('api paths', () => {
 
   it('builds the per-item activity log path (T17)', () => {
     expect(itemEventsPath(7)).toBe('/api/library/7/events');
+  });
+
+  it('builds the list endpoints (S1: named library segments)', () => {
+    expect(listsPath).toBe('/api/lists');
+    expect(listPath(2)).toBe('/api/lists/2');
+    expect(listItemPath(2, 7)).toBe('/api/lists/2/items/7');
   });
 
   it('builds the subtitle endpoints with a cache-busting offset', () => {
@@ -491,5 +503,73 @@ describe('look for a better version (S8) and watched (S19)', () => {
 
     expect(cleared[0].url).toBe('/api/library/watched/603');
     expect(cleared[0].init?.method).toBe('DELETE');
+  });
+});
+
+describe('lists api client (S1/S3)', () => {
+  it('reads the lists without a stale cache', async () => {
+    const calls = stubFetch({
+      lists: [{ id: 1, name: 'koreanas', createdAt: 1 }],
+    });
+
+    const result = await api.lists();
+
+    expect(calls[0].url).toBe('/api/lists');
+    expect(calls[0].init?.cache).toBe('no-store');
+    expect(result.lists).toEqual([
+      { id: 1, name: 'koreanas', createdAt: 1 },
+    ]);
+  });
+
+  it('creates a list with the trimmed name in the body', async () => {
+    const calls = stubFetch({ list: { id: 1, name: 'koreanas', createdAt: 1 } });
+
+    const created = await api.createList('koreanas');
+
+    expect(calls[0].url).toBe('/api/lists');
+    expect(calls[0].init?.method).toBe('POST');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      name: 'koreanas',
+    });
+    expect(created.list).toMatchObject({ id: 1, name: 'koreanas' });
+  });
+
+  it('renames a list with PATCH', async () => {
+    const calls = stubFetch({ list: { id: 2, name: 'AUN NO SALEN', createdAt: 1 } });
+
+    const renamed = await api.renameList(2, 'AUN NO SALEN');
+
+    expect(calls[0].url).toBe('/api/lists/2');
+    expect(calls[0].init?.method).toBe('PATCH');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      name: 'AUN NO SALEN',
+    });
+    expect(renamed.list).toMatchObject({ id: 2, name: 'AUN NO SALEN' });
+  });
+
+  it('deletes a list', async () => {
+    const calls = stubFetch(undefined, 204);
+
+    await api.deleteList(2);
+
+    expect(calls[0].url).toBe('/api/lists/2');
+    expect(calls[0].init?.method).toBe('DELETE');
+  });
+
+  it('toggles a movie membership idempotently', async () => {
+    const added = stubFetch(undefined, 204);
+
+    await api.addToList(2, 7);
+
+    expect(added[0].url).toBe('/api/lists/2/items/7');
+    expect(added[0].init?.method).toBe('PUT');
+
+    vi.unstubAllGlobals();
+    const removed = stubFetch(undefined, 204);
+
+    await api.removeFromList(2, 7);
+
+    expect(removed[0].url).toBe('/api/lists/2/items/7');
+    expect(removed[0].init?.method).toBe('DELETE');
   });
 });

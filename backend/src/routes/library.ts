@@ -38,6 +38,7 @@ import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
 import { pickUpgrade, sameInfoHash } from '../upgrade.js';
 import type { SettingsStore } from '../settings.js';
+import type { ListsStore } from '../lists.js';
 import type { Storage } from '../storage.js';
 
 /** Availability shows a short list: the rest is noise on a TV screen. */
@@ -72,6 +73,8 @@ export interface LibraryOptions {
   settings?: SettingsStore;
   /** Per-item activity log (T17); absent in API-only tests → no events. */
   events?: Events;
+  /** User lists (T2): present → GET /items carries each item's list ids. */
+  lists?: ListsStore;
 }
 
 const AvailabilityQuery = z.object({
@@ -209,6 +212,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const settings = options.settings;
   const events = options.events;
   const downloads = options.downloads;
+  const lists = options.lists;
 
   /** The progress bar only exists while the item is actually downloading. */
   function progressOf(item: LibraryItem): ItemProgress | null {
@@ -344,9 +348,17 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   });
 
   app.get('/items', async () => {
+    // T2: one bulk read; every row carries its list ids so Library, Detail
+    // and the tests see the same membership without a second round trip.
+    const memberships = lists
+      ? lists.memberships()
+      : new Map<number, number[]>();
     const items = await Promise.all(library.list().map(backfillPoster));
     return {
-      items: items.map(present),
+      items: items.map((item) => ({
+        ...present(item),
+        listIds: memberships.get(item.id) ?? [],
+      })),
     };
   });
 

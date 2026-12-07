@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   api,
   type Availability,
   type LibraryItem,
   type MovieDetails,
+  type UserList,
 } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
@@ -29,6 +30,7 @@ import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
 import { DownloadProgressBar } from '../components/DownloadProgress';
 import { LibraryToggle } from '../components/LibraryToggle';
+import { ListsMenu } from '../components/ListsMenu';
 import { MainCast } from '../components/MainCast';
 import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
@@ -107,6 +109,13 @@ interface MovieDetailProps {
   onRetrySubtitles: () => void;
   onToggleLibrary: () => void;
   onToggleWatched: () => void;
+  /** S3: the user's lists, for the membership dropdown. */
+  lists: UserList[];
+  /** S3: the lists this movie belongs to right now. */
+  memberListIds: number[];
+  /** A membership write is in flight. */
+  listsBusy: boolean;
+  onToggleList: (list: UserList, member: boolean) => void;
 }
 
 function MovieDetail({
@@ -129,6 +138,10 @@ function MovieDetail({
   onRetrySubtitles,
   onToggleLibrary,
   onToggleWatched,
+  lists,
+  memberListIds,
+  listsBusy,
+  onToggleList,
 }: MovieDetailProps) {
   const poster = posterUrl(movie.posterPath);
   const genres =
@@ -271,6 +284,16 @@ function MovieDetail({
             onToggle={onToggleWatched}
             busy={watching}
           />
+          {tracked && lists.length > 0 && (
+            // S3: only a tracked movie can sit in a list, and only when the
+            // user has created at least one (Settings owns creating them).
+            <ListsMenu
+              lists={lists}
+              memberIds={memberListIds}
+              busy={listsBusy}
+              onToggle={onToggleList}
+            />
+          )}
           {trailerUrl && (
             <button
               type="button"
@@ -406,6 +429,24 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const watchedIds = watchedState.status === 'ready' ? watchedState.data : [];
   const watched = isWatched(watchedIds, tmdbId);
 
+  // S3: the user's lists, read once per visit (Settings edits them rarely).
+  const listsState = useAsync<UserList[]>(
+    () => api.lists().then((all) => all.lists),
+    'lists:all',
+  );
+  const userLists = listsState.status === 'ready' ? listsState.data : [];
+
+  // S3: optimistic membership. The overlay replaces the stored ids while a
+  // write is in flight or until the library is read again, so a failed write
+  // reverts to what the screen showed.
+  const [memberOverride, setMemberOverride] = useState<number[] | null>(null);
+  const [listsBusy, setListsBusy] = useState(false);
+
+  useEffect(() => {
+    // A fresh library read (this movie or another one) is the truth again.
+    setMemberOverride(null);
+  }, [tmdbId, libraryVersion]);
+
   const download = () => {
     if (request.state === 'busy') return;
     setRequest({ state: 'busy' });
@@ -419,6 +460,7 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
   const libraryItems = libraryState.status === 'ready' ? libraryState.data : [];
   const tracked = findLibraryItem(libraryItems, tmdbId);
   const playable = readyLibraryItem(libraryItems, tmdbId);
+  const memberListIds = memberOverride ?? tracked?.listIds ?? [];
 
   /**
    * S8: search for a strictly better release. The current file keeps playing
@@ -448,6 +490,33 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
       },
       (error: unknown) => {
         setWatching(false);
+        setLibraryError(error);
+      },
+    );
+  };
+
+  /**
+   * S3: put the movie in one or several lists. Optimistic: the panel shows
+   * the intended state immediately; a failed write reverts it.
+   */
+  const toggleList = (list: UserList, member: boolean) => {
+    const item = tracked;
+    if (!item || listsBusy) return;
+    const previous = memberOverride ?? item.listIds;
+    const next = member
+      ? [...previous, list.id].sort((a, b) => a - b)
+      : previous.filter((id) => id !== list.id);
+    setMemberOverride(next);
+    setListsBusy(true);
+    setLibraryError(null);
+    const write = member
+      ? api.addToList(list.id, item.id)
+      : api.removeFromList(list.id, item.id);
+    write.then(
+      () => setListsBusy(false),
+      (error: unknown) => {
+        setMemberOverride(previous);
+        setListsBusy(false);
         setLibraryError(error);
       },
     );
@@ -517,6 +586,10 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
             onRetrySubtitles={retrySubtitles}
             onToggleLibrary={toggleLibrary}
             onToggleWatched={toggleWatched}
+            lists={userLists}
+            memberListIds={memberListIds}
+            listsBusy={listsBusy}
+            onToggleList={toggleList}
           />
           <MainCast cast={movieState.data.cast} />
         </>

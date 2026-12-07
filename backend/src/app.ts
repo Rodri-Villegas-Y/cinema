@@ -13,6 +13,8 @@ import { createSubtitleJobs, parseLanguages } from './subtitle-jobs.js';
 import { createPlayback } from './playback.js';
 import { createWatched } from './watched.js';
 import { watchedRoutes } from './routes/watched.js';
+import { createLists } from './lists.js';
+import { listsRoutes } from './routes/lists.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
 import { settingsRoutes } from './routes/settings.js';
@@ -177,6 +179,7 @@ export function buildApp({
       removal,
       settings,
       events,
+      lists: db ? createLists(db) : undefined,
     });
   }
 
@@ -185,6 +188,16 @@ export function buildApp({
     app.register(watchedRoutes, {
       prefix: '/api/library/watched',
       watched: createWatched(db),
+      requireAuth: createRequireAuth(auth),
+    });
+  }
+
+  // --- lists (private, odd/tasks/movie-lists.md): named library segments --
+  if (db && library) {
+    app.register(listsRoutes, {
+      prefix: '/api/lists',
+      lists: createLists(db),
+      library,
       requireAuth: createRequireAuth(auth),
     });
   }
