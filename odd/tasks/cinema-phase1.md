@@ -72,6 +72,9 @@ download → watch, without subtitles (T6–T9) · **M3** subtitle pipeline
 | T18 | Download robustness (L48 diagnosis): qBittorrent queueing (`max_active_downloads=3`) leaves new magnets in `queuedDL` where metadata is never fetched, and one dead swarm hogs the only slot → `metadata_timeout`. Force-start while waiting for metadata, treat `queuedDL` as waiting (not failure), configurable `TORRENT_METADATA_TIMEOUT_MS` (default 3 min), skip a dead swarm for the next candidate, clear error text in the UI | S3 | inline | none | done | `a8247ae` |
 | T19 | Source language for generation (L49): store TMDB `original_language` on the item (migration v8), send it in the claim (`originalLanguage`), and make the `generate` stage transcribe with it instead of Whisper's 30-second auto-detect; when it is unknown, detect over several segments and refuse to deliver a track whose detected language is not plausible | S5 | inline | none | done | `f4c0c0a` |
 
+Follow-up feature (not part of phase 1): [stalled-auto-retry](stalled-auto-retry.md)
+— stalled / not-found / failed downloads are retried hourly.
+
 Commit policy: one Conventional Commit per task (≈400 authored lines max;
 split larger ones), on a feature branch. Tasks with a Risk item get their own
 commit for native review. Push / PR / merge are the user's decisions.
@@ -997,3 +1000,15 @@ commit for native review. Push / PR / merge are the user's decisions.
   `append_to_response` assertion changed deliberately to `credits,videos`.
   Not verified: playback inside the Samsung Tizen browser (iframe focus under
   the pointer remote) — check on the TV.
+
+### L54 — Stalled downloads retry themselves (user request)
+
+Question: does the worker retry a movie left undownloaded for lack of seeds,
+or only a click on Download? Finding: only the click — nothing re-ran
+`stalled` / `failed` / `no-torrent-found` items (the worker is not involved in
+downloads). User decision: retry every hour, because seeders are often online
+only at night in another timezone, like a torrent client that keeps a dead
+torrent for days. Implemented as the feature
+[stalled-auto-retry](stalled-auto-retry.md) (migration v15, `auto-retry.ts`,
+`STALLED_RETRY_INTERVAL_MINUTES` / `STALLED_RETRY_MAX_DAYS`).
+

@@ -470,6 +470,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           mediaState: 'searching',
           qualityProfile: profile,
           error: null,
+          // A manual retry starts a fresh automatic-retry window (S7).
+          mediaRetryAt: null,
+          mediaRetrySince: null,
         }) ?? existing)
       : library.create({
           tmdbId: body.tmdbId,

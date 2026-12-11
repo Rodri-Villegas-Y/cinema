@@ -828,6 +828,23 @@ describe('item events (T17)', () => {
     ]);
   });
 
+  it('a manual request starts a fresh automatic-retry window (S7)', async () => {
+    const first = await authedPost('/api/library/request', { tmdbId: 603 });
+    const itemId = first.json().item.id as number;
+    db.prepare(
+      "UPDATE items SET media_state = 'stalled', error = 'stalled', " +
+        'media_retry_at = 111, media_retry_since = 222 WHERE id = ?',
+    ).run(itemId);
+
+    const again = await authedPost('/api/library/request', { tmdbId: 603 });
+
+    expect(again.statusCode).toBe(200);
+    const row = db
+      .prepare('SELECT media_retry_at, media_retry_since FROM items WHERE id = ?')
+      .get(itemId) as { media_retry_at: number | null; media_retry_since: number | null };
+    expect(row).toEqual({ media_retry_at: null, media_retry_since: null });
+  });
+
   it('records a re-request of the same movie', async () => {
     const first = await authedPost('/api/library/request', { tmdbId: 603 });
     await authedPost('/api/library/request', { tmdbId: 603 });

@@ -37,8 +37,8 @@ when a seeder shows up. Branch: `feat/stalled-auto-retry`.
 | ID | Task | Specs | Route | Risk | Status | Commit |
 |---|---|---|---|---|---|---|
 | T1 | Migration v15 (`media_retry_at`, `media_retry_since`), library fields, config + env vars (4 places), version-list tests | S3, S8 | inline | none (additive column) | done | `eebabe9` |
-| T2 | `auto-retry.ts` sweep service + `startDownload` double-start guard + quiet session + `index.ts` wiring; tests first | S1, S2, S3, S4, S5, S6 | inline | none | done | (this commit) |
-| T3 | Manual request resets window; `ready`/`importing` clears it; docs (`ARCHITECTURE.md`, phase-1 task table + Log) | S7 | inline | none | pending | |
+| T2 | `auto-retry.ts` sweep service + `startDownload` double-start guard + quiet session + `index.ts` wiring; tests first | S1, S2, S3, S4, S5, S6 | inline | none | done | `116e0d7` |
+| T3 | Manual request resets window; `ready`/`importing` clears it; docs (`ARCHITECTURE.md`, phase-1 task table + Log) | S7 | inline | none | done | (this commit) |
 
 Commit policy: one Conventional Commit per task, on the feature branch. Push /
 PR / merge are the user's decisions.

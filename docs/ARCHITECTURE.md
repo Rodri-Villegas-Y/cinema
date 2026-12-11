@@ -348,7 +348,8 @@ The orchestrator and the **only** component the client talks to.
   machines**, so subtitles never block playback:
   - media: `requested → searching → downloading → importing → ready`
     (plus `not-downloaded` for a movie that is only in the library, and
-    `no-torrent-found`, `stalled`, `rejected`, `failed`)
+    `no-torrent-found`, `stalled`, `rejected`, `failed`; the last three
+    but `rejected` are retried automatically, see the torrent service)
   - subtitles: `pending → searching → syncing → translating → generating →
     ready` (plus `none`, `failed`); stages are skipped when not needed.
   - a **better-version run** (S8) is its own small state machine on the item —
@@ -431,6 +432,20 @@ The orchestrator and the **only** component the client talks to.
     archives. New releases attract fakes.
   - **stall handling:** no progress / no seeders within a timeout → try the
     next candidate (bounded), then `stalled`.
+  - **automatic retry:** `stalled`, `no-torrent-found` and `failed` are not
+    final. A sweep (every minute, `auto-retry.ts`) schedules each such item
+    `STALLED_RETRY_INTERVAL_MINUTES` (default 60) after it gave up
+    (`items.media_retry_at`) and retries it once due: the item goes back to
+    `searching` and the normal download flow runs, trying the stored
+    release first (a dead swarm may have come back, e.g. a seeder online only
+    at night) and then the usual fallbacks. It gives up after
+    `STALLED_RETRY_MAX_DAYS` (default 7, counted from the first scheduled
+    retry, `items.media_retry_since`); `0` disables the cap and an interval
+    of `0` disables the feature. `rejected` (unsafe payload) is never
+    retried. The window ends when the item reaches `importing` / `ready`
+    and restarts on a manual request. An automatic run logs one
+    `Automatic retry` line plus its outcome instead of the per-attempt
+    chatter, and `startDownload` ignores a second start while a run is live.
   - progress is broadcast to the frontend over the WebSocket channel and
     kept as the latest per-item snapshot the library API serves (S2).
 - **Import service** — on completion: pick the main video (largest video
