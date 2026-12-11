@@ -98,3 +98,32 @@ describe('config: torrent retention (T15a)', () => {
     );
   });
 });
+
+describe('config: stalled auto-retry', () => {
+  it('retries every 60 minutes and gives up after 7 days by default', () => {
+    const config = loadConfig({ ...BASE });
+
+    expect(config.STALLED_RETRY_INTERVAL_MINUTES).toBe(60);
+    expect(config.STALLED_RETRY_MAX_DAYS).toBe(7);
+  });
+
+  it('accepts overrides, with 0 meaning off (interval) and no cap (days)', () => {
+    const config = loadConfig({
+      ...BASE,
+      STALLED_RETRY_INTERVAL_MINUTES: '0',
+      STALLED_RETRY_MAX_DAYS: '0',
+    });
+
+    expect(config.STALLED_RETRY_INTERVAL_MINUTES).toBe(0);
+    expect(config.STALLED_RETRY_MAX_DAYS).toBe(0);
+  });
+
+  it('rejects negative or non-numeric values', () => {
+    expect(() =>
+      loadConfig({ ...BASE, STALLED_RETRY_INTERVAL_MINUTES: '-5' }),
+    ).toThrow(/Invalid configuration/);
+    expect(() =>
+      loadConfig({ ...BASE, STALLED_RETRY_MAX_DAYS: 'soon' }),
+    ).toThrow(/Invalid configuration/);
+  });
+});

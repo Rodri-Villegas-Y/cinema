@@ -67,6 +67,18 @@ const EnvSchema = z.object({
   TORRENT_METADATA_TIMEOUT_MS: z.coerce.number().int().min(1000).default(180000),
   TORRENT_STALL_TIMEOUT_MS: z.coerce.number().int().min(1000).default(600000),
   /**
+   * Automatic retry of downloads that ended `stalled`, `no-torrent-found` or
+   * `failed` (no seeds, seeder offline, qBittorrent down): every N minutes
+   * the backend tries them again, like a torrent client that keeps a dead
+   * torrent until a seeder appears. 0 turns the feature off.
+   */
+  STALLED_RETRY_INTERVAL_MINUTES: z.coerce.number().int().min(0).default(60),
+  /**
+   * Give up retrying after this many days (counted from the first scheduled
+   * retry); the item then waits for a manual retry. 0 = never give up.
+   */
+  STALLED_RETRY_MAX_DAYS: z.coerce.number().int().min(0).default(7),
+  /**
    * What happens to a torrent once its item is `ready` (T15a, L29):
    * `keep` seeds forever, `ratio` seeds until the ratio or the time cap is
    * reached, `remove` purges as soon as the media is imported. Purging

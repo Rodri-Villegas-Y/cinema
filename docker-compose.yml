@@ -121,6 +121,10 @@ services:
       # How long to wait for a magnet's metadata before trying the next
       # release (small swarms need minutes over DHT).
       - TORRENT_METADATA_TIMEOUT_MS=${TORRENT_METADATA_TIMEOUT_MS:-180000}
+      # Automatic retry of stalled / not-found / failed downloads: minutes
+      # between retries (0 = off) and days before giving up (0 = never).
+      - STALLED_RETRY_INTERVAL_MINUTES=${STALLED_RETRY_INTERVAL_MINUTES:-60}
+      - STALLED_RETRY_MAX_DAYS=${STALLED_RETRY_MAX_DAYS:-7}
       - PROWLARR_URL=${PROWLARR_URL:-http://prowlarr:9696}
       - PROWLARR_API_KEY=${PROWLARR_API_KEY:-}
     volumes:

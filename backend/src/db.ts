@@ -216,6 +216,18 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_item_lists_list ON item_lists (list_id);
     `,
   },
+  {
+    version: 15,
+    name: 'media_retry',
+    sql: `
+      -- Stalled auto-retry (odd/tasks/stalled-auto-retry.md, S1/S3): when the
+      -- next automatic download retry is due, and when the retry window
+      -- started (the cap counts from there). updated_at cannot be used as an
+      -- attempt clock: any patch bumps it.
+      ALTER TABLE items ADD COLUMN media_retry_at INTEGER;
+      ALTER TABLE items ADD COLUMN media_retry_since INTEGER;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

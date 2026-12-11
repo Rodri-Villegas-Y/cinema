@@ -42,7 +42,10 @@ Edit `.env`. The values you must set:
 
 Optional but useful: `SUBTITLE_LANGUAGES` (default `es`), `OPENSUBTITLES_*`,
 `MIN_FREE_GB` (new downloads are refused below this free space, default 20),
-`TORRENT_AFTER_IMPORT` (`keep` | `ratio` | `remove`, see `env.example`).
+`TORRENT_AFTER_IMPORT` (`keep` | `ratio` | `remove`, see `env.example`),
+`STALLED_RETRY_INTERVAL_MINUTES` / `STALLED_RETRY_MAX_DAYS` (stalled, not-found
+and failed downloads are retried automatically every hour for 7 days by
+default; `0` turns the retry off / removes the cap).
 Every variable is documented in `env.example`.
 
 **One disk for `torrents/` and `media/`.** Both folders live under

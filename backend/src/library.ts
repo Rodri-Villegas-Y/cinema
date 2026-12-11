@@ -139,6 +139,13 @@ export interface LibraryItem {
    * (contract L24 rule 7: quota exhausted or a transient failure).
    */
   subtitleRetryAt: number | null;
+  /**
+   * Epoch of the next automatic download retry (stalled auto-retry S1); null
+   * while no retry is scheduled.
+   */
+  mediaRetryAt: number | null;
+  /** Epoch the current retry window started; the retry cap counts from it. */
+  mediaRetrySince: number | null;
   error: string | null;
   /**
    * When the movie left the library while some of its files were kept (S7).
@@ -187,6 +194,8 @@ export interface UpdateItemInput {
   mediaReadyAt?: number | null;
   subtitleClaimedAt?: number | null;
   subtitleRetryAt?: number | null;
+  mediaRetryAt?: number | null;
+  mediaRetrySince?: number | null;
   error?: string | null;
   archivedAt?: number | null;
   upgradeState?: UpgradeState | null;
@@ -278,6 +287,8 @@ interface ItemRow {
   media_ready_at: number | null;
   subtitle_claimed_at: number | null;
   subtitle_retry_at: number | null;
+  media_retry_at: number | null;
+  media_retry_since: number | null;
   error: string | null;
   archived_at: number | null;
   upgrade_state: string | null;
@@ -307,6 +318,8 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   mediaReadyAt: 'media_ready_at',
   subtitleClaimedAt: 'subtitle_claimed_at',
   subtitleRetryAt: 'subtitle_retry_at',
+  mediaRetryAt: 'media_retry_at',
+  mediaRetrySince: 'media_retry_since',
   error: 'error',
   archivedAt: 'archived_at',
   upgradeState: 'upgrade_state',
@@ -339,6 +352,8 @@ function mapRow(row: ItemRow): LibraryItem {
     mediaReadyAt: row.media_ready_at,
     subtitleClaimedAt: row.subtitle_claimed_at,
     subtitleRetryAt: row.subtitle_retry_at,
+    mediaRetryAt: row.media_retry_at,
+    mediaRetrySince: row.media_retry_since,
     error: row.error,
     archivedAt: row.archived_at,
     upgradeState: row.upgrade_state as UpgradeState | null,

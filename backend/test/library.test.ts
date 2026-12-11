@@ -332,6 +332,30 @@ afterEach(async () => {
 
 // --- tests ---------------------------------------------------------------
 
+describe('media retry fields (stalled auto-retry S3)', () => {
+  it('start empty and round-trip through update', () => {
+    const store = createLibrary(db);
+    const item = store.create({ tmdbId: 77, title: 'Retry', year: 2001 });
+
+    expect(item.mediaRetryAt).toBeNull();
+    expect(item.mediaRetrySince).toBeNull();
+
+    const set = store.update(item.id, {
+      mediaRetryAt: 1_700_000_000_000,
+      mediaRetrySince: 1_699_999_000_000,
+    })!;
+    expect(set.mediaRetryAt).toBe(1_700_000_000_000);
+    expect(set.mediaRetrySince).toBe(1_699_999_000_000);
+
+    const cleared = store.update(item.id, {
+      mediaRetryAt: null,
+      mediaRetrySince: null,
+    })!;
+    expect(cleared.mediaRetryAt).toBeNull();
+    expect(cleared.mediaRetrySince).toBeNull();
+  });
+});
+
 describe('items migration', () => {
   it('adds the items table with its defaults and is idempotent', () => {
     const fresh = new Database(':memory:');
@@ -342,7 +366,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     ]);
 
     fresh
