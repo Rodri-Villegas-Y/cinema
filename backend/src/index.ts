@@ -7,6 +7,7 @@ import { createTmdb } from './tmdb.js';
 import { createIndexer } from './indexer.js';
 import { createTorrentClient } from './torrent.js';
 import { createDownloads, startPoller } from './downloads.js';
+import { createAutoRetry } from './auto-retry.js';
 import { createImports } from './imports.js';
 import { createJellyfin } from './jellyfin.js';
 import { createLibrary } from './library.js';
@@ -177,11 +178,29 @@ let stopPolling: (() => void) | null = null;
 let stopUpgradePolling: (() => void) | null = null;
 let stopImportPolling: (() => void) | null = null;
 let stopRetentionPolling: (() => void) | null = null;
+let stopAutoRetryPolling: (() => void) | null = null;
 app.addHook('onClose', async () => {
   stopPolling?.();
   stopUpgradePolling?.();
   stopImportPolling?.();
   stopRetentionPolling?.();
+  stopAutoRetryPolling?.();
+});
+
+/**
+ * Stalled auto-retry (odd/tasks/stalled-auto-retry.md): downloads that ended
+ * `stalled`, `no-torrent-found` or `failed` are retried by themselves, one
+ * interval after they gave up. The sweep only looks at the database every
+ * minute; the interval and the cap are the env vars.
+ */
+const AUTO_RETRY_SWEEP_MS = 60_000;
+const autoRetry = createAutoRetry({
+  library,
+  downloads,
+  events,
+  storage,
+  intervalMs: config.STALLED_RETRY_INTERVAL_MINUTES * 60_000,
+  maxAgeMs: config.STALLED_RETRY_MAX_DAYS * 24 * 60 * 60_000,
 });
 
 /**
@@ -252,6 +271,24 @@ app
     );
     // A sweep error (qBittorrent down, an unreadable directory) is logged and
     // never fatal: the next tick retries a minute later.
+    if (config.STALLED_RETRY_INTERVAL_MINUTES > 0) {
+      console.log(
+        `Stalled auto-retry: every ${config.STALLED_RETRY_INTERVAL_MINUTES} ` +
+          'min, ' +
+          (config.STALLED_RETRY_MAX_DAYS > 0
+            ? `up to ${config.STALLED_RETRY_MAX_DAYS} days`
+            : 'no time cap'),
+      );
+      stopAutoRetryPolling = startPoller(
+        () => autoRetry.sweep(),
+        AUTO_RETRY_SWEEP_MS,
+        (error) => {
+          console.error('auto-retry sweep failed:', error);
+        },
+      );
+    } else {
+      console.log('Stalled auto-retry: off');
+    }
     console.log(`Torrent retention: ${retentionLabel()}`);
     stopRetentionPolling = startPoller(
       async () => {

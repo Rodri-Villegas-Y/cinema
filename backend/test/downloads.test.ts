@@ -1328,3 +1328,51 @@ describe('fallback chain (L6)', () => {
     ]);
   });
 });
+
+describe('automatic start (stalled auto-retry S5, S6)', () => {
+  it('ignores a second start while the first run is still going', async () => {
+    const item = searchingItem();
+    torrent.setInfos('aaa', { state: 'metaDL' });
+    torrent.setFiles('aaa', []);
+
+    // Both calls race: the first one is waiting for metadata when the
+    // second arrives (a click on Download during an automatic retry).
+    await Promise.all([
+      downloads.startDownload(item.id),
+      downloads.startDownload(item.id),
+    ]);
+
+    // One run adds the stored release once (the indexer has no other
+    // candidate); two interleaved runs would add it twice.
+    expect(torrent.added).toHaveLength(1);
+  });
+
+  it('records a quiet run as its outcome line, not the torrent chain', async () => {
+    const item = searchingItem();
+    torrent.setInfos('aaa', { state: 'metaDL' });
+    torrent.setFiles('aaa', []);
+
+    await downloads.startDownload(item.id, { automatic: true });
+
+    const messages = itemEvents.list(item.id).map((event) => event.message);
+    expect(messages.some((m) => m.startsWith('Torrent added'))).toBe(false);
+    expect(messages).not.toContain('Waiting for metadata');
+    expect(messages.some((m) => m.startsWith('No peers answered'))).toBe(false);
+    expect(messages).toContain('Download stalled: no metadata after 2 s');
+    // The state machine itself is unchanged.
+    expect(library.get(item.id)?.mediaState).toBe('stalled');
+    expect(torrent.added).toHaveLength(1);
+  });
+
+  it('still reports the start of a quiet run that succeeds', async () => {
+    const item = searchingItem();
+    torrent.setFiles('aaa', [], [MOVIE_FILE]);
+
+    await downloads.startDownload(item.id, { automatic: true });
+
+    const messages = itemEvents.list(item.id).map((event) => event.message);
+    expect(messages).toContain('Download started');
+    expect(messages.some((m) => m.startsWith('Torrent added'))).toBe(false);
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+  });
+});

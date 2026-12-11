@@ -36,8 +36,8 @@ when a seeder shows up. Branch: `feat/stalled-auto-retry`.
 
 | ID | Task | Specs | Route | Risk | Status | Commit |
 |---|---|---|---|---|---|---|
-| T1 | Migration v15 (`media_retry_at`, `media_retry_since`), library fields, config + env vars (4 places), version-list tests | S3, S8 | inline | none (additive column) | pending | |
-| T2 | `auto-retry.ts` sweep service + `startDownload` double-start guard + quiet session + `index.ts` wiring; tests first | S1, S2, S3, S4, S5, S6 | inline | none | pending | |
+| T1 | Migration v15 (`media_retry_at`, `media_retry_since`), library fields, config + env vars (4 places), version-list tests | S3, S8 | inline | none (additive column) | done | `eebabe9` |
+| T2 | `auto-retry.ts` sweep service + `startDownload` double-start guard + quiet session + `index.ts` wiring; tests first | S1, S2, S3, S4, S5, S6 | inline | none | done | (this commit) |
 | T3 | Manual request resets window; `ready`/`importing` clears it; docs (`ARCHITECTURE.md`, phase-1 task table + Log) | S7 | inline | none | pending | |
 
 Commit policy: one Conventional Commit per task, on the feature branch. Push /
@@ -50,3 +50,6 @@ PR / merge are the user's decisions.
 - **L3** (finding): today nothing retries after `stalled`/`failed`: only `POST /api/library/request` (manual) re-runs those items (`routes/library.ts` ~L420). The worker is not involved in downloads.
 - **L4** (design): the retry is "set `searching` + `startDownload`", because `nextCandidate` already tries the stored release first at attempt 0. Lazy scheduling: the sweep (every 60 s) stamps `media_retry_at = now + interval` the first time it sees a retryable item, so no terminal-state code needs to change. `updated_at` is not a usable attempt clock (bumped by any patch).
 - **L5** (finding): the working tree showed 19 files as modified on `main` but `git diff --ignore-space-at-eol` is empty: LF in index, CRLF in the worktree. Files touched by this feature are normalised to LF before editing so commits stay small.
+- **L6** (finding): migration-version assertions live in four more tests than the exploration listed (`events.test.ts`, `subtitles-api.test.ts` besides `library.test.ts`, `lists.test.ts`); all bumped to 15 deliberately.
+- **L7** (decision): the retry window (`media_retry_since`) is cleared only on `importing`/`ready`, not when a retry reaches `downloading`: a swarm that has metadata but no seeds reaches `downloading` and stalls again, and must still hit the cap. Known edge: a download that progresses for days and then stalls counts from the first stall.
+- **L8** (decision): rejected-release log lines stay visible in quiet (automatic) runs because the terminal line for `unsafe` relies on them.

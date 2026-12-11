@@ -168,8 +168,22 @@ export interface DownloadsOptions {
   events?: Events;
 }
 
+/** How a media download run was started. */
+export interface StartDownloadOptions {
+  /**
+   * Started by the automatic retry of stalled downloads (S6): the run logs
+   * its outcome, not every torrent it adds on the way, so an hourly retry
+   * does not push the item's history out of its 500-event log.
+   */
+  automatic?: boolean;
+}
+
 export interface Downloads {
-  startDownload(itemId: number): Promise<void>;
+  /**
+   * Run the download of an item in `searching`. A second start for an item
+   * that already has a live run is ignored (S5).
+   */
+  startDownload(itemId: number, options?: StartDownloadOptions): Promise<void>;
   pollDownloads(): Promise<void>;
   /** Latest measurement of a downloading item, `null` when there is none. */
   progressFor(itemId: number): ItemProgress | null;
@@ -201,6 +215,8 @@ interface Session {
   milestones: Set<number>;
   /** Whether "waiting in qBittorrent's queue" was already logged. */
   queued: boolean;
+  /** An automatic retry: skip the per-attempt chatter in the item log. */
+  quiet: boolean;
 }
 
 /**
@@ -428,6 +444,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       failure: null,
       milestones: new Set(),
       queued: false,
+      quiet: false,
     };
     sessionsOf(kind).set(key, session);
     return session;
@@ -762,6 +779,15 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
     let failure = session.failure;
     let reason: string | undefined;
+    // An automatic retry (S6) keeps only the lines that matter: the attempt
+    // chatter would add ~12 lines per retry to a 500-event log. A rejected
+    // release is always logged (the terminal line relies on it).
+    const chatter = (
+      message: string,
+      level: 'info' | 'warn' = 'info',
+    ): void => {
+      if (!session.quiet) events?.add(itemId, 'download', message, level);
+    };
 
     while (session.attempts < maxAttempts) {
       const candidate = await nextCandidate(kind, item, session);
@@ -772,11 +798,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
       session.attempts += 1;
       session.tried.add(candidate.key);
-      events?.add(
-        itemId,
-        'download',
-        `Torrent added (attempt ${session.attempts} of ${maxAttempts})`,
-      );
+      chatter(`Torrent added (attempt ${session.attempts} of ${maxAttempts})`);
       const resolved = await resolveSource(candidate);
       if (!resolved) {
         // Nothing downloadable (no magnet, no hash, no url): next candidate.
@@ -801,13 +823,11 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       // this the wait below times out for no reason (T18, L48).
       await torrent.forceStart(hash, true);
 
-      events?.add(itemId, 'download', 'Waiting for metadata');
+      chatter('Waiting for metadata');
       const metadata = await waitForMetadata(hash);
       if (!metadata) {
         failure = 'metadata_timeout';
-        events?.add(
-          itemId,
-          'download',
+        chatter(
           `No peers answered in ${Math.round(metadataTimeoutMs / 1000)} s, ` +
             'trying the next release',
           'warn',
@@ -815,11 +835,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         await removeTorrent(hash, true);
         continue;
       }
-      events?.add(
-        itemId,
-        'download',
-        `Metadata received: ${metadata.files.length} files`,
-      );
+      chatter(`Metadata received: ${metadata.files.length} files`);
 
       // Pause before inspecting: the file list is now known and no file data
       // should download before the safety check has passed.
@@ -905,9 +921,15 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
-  async function startDownload(itemId: number): Promise<void> {
+  async function startDownload(
+    itemId: number,
+    startOptions: StartDownloadOptions = {},
+  ): Promise<void> {
     const item = library.get(itemId);
     if (!item || item.mediaState !== 'searching') return;
+    // S5: one live run per item. A click on Download during an automatic
+    // retry (or the reverse) must not start a second, interleaved run.
+    if (sessionsOf('media').has(runKey('media', itemId))) return;
 
     // A new attempt starts from zero: the previous bar is history (S2).
     clearProgress('media', itemId);
@@ -919,6 +941,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       failure: null,
       milestones: new Set(),
       queued: false,
+      quiet: startOptions.automatic === true,
     };
     sessionsOf('media').set(runKey('media', itemId), session);
 
@@ -955,6 +978,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       failure: null,
       milestones: new Set(),
       queued: false,
+      quiet: false,
     };
     sessionsOf('upgrade').set(runKey('upgrade', itemId), session);
 
