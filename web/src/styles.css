@@ -1397,7 +1397,7 @@ button {
 }
 
 .player__back {
-  display: inline-flex;
+  display: none;
   gap: 0.4rem;
   align-items: center;
   min-height: 2.9rem;
@@ -2686,7 +2686,7 @@ body {
 /* A phone on its side: the player takes the whole screen (the page chrome
    would leave a sliver of picture). Back stays in the stage's top bar. */
 @media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
-  .player .pagehead {
+  .player__bar {
     display: none;
   }
 
@@ -2775,5 +2775,75 @@ body {
     max-height: 70dvh;
     border-radius: 14px 14px 0 0;
     padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* --- Player: Back above the stage, title inside ---------------------------
+ * The themed Back button lives above the player; the stage's own Back only
+ * appears when the stage covers the page (fullscreen, a phone on its side).
+ */
+.player__bar {
+  display: flex;
+  margin-bottom: 0.6rem;
+}
+
+.player__topbar {
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.player__title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.player__stage--fullscreen .player__back,
+.player__stage:fullscreen .player__back {
+  display: inline-flex;
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .player__bar {
+    margin-bottom: 0.4rem;
+  }
+
+  .player__title {
+    font-size: 0.95rem;
+  }
+
+  /* The centre play button was as big as the TV's on a 200 px stage. */
+  .player__bigplay {
+    width: 3.4rem;
+    height: 3.4rem;
+  }
+
+  .player__bigplay .player__icon {
+    width: 1.8rem;
+    height: 1.8rem;
+    margin-left: 0.15rem;
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .player__back {
+    display: inline-flex;
+  }
+}
+
+/* The activity time now carries the day as well. */
+.activity__row {
+  grid-template-columns: 11.5rem 1fr;
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .activity__row {
+    grid-template-columns: 1fr;
   }
 }

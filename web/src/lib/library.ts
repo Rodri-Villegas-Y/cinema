@@ -341,3 +341,11 @@ const ERROR_LABELS: Record<string, string> = {
 export function errorLabel(code: string): string {
   return ERROR_LABELS[code] ?? code;
 }
+
+/** The title the player shows: the library item's, `''` when it is gone. */
+export function playerTitle(
+  items: readonly LibraryItem[],
+  itemId: number,
+): string {
+  return items.find((entry) => entry.id === itemId)?.title ?? '';
+}

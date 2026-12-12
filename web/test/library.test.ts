@@ -12,6 +12,7 @@ import {
   mediaStateLabel,
   needsDownload,
   playerBackHref,
+  playerTitle,
   upgradeLabel,
   progressLabel,
   progressPercent,
@@ -415,5 +416,20 @@ describe('list partitioning (S5/S6/S7)', () => {
     expect(unlistedItems([loose, listed])).toEqual([loose]);
     // S6: every movie in a list means the loose section is empty — hidden.
     expect(unlistedItems([listed])).toEqual([]);
+  });
+});
+
+describe('playerTitle', () => {
+  it('is the title of the library item being played', () => {
+    const items = [
+      item({ id: 7, tmdbId: 496, title: 'Other' }),
+      item({ id: 9, tmdbId: 603, title: 'The Matrix' }),
+    ];
+    expect(playerTitle(items, 9)).toBe('The Matrix');
+  });
+
+  it('is empty when the item is gone', () => {
+    expect(playerTitle([item({ id: 7, tmdbId: 496 })], 9)).toBe('');
+    expect(playerTitle([], 9)).toBe('');
   });
 });

@@ -32,7 +32,7 @@ import {
   controlsVisible,
 } from '../lib/controls-visibility';
 import { paintCues } from '../lib/cues';
-import { playerBackHref } from '../lib/library';
+import { playerBackHref, playerTitle } from '../lib/library';
 import {
   choosePlayerMode,
   deliveryShift,
@@ -693,11 +693,14 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
    * the `/library` fallback and never touches playback.
    */
   const [backHref, setBackHref] = useState('/library');
+  const [title, setTitle] = useState('');
   useEffect(() => {
     let alive = true;
     api.libraryItems().then(
       ({ items }) => {
-        if (alive) setBackHref(playerBackHref(items, itemId));
+        if (!alive) return;
+        setBackHref(playerBackHref(items, itemId));
+        setTitle(playerTitle(items, itemId));
       },
       () => {
         // Keep the fallback; the Back button still works.
@@ -1111,12 +1114,16 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
 
   return (
     <div className="page player">
-      <header className="pagehead">
-        <h1 className="pagehead__title">Now playing</h1>
-        <p className="pagehead__sub">
-          Click the video to play or pause — move the pointer for the controls.
-        </p>
-      </header>
+      {/* Back sits above the player as a regular, themed button. */}
+      <div className="player__bar">
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={() => navigate(backHref)}
+        >
+          ‹ Back
+        </button>
+      </div>
 
       <div
         ref={stageRef}
@@ -1204,6 +1211,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           }`}
         >
           <div className="player__topbar">
+            {/* Only shown when the stage covers the page (fullscreen, a
+                phone on its side): the Back above is out of reach then. */}
             <button
               type="button"
               className="player__back"
@@ -1211,6 +1220,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
             >
               ‹ Back
             </button>
+            {title && <h1 className="player__title">{title}</h1>}
           </div>
 
           {canPlay && !playing && (

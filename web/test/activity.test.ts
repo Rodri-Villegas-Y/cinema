@@ -56,20 +56,20 @@ function event(id: number, overrides: Partial<ItemEvent> = {}): ItemEvent {
 }
 
 describe('formatEventTime', () => {
-  it('formats a timestamp as HH:MM:SS in local time', () => {
+  it('formats a timestamp as YYYY-MM-DD - HH:MM:SS in local time', () => {
     const at = new Date(2026, 0, 2, 3, 4, 5).getTime();
-    expect(formatEventTime(at)).toBe('03:04:05');
+    expect(formatEventTime(at)).toBe('2026-01-02 - 03:04:05');
   });
 
   it('pads every field and handles midnight and noon', () => {
     expect(formatEventTime(new Date(2026, 0, 2, 0, 0, 0).getTime())).toBe(
-      '00:00:00',
+      '2026-01-02 - 00:00:00',
     );
     expect(formatEventTime(new Date(2026, 0, 2, 12, 30, 9).getTime())).toBe(
-      '12:30:09',
+      '2026-01-02 - 12:30:09',
     );
     expect(formatEventTime(new Date(2026, 0, 2, 23, 59, 59).getTime())).toBe(
-      '23:59:59',
+      '2026-01-02 - 23:59:59',
     );
   });
 

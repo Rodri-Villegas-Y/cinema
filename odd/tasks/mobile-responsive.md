@@ -124,3 +124,14 @@ current behaviour; phone rules apply only under the phone breakpoints.
 - **L10 (user correction, verbatim):** "vale el trailer tenia que quedar
   afuera no en options". Trailer is a visible button again (only when TMDB
   has one); `detailOptionIds` no longer knows about it.
+- **L11 (user request, verbatim):** "en vista watch mejora angulas cosas.
+  quitar el `Now playing y `Click the video to play or pause — move the
+  pointer for the controls.` agregar el btn back arriba fuera del reproductor
+  debe tener el design del theme el btn, dentro del reproductor agregar el
+  nombre de la peli como titulo., [Image#6] el btn del centro de play queda
+  grande en movil vertical. al log `activity` agregar el `dia - hora:min:sec`".
+  Done: header removed; themed `btn btn--ghost` Back above the stage; the
+  stage's own Back only in fullscreen / phone landscape; movie title in the
+  stage top bar (`playerTitle`, lib/library.ts); phone big-play 3.4rem;
+  activity time `YYYY-MM-DD - HH:MM:SS` (`formatEventTime`). Headless 360 and
+  844x390 checked; big-play size reasoned from CSS only.
