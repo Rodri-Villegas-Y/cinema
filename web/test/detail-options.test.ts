@@ -29,3 +29,22 @@ describe('detailOptionIds', () => {
     }
   });
 });
+
+describe('detailOptionIds matrix', () => {
+  it('lists each action exactly when its condition holds', () => {
+    for (const playable of [true, false]) {
+      for (const hasTrailer of [true, false]) {
+        for (const retryable of [true, false]) {
+          const ids = detailOptionIds({ playable, hasTrailer, retryable });
+          expect(ids[0]).toBe('watched');
+          expect(new Set(ids).size).toBe(ids.length);
+          expect(ids.includes('trailer')).toBe(hasTrailer);
+          expect(ids.includes('upgrade')).toBe(playable);
+          expect(ids.includes('choose')).toBe(playable);
+          expect(ids.includes('advanced')).toBe(!playable);
+          expect(ids.includes('subtitles')).toBe(retryable);
+        }
+      }
+    }
+  });
+});
