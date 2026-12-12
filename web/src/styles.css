@@ -2208,6 +2208,9 @@ button {
   flex: 1;
   flex-direction: column;
   gap: 0.1rem;
+  /* Without this the nowrap release name sets the row's minimum width and
+     pushes it past the dialog instead of truncating with an ellipsis. */
+  min-width: 0;
 }
 
 .rmopt__label {
@@ -2701,5 +2704,76 @@ body {
   .player__controls {
     padding-left: max(0.6rem, env(safe-area-inset-left));
     padding-right: max(0.6rem, env(safe-area-inset-right));
+  }
+}
+
+/* --- Phone: movie detail ---------------------------------------------------
+ * Poster on the left, title and facts on its right; synopsis, status and the
+ * action row keep the full width below. `.detail__info` is dissolved
+ * (display: contents) so its children can share the grid with the poster.
+ * The "+ Options" panel becomes a bottom sheet, like the dialogs.
+ */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .detail {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.4rem 0.8rem;
+  }
+
+  .detail__art {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    width: 100%;
+    max-width: none;
+    flex: none;
+  }
+
+  .detail__info {
+    display: contents;
+  }
+
+  .detail__info > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .detail__info > .detail__title {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  .detail__info > .detail__original {
+    grid-column: 2;
+    grid-row: 2;
+    margin: 0;
+  }
+
+  .detail__info > .facts {
+    grid-column: 2;
+    grid-row: 3;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem 0.6rem;
+    margin: 0;
+    font-size: 0.85rem;
+  }
+
+  .optmenu {
+    flex: 0 0 auto;
+  }
+
+  .optmenu .dropdown__panel {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 100%;
+    max-width: 100%;
+    max-height: 70dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
   }
 }

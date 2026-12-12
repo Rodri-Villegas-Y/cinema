@@ -21,6 +21,14 @@ file until `## Log`, plus `AGENTS.md` and `docs/ARCHITECTURE.md`, first.
   ayuda"
 - **S7 — Overall.** "hay que mejorar al 100%"
 
+- **S8 — Truncate in release picker.** "en buscar otras versiones deberia tener
+  un ... para no salir del card truncate"
+- **S9 — Fewer detail buttons.** "dejaria solo btn (play, in library, download,
+  y agregar en lista, back) luego un btn de `+ options` y que lista todo lo
+  demas (advanced download, look for .., choose, search sub..., todo lo demas"
+- **S10 — Phone detail layout.** "para el responseive esto [Image#3] podria ir
+  al lado derecho de la imagen"
+
 Constraint (AGENTS.md, not a new requirement): TV and PC layouts keep their
 current behaviour; phone rules apply only under the phone breakpoints.
 
@@ -33,6 +41,9 @@ current behaviour; phone rules apply only under the phone breakpoints.
 | T3 | S1, S2, S7 | inline: screens at phone width — Browse/Dashboard/Library grids (2-col posters), CinemaRow scroll, Detail, Settings, dialogs (Release/Remove/Trailer/Lists) as full-width sheets; OnScreenKeyboard not shown on touch devices | done | 797b54b + next |
 | T4 | S3, S5, S6 | inline: player phone mode — stage fills the width (landscape: full screen), single compact control row (icons only, no labels, volume slider hidden on touch), Audio/CC menus as bottom sheets inside the stage, tap toggles controls, best-effort landscape lock on fullscreen | done | 797b54b + next |
 | T5 | S4 | inline, test-first: move the cue font-size rule (`styles.css` `.player__cues` `clamp(1.2rem, h*0.046, 2.2rem)`) into a tested `web/src/lib/` helper; floor must not override the 4.6 % proportion on a phone-sized picture | done | (this commit) |
+| T7 | S8 | inline: ellipsis on the release-name line of the release picker rows (`min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap`), full name in `title` | done | next |
+| T8 | S9 | inline, test-first for the pure part: detail actions = Play, In library, Download, add-to-list, Back + `+ Options` menu with every other action (Mark as watched, Trailer, Advanced download, Look for a better version, Choose another version, subtitle search...) | done | next |
+| T9 | S10 | inline: phone detail puts poster left and the metadata grid right | done | next |
 | T6 | S1-S7 | inline verify: web test + typecheck + build; visual check at 360x740, 390x844, 844x390 and 1920x1080 (TV unchanged); docs (`README.md`/`docs/`) mention phone mode | done | next |
 
 ## Log
@@ -87,3 +98,26 @@ current behaviour; phone rules apply only under the phone breakpoints.
   Decision: the 12px phone floor intentionally exceeds 4.6% of a <261px
   picture (7.9px would be unreadable); it is still ~2x smaller than before.
   Not verified: real phone/iOS, legacy WebKit TV, dialogs/detail visually.
+- **L8 (user feedback after trying it on the phone, verbatim):** "se ve
+  bastante bn, solo alguna detalles [Image#1] en buscar otras versiones
+  deberia tener un ... para no salir del card truncate q se llama el style,
+  adicionalmente creo q hay muchos btns [Image#2] talvez como adicional al
+  responsive como otra tarea en paralelo mejorar distribucion. dejaria solo
+  btn (play, in library, download, y agregar en lista, back) luego un btn de
+  `+ options` y que lista todo lo demas (advanced download, look for .., choose,
+  search sub..., todo lo demas en este options. para el responseive esto
+  [Image#3] podria ir al lado derecho de la imagen". Images: #1 release picker
+  rows whose release-name line runs past the card edge; #2 detail action row
+  (Play, In library, Mark as watched, In 1 list, Trailer, Look for a better
+  version, Choose another version, Back); #3 phone detail with year/runtime/
+  release date/rating/language/genres/director stacked under the poster.
+- **L9 (S8-S10 done):** `.rmopt__body { min-width: 0 }` (the nowrap `.relname`
+  already had the ellipsis, the flex child could not shrink). Detail actions:
+  Play/Download, library, add-to-list, `+ Options`, Back; the menu holds Mark
+  as watched, Trailer, Look for a better version / Choose another version
+  (playable) or Advanced download (not), Search subtitles again
+  (`lib/detail-options.ts`, `components/OptionsMenu.tsx`). Phone: poster left,
+  title + 2-col facts right via `.detail__info { display: contents }`; the
+  options panel is a bottom sheet. Headless 360 and TV 1536 checked; release
+  picker ellipsis only reasoned from CSS (no releases mock). The
+  WatchedToggle component stays (MovieCard uses it).
