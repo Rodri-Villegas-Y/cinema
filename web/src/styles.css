@@ -1816,9 +1816,9 @@ button {
  * Cue text. It is painted by our own overlay, never by the video element: a
  * native cue sits at the bottom of the *element*, which for a letterboxed film
  * is the black bar under the picture (T10d, user report L26). `bottom`,
- * `max-width` and `--cue-picture-height` are recomputed from the real picture
- * rectangle in lib/picture-rect.ts; only the type scale lives here, so it keeps
- * following the root font size (20 px on the TV). 4.6 % of the picture height
+ * `max-width` and `font-size` are recomputed from the real picture
+ * rectangle in lib/picture-rect.ts and lib/subtitle-size.ts (4.6 % of the
+ * picture height, with a TV floor that phone mode drops). 4.6 % of the picture height
  * is ~1.7rem for a 16:9 film at this viewport and stays smaller for a
  * letterboxed 2.4:1 one, which is the point.
  */
@@ -1832,11 +1832,8 @@ button {
   align-items: center;
   gap: 0.1em;
   width: max-content;
-  font-size: clamp(
-    1.2rem,
-    calc(var(--cue-picture-height, 400px) * 0.046),
-    2.2rem
-  );
+  /* Fallback only: PlayerScreen sets font-size inline (lib/subtitle-size.ts). */
+  font-size: 1.7rem;
   line-height: 1.25;
   text-align: center;
   color: #fff;

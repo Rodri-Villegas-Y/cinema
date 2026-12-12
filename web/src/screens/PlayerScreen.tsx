@@ -63,6 +63,8 @@ import {
 import { createTimelineMap, shiftFromInitPts } from '../lib/timeline-map';
 import { activeCuesAt, cueSignature, parseVtt, type Cue } from '../lib/vtt';
 import { navigate } from '../lib/use-route';
+import { usePhone } from '../lib/use-phone';
+import { cueFontSize } from '../lib/subtitle-size';
 import { SubtitleMenu } from '../components/SubtitleMenu';
 import {
   audioStore,
@@ -116,6 +118,12 @@ function supportsNativeHls(): boolean {
   if (typeof document === 'undefined') return false;
   const probe = document.createElement('video');
   return probe.canPlayType('application/vnd.apple.mpegurl') !== '';
+}
+
+/** Computed 1rem in CSS px (20 on the TV, 16-17 on a phone). */
+function rootFontPx(): number {
+  if (typeof document === 'undefined') return 16;
+  return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 }
 
 /** Samsung/older WebKit expose prefixed fullscreen entry points. */
@@ -217,6 +225,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     readAudioPrefs(audioStore()),
   );
   const [fullscreen, setFullscreen] = useState(false);
+  const phone = usePhone();
   const [pointerOverControls, setPointerOverControls] = useState(false);
   const [lastActivityMs, setLastActivityMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -1072,8 +1081,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       controlsHeight,
     })}px`,
     maxWidth: `${subtitleMaxWidth(picture)}px`,
-    // Only the type scale stays in CSS, so it follows the root font size.
-    '--cue-picture-height': `${picture.height}px`,
+    // Phone mode drops the TV floor so the type keeps the picture proportion.
+    fontSize: `${cueFontSize(picture.height, rootFontPx(), phone)}px`,
   } as CSSProperties;
 
   return (
