@@ -2440,8 +2440,9 @@ body {
   overscroll-behavior-y: contain;
 }
 
-/* A touch screen has its own keyboard. */
-@media (hover: none) and (pointer: coarse) {
+/* A phone has its own keyboard; an Android TV (coarse, but wide) does not. */
+@media (hover: none) and (pointer: coarse) and (max-width: 600px),
+  (hover: none) and (pointer: coarse) and (max-height: 500px) {
   .keypad {
     display: none;
   }

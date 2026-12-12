@@ -2,6 +2,7 @@ import Hls, { PlaylistLevelType } from 'hls.js';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -246,6 +247,9 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   // Geometry for the cue overlay: the stage box, the video's own pixel size
   // and the height of the control bar (T10d).
   const [stageSize, setStageSize] = useState<Size>({ width: 0, height: 0 });
+  // 1rem changes only at a breakpoint, i.e. when the stage is resized: no
+  // forced style read on every render.
+  const rootPx = useMemo(rootFontPx, [phone, stageSize.width]);
   const [videoSize, setVideoSize] = useState<Size>({ width: 0, height: 0 });
   const [controlsHeight, setControlsHeight] = useState(0);
 
@@ -1102,7 +1106,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     })}px`,
     maxWidth: `${subtitleMaxWidth(picture)}px`,
     // Phone mode drops the TV floor so the type keeps the picture proportion.
-    fontSize: `${cueFontSize(picture.height, rootFontPx(), phone)}px`,
+    fontSize: `${cueFontSize(picture.height, rootPx, phone)}px`,
   } as CSSProperties;
 
   return (
@@ -1123,7 +1127,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         onPointerDown={(event) => {
           // A tap on a hidden overlay only brings it back; it must not also
           // play or pause (the click that follows reads this flag).
-          tapRevealRef.current = event.pointerType === 'touch' && !visible;
+          tapRevealRef.current = phone && event.pointerType === 'touch' && !visible;
           markActivity();
         }}
       >

@@ -21,8 +21,13 @@ export function usePhone(): boolean {
     const list = window.matchMedia(PHONE_QUERY);
     const sync = () => setPhone(list.matches);
     sync();
-    list.addEventListener('change', sync);
-    return () => list.removeEventListener('change', sync);
+    // Safari < 14 (older webOS TVs) only has the deprecated addListener.
+    if (typeof list.addEventListener === 'function') {
+      list.addEventListener('change', sync);
+      return () => list.removeEventListener('change', sync);
+    }
+    list.addListener?.(sync);
+    return () => list.removeListener?.(sync);
   }, []);
   return phone;
 }

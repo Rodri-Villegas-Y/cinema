@@ -79,3 +79,11 @@ current behaviour; phone rules apply only under the phone breakpoints.
   = 844x390 (fix: fixed full-viewport stage added after first run showed
   474px). TV player geometry unchanged. Not verified on a real phone/iOS or
   with the real Jellyfin stream; orientation lock is best-effort.
+- **L7 (independent verify, Risk: item 3):** typecheck/build/vitest green
+  (baseline 361 -> 367 tests). TV cue size proven identical to the old clamp.
+  Fixed from its findings: `matchMedia` `addListener` fallback for old WebKit
+  TVs; `.keypad` hidden only on narrow/short coarse screens (Android TV is
+  coarse but wide); tap-reveal gated on `phone`; `rootFontPx` memoised.
+  Decision: the 12px phone floor intentionally exceeds 4.6% of a <261px
+  picture (7.9px would be unreadable); it is still ~2x smaller than before.
+  Not verified: real phone/iOS, legacy WebKit TV, dialogs/detail visually.
