@@ -29,11 +29,11 @@ current behaviour; phone rules apply only under the phone breakpoints.
 | ID | Specs | Route | Status | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | S1-S5 | `gentle-ai-explore` (read-only): audit at 360x740, 390x844, 844x390; list every horizontal-overflow source (fixed widths, `100vw`, wide rows, `width: max-content`), oversized controls, and player rows that clip; `path:line` evidence into Log | pending | — |
-| T2 | S1, S2, S7 | inline: phone foundation — breakpoints (`max-width: 600px`, landscape `max-height: 500px`), smaller root font on phones (today 20px TV / 17px at ≤900px), `overflow-x: clip` + `min-width: 0` fixes from T1, `viewport-fit=cover` + safe-area insets, compact TopBar | pending | — |
-| T3 | S1, S2, S7 | inline: screens at phone width — Browse/Dashboard/Library grids (2-col posters), CinemaRow scroll, Detail, Settings, dialogs (Release/Remove/Trailer/Lists) as full-width sheets; OnScreenKeyboard not shown on touch devices | pending | — |
-| T4 | S3, S5, S6 | inline: player phone mode — stage fills the width (landscape: full screen), single compact control row (icons only, no labels, volume slider hidden on touch), Audio/CC menus as bottom sheets inside the stage, tap toggles controls, best-effort landscape lock on fullscreen | pending | — |
+| T2 | S1, S2, S7 | inline: phone foundation — breakpoints (`max-width: 600px`, landscape `max-height: 500px`), smaller root font on phones (today 20px TV / 17px at ≤900px), `overflow-x: clip` + `min-width: 0` fixes from T1, `viewport-fit=cover` + safe-area insets, compact TopBar | done | 797b54b + next |
+| T3 | S1, S2, S7 | inline: screens at phone width — Browse/Dashboard/Library grids (2-col posters), CinemaRow scroll, Detail, Settings, dialogs (Release/Remove/Trailer/Lists) as full-width sheets; OnScreenKeyboard not shown on touch devices | done | 797b54b + next |
+| T4 | S3, S5, S6 | inline: player phone mode — stage fills the width (landscape: full screen), single compact control row (icons only, no labels, volume slider hidden on touch), Audio/CC menus as bottom sheets inside the stage, tap toggles controls, best-effort landscape lock on fullscreen | done | 797b54b + next |
 | T5 | S4 | inline, test-first: move the cue font-size rule (`styles.css` `.player__cues` `clamp(1.2rem, h*0.046, 2.2rem)`) into a tested `web/src/lib/` helper; floor must not override the 4.6 % proportion on a phone-sized picture | done | (this commit) |
-| T6 | S1-S7 | inline verify: web test + typecheck + build; visual check at 360x740, 390x844, 844x390 and 1920x1080 (TV unchanged); docs (`README.md`/`docs/`) mention phone mode | pending | — |
+| T6 | S1-S7 | inline verify: web test + typecheck + build; visual check at 360x740, 390x844, 844x390 and 1920x1080 (TV unchanged); docs (`README.md`/`docs/`) mention phone mode | done | next |
 
 ## Log
 
@@ -71,3 +71,11 @@ current behaviour; phone rules apply only under the phone breakpoints.
   touch never sets `pointerOverControls`. S4 confirmed: floor 1.2rem (20.4px)
   vs 4.6% of picture = 7.9px @360 (2.6x); TV 28.8px unaffected.
   OnScreenKeyboard always rendered (`LoginScreen.tsx:78`).
+- **L6 (T6 verification):** web typecheck + 367 vitest + build green.
+  Headless Chromium (playwright-core, mocked API, vite dev) at 360x740,
+  390x844, 844x390 and TV 1536x749: no page-level horizontal overflow on
+  dashboard/browse/library/settings/player/login; player controls in one row
+  (btn right edges <= 350px at 360), CC menu as bottom sheet, landscape stage
+  = 844x390 (fix: fixed full-viewport stage added after first run showed
+  474px). TV player geometry unchanged. Not verified on a real phone/iOS or
+  with the real Jellyfin stream; orientation lock is best-effort.
