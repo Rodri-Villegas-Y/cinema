@@ -120,6 +120,18 @@ function supportsNativeHls(): boolean {
   return probe.canPlayType('application/vnd.apple.mpegurl') !== '';
 }
 
+/** Best-effort landscape lock for fullscreen on a phone; never throws. */
+async function lockLandscape(): Promise<void> {
+  const orientation = screen.orientation as
+    | (ScreenOrientation & { lock?: (type: string) => Promise<void> })
+    | undefined;
+  try {
+    await orientation?.lock?.('landscape');
+  } catch {
+    // Not fullscreen-capable, or unsupported: the player just stays as is.
+  }
+}
+
 /** Computed 1rem in CSS px (20 on the TV, 16-17 on a phone). */
 function rootFontPx(): number {
   if (typeof document === 'undefined') return 16;
@@ -226,6 +238,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   );
   const [fullscreen, setFullscreen] = useState(false);
   const phone = usePhone();
+  const tapRevealRef = useRef(false);
   const [pointerOverControls, setPointerOverControls] = useState(false);
   const [lastActivityMs, setLastActivityMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -379,8 +392,15 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       ? stage.requestFullscreen.bind(stage)
       : (stage as WebkitStage).webkitRequestFullscreen?.bind(stage);
     // Unsupported (an older TV browser): the toggle simply does nothing.
-    if (request) void Promise.resolve(request()).catch(() => undefined);
-  }, [markActivity]);
+    if (request) {
+      void Promise.resolve(request())
+        .then(() => {
+          // A phone watching a film wants it landscape; best effort (no iOS).
+          if (phone) void lockLandscape();
+        })
+        .catch(() => undefined);
+    }
+  }, [markActivity, phone]);
 
   // --- video <-> state plumbing -----------------------------------------
 
@@ -1100,14 +1120,25 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           fullscreen ? ' player__stage--fullscreen' : ''
         }`}
         onPointerMove={markActivity}
-        onPointerDown={markActivity}
+        onPointerDown={(event) => {
+          // A tap on a hidden overlay only brings it back; it must not also
+          // play or pause (the click that follows reads this flag).
+          tapRevealRef.current = event.pointerType === 'touch' && !visible;
+          markActivity();
+        }}
       >
         <video
           ref={videoRef}
           className="player__video"
           playsInline
           preload="auto"
-          onClick={toggle}
+          onClick={() => {
+            if (tapRevealRef.current) {
+              tapRevealRef.current = false;
+              return;
+            }
+            toggle();
+          }}
           onDoubleClick={toggleFullscreen}
           onPlay={() => {
             setPlaying(true);

@@ -1114,3 +1114,23 @@ body::before {
   gap: 0 0.4rem;
   font-size: 0.68rem;
 }
+
+/* Phone mode: the themes' large headings and wide brand stay on the screen. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  [data-theme='videoclub'] .pagehead__title,
+  [data-theme='videoclub'] .detail__title,
+  [data-theme='biomech'] .pagehead__title,
+  [data-theme='biomech'] .detail__title {
+    font-size: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-theme='videoclub'] .topbar__brand {
+    font-size: 1.1rem;
+  }
+
+  [data-theme='videoclub'] .navbtn,
+  [data-theme='biomech'] .navbtn {
+    padding: 0.35rem 0.7rem;
+  }
+}

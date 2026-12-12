@@ -2424,3 +2424,257 @@ button {
 .libcard__upgrade .libcard__hint {
   text-align: left;
 }
+
+/* --- Phone mode ----------------------------------------------------------
+ * Narrow screens, and a touch phone on its side. The TV and PC layouts above
+ * are untouched: everything here lives under these two conditions, which
+ * must match PHONE_QUERY in lib/use-phone.ts. Phone work is usually mirrored
+ * to the TV, so the player is designed for one hand and a short stage.
+ */
+html {
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
+}
+
+/* A touch screen has its own keyboard. */
+@media (hover: none) and (pointer: coarse) {
+  .keypad {
+    display: none;
+  }
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .topbar,
+  .page {
+    padding-left: max(0.8rem, env(safe-area-inset-left));
+    padding-right: max(0.8rem, env(safe-area-inset-right));
+  }
+
+  .page {
+    padding-top: 0.5rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  /* Top bar: brand + scrolling nav on one row, user line below. */
+  .topbar {
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    height: auto;
+    padding-top: max(0.3rem, env(safe-area-inset-top));
+    padding-bottom: 0.3rem;
+  }
+
+  .topbar__brand {
+    font-size: 1.05rem;
+    letter-spacing: 0.16em;
+    padding: 0.2rem 0.3rem;
+  }
+
+  .topbar__nav {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 0.2rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .topbar__nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .navbtn {
+    flex: 1 0 auto;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.88rem;
+    text-align: center;
+  }
+
+  .topbar__user {
+    gap: 0.4rem;
+  }
+
+  .topbar__state {
+    display: none;
+  }
+
+  /* Smaller targets (still >= 40 px), smaller type. */
+  .btn {
+    min-height: 2.4rem;
+    padding: 0.35rem 0.9rem;
+    font-size: 0.88rem;
+  }
+
+  .btn--xl,
+  .libtoggle--wide {
+    min-height: 2.6rem;
+    padding: 0.4rem 1rem;
+    font-size: 0.95rem;
+  }
+
+  .pagehead__title {
+    font-size: 1.35rem;
+  }
+
+  .detail__title {
+    font-size: 1.5rem;
+  }
+
+  .detail__art {
+    flex-basis: auto;
+    width: 9rem;
+    max-width: 60%;
+  }
+
+  /* Filters and their panels never leave the screen. */
+  .filters {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .dropdown,
+  .picker {
+    min-width: 0;
+    flex: 1 1 8rem;
+  }
+
+  .dropdown__panel {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Poster grids: two columns. */
+  .grid,
+  .libgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .row__arrow {
+    display: none;
+  }
+
+  .row__track {
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .activity__row {
+    grid-template-columns: 1fr;
+  }
+
+  /* Dialogs become bottom sheets. */
+  .scrim {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .dialog,
+  .dialog--wide {
+    width: 100%;
+    max-height: 88dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  /* Login keypad, if a hardware pointer shows it on a narrow window. */
+  .keypad__row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .keypad__key {
+    min-width: 0;
+    flex: 1 1 calc(20% - 0.4rem);
+  }
+
+  /* --- Player ---------------------------------------------------------- */
+  .player__stage {
+    max-height: none;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    margin-left: -0.8rem;
+    margin-right: -0.8rem;
+    width: calc(100% + 1.6rem);
+  }
+
+  .player__stage:fullscreen,
+  .player__stage--fullscreen {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+  }
+
+  .player__topbar {
+    padding: 0.4rem 0.6rem;
+  }
+
+  .player__back {
+    min-height: 2.3rem;
+    padding: 0.2rem 0.8rem;
+    font-size: 0.85rem;
+  }
+
+  .player__controls {
+    padding: 0.8rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+  }
+
+  /* One compact row: icons only, no volume slider (hardware keys do it). */
+  .player__row {
+    flex-wrap: nowrap;
+    gap: 0.1rem;
+    justify-content: space-between;
+  }
+
+  .player__btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0.1rem;
+  }
+
+  .player__btn--play {
+    min-width: 2.8rem;
+    min-height: 2.8rem;
+  }
+
+  .player__icon {
+    width: 1.6rem;
+    height: 1.6rem;
+  }
+
+  .player__btn-label,
+  .player__ccvalue,
+  .player__volume .player__slider {
+    display: none;
+  }
+
+  .player__time {
+    font-size: 0.78rem;
+    margin: 0 auto 0 0.2rem;
+  }
+
+  /* CC and audio menus: a sheet over the stage's bottom edge. */
+  .player__ccmenu,
+  .player__audiomenu {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    min-width: 0;
+    max-width: 100%;
+    max-height: 60dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  }
+}
