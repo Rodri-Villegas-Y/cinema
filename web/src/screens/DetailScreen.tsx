@@ -178,8 +178,6 @@ function MovieDetail({
           disabled: watching,
           onSelect: onToggleWatched,
         };
-      case 'trailer':
-        return { id, label: '▶ Trailer', onSelect: () => setTrailerOpen(true) };
       case 'upgrade':
         return {
           id,
@@ -218,7 +216,6 @@ function MovieDetail({
   };
   const optionItems = detailOptionIds({
     playable: Boolean(playable),
-    hasTrailer: Boolean(trailerUrl),
     retryable,
   }).map(optionFor);
 
@@ -356,6 +353,15 @@ function MovieDetail({
               title="Search indexers and start the download"
             >
               {busy ? 'Requesting…' : 'Download'}
+            </button>
+          )}
+          {trailerUrl && (
+            <button
+              type="button"
+              className="btn btn--ghost btn--xl"
+              onClick={() => setTrailerOpen(true)}
+            >
+              ▶ Trailer
             </button>
           )}
           <OptionsMenu items={optionItems} />

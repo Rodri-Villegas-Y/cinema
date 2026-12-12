@@ -113,11 +113,14 @@ current behaviour; phone rules apply only under the phone breakpoints.
   release date/rating/language/genres/director stacked under the poster.
 - **L9 (S8-S10 done):** `.rmopt__body { min-width: 0 }` (the nowrap `.relname`
   already had the ellipsis, the flex child could not shrink). Detail actions:
-  Play/Download, library, add-to-list, `+ Options`, Back; the menu holds Mark
-  as watched, Trailer, Look for a better version / Choose another version
+  Play/Download, library, add-to-list, Trailer, `+ Options`, Back; the menu holds Mark
+  as watched, Look for a better version / Choose another version
   (playable) or Advanced download (not), Search subtitles again
   (`lib/detail-options.ts`, `components/OptionsMenu.tsx`). Phone: poster left,
   title + 2-col facts right via `.detail__info { display: contents }`; the
   options panel is a bottom sheet. Headless 360 and TV 1536 checked; release
   picker ellipsis only reasoned from CSS (no releases mock). The
   WatchedToggle component stays (MovieCard uses it).
+- **L10 (user correction, verbatim):** "vale el trailer tenia que quedar
+  afuera no en options". Trailer is a visible button again (only when TMDB
+  has one); `detailOptionIds` no longer knows about it.
