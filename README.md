@@ -230,7 +230,8 @@ mirrored to a TV whose own browser cannot play the video.
 - The player fills the width (landscape: the whole screen) with one row of
   icon controls; the CC and audio menus open as bottom sheets. A tap on the
   hidden controls only brings them back; fullscreen tries to lock landscape.
-- Subtitles keep the same proportion of the picture as on the TV
+- Subtitles drop the TV's 1.2rem floor (a 12 px floor instead), so they are
+  about half their old size on a phone, close to the TV proportion
   (`web/src/lib/subtitle-size.ts`).
 - The phone conditions live in `web/src/lib/use-phone.ts` and the phone
   blocks at the end of `web/src/styles.css`; keep them in step.

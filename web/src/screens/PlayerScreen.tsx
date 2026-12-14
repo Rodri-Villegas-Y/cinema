@@ -692,7 +692,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
    * id meet, so the library list is read once per item. A failed lookup keeps
    * the `/library` fallback and never touches playback.
    */
-  const [backHref, setBackHref] = useState('/library');
+  const [backHref, setBackHref] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   useEffect(() => {
     let alive = true;
@@ -703,7 +703,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         setTitle(playerTitle(items, itemId));
       },
       () => {
-        // Keep the fallback; the Back button still works.
+        // Stays `null`: Back still returns to the detail it came from, else Library.
       },
     );
     return () => {

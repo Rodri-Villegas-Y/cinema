@@ -338,3 +338,23 @@ describe('L12 navigation flows', () => {
     expect(parseRoute('/library?list=')).toEqual({ name: 'library' });
   });
 });
+
+describe('playerBackAction without a resolved movie (review R3-004)', () => {
+  it('goes back to the detail it was opened from while the item is unknown', () => {
+    const player = nextHistoryState({ cinemaDepth: 1 }, '/movie/603');
+    expect(playerBackAction(player, null)).toEqual({ kind: 'history' });
+    expect(playerBackAction(player, '/library')).toEqual({ kind: 'history' });
+  });
+
+  it('falls back to the library when it was not opened from a detail', () => {
+    const player = nextHistoryState({ cinemaDepth: 1 }, '/library?list=4');
+    expect(playerBackAction(player, null)).toEqual({
+      kind: 'replace',
+      to: '/library',
+    });
+    expect(playerBackAction(null, null)).toEqual({
+      kind: 'replace',
+      to: '/library',
+    });
+  });
+});

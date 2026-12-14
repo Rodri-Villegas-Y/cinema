@@ -154,3 +154,14 @@ current behaviour; phone rules apply only under the phone breakpoints.
   CINEMA sign; user chose Monoton. Bundled as woff2 (latin + latin-ext,
   SIL OFL, `web/src/assets/fonts/`), no CDN; `--font-title` + word-spacing;
   title sizes reduced (2.3rem / 2.6rem). Checked headless on PC and 360.
+- **L14 (native review follow-ups, branch fix/phone-review-followups):** user
+  "si dale, ya hice el push a main pero si encontraste algunos errores
+  arreglalos en una rama parte". Fixed R3-002/R2-001 (landscape `.player
+  .player__bar` hide now wins), R3-001/R2-002 (`overflow-x: clip` and
+  overscroll only under PHONE_QUERY), R3-003 (lists panel = bottom sheet on
+  phones), R3-004 (`playerBackAction` with unresolved detail goes back to
+  the movie it came from), R2-003/R2-004/R2-005/R2-006/R2-007/R2-008 (stale
+  comments, dead rules, test names, README wording, new test that every
+  600px phone block equals PHONE_QUERY). Not done: R3-005 DOM tests need a
+  jsdom devDependency (user decision). 394 tests, build ok; headless:
+  landscape bar hidden, lists sheet 0..360, PC 700px html visible/body hidden.

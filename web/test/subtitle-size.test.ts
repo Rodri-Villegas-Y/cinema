@@ -15,7 +15,7 @@ describe('cueFontSize', () => {
     expect(cueFontSize(2000, 20, false)).toBe(44);
   });
 
-  it('follows the picture proportion on a 360 px phone instead of the TV floor', () => {
+  it('uses the small phone floor, not the 1.2rem TV floor, on a 360 px phone', () => {
     // 305.6 px wide stage -> 171.9 px tall 16:9 picture: ~7.9 px by ratio.
     const size = cueFontSize(171.9, 16, true);
     expect(size).toBe(CUE_PHONE_MIN_PX);

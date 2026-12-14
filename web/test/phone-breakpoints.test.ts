@@ -24,3 +24,20 @@ describe('phone breakpoints (styles.css)', () => {
     expect(css).toContain(`@media ${PHONE_QUERY} {`);
   });
 });
+
+describe('every phone block uses PHONE_QUERY (review R2-008)', () => {
+  const themes = readFileSync(
+    new URL('../src/themes.css', import.meta.url),
+    'utf8',
+  );
+
+  it('styles.css and themes.css never drift from PHONE_QUERY', () => {
+    for (const source of [css, themes]) {
+      const preludes = [...source.matchAll(/@media([^{]*)\{/g)]
+        .map((m) => m[1].replace(/\s+/g, ' ').trim())
+        .filter((q) => q.includes('600px') && !q.includes('hover'));
+      expect(preludes.length).toBeGreaterThan(0);
+      for (const q of preludes) expect(q).toBe(PHONE_QUERY);
+    }
+  });
+});

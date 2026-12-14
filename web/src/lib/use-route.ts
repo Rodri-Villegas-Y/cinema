@@ -74,7 +74,7 @@ export function goBack(): void {
 }
 
 /** Player "Back" (L12): see `playerBackAction`. */
-export function goBackFromPlayer(detailHref: string): void {
+export function goBackFromPlayer(detailHref: string | null): void {
   const action = playerBackAction(window.history.state, detailHref);
   if (action.kind === 'history') window.history.back();
   else navigate(action.to, { replace: true });

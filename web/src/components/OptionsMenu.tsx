@@ -12,7 +12,7 @@ export interface OptionItem {
 
 /**
  * The "+ Options" menu of the movie detail: every secondary action in one
- * panel, so the action row stays at five buttons. Same in-page panel as the
+ * panel, so the action row stays short. Same in-page panel as the
  * lists and genre dropdowns (outside click and Escape close it); a phone
  * shows it as a bottom sheet (styles.css, phone block).
  */

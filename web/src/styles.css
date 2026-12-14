@@ -2429,18 +2429,21 @@ button {
 }
 
 /* --- Phone mode ----------------------------------------------------------
- * Narrow screens, and a touch phone on its side. The TV and PC layouts above
- * are untouched: everything here lives under these two conditions, which
- * must match PHONE_QUERY in lib/use-phone.ts. Phone work is usually mirrored
+ * Narrow screens, and a touch phone on its side. Phone rules live under these
+ * two conditions, which must match PHONE_QUERY in lib/use-phone.ts; the few
+ * global player/activity rules further down say so in their own comments. Phone work is usually mirrored
  * to the TV, so the player is designed for one hand and a short stage.
  */
-html {
-  overflow-x: clip;
-}
+/* No sideways page drift on a phone; a PC window keeps its old behaviour. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  html,
+  body {
+    overflow-x: clip;
+  }
 
-body {
-  overflow-x: clip;
-  overscroll-behavior-y: contain;
+  body {
+    overscroll-behavior-y: contain;
+  }
 }
 
 /* A phone has its own keyboard; an Android TV (coarse, but wide) does not. */
@@ -2532,12 +2535,6 @@ body {
     font-size: 1.5rem;
   }
 
-  .detail__art {
-    flex-basis: auto;
-    width: 9rem;
-    max-width: 60%;
-  }
-
   /* Filters and their panels never leave the screen. */
   .filters {
     flex-wrap: wrap;
@@ -2570,10 +2567,6 @@ body {
   .row__track {
     scroll-snap-type: x proximity;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .activity__row {
-    grid-template-columns: 1fr;
   }
 
   /* Dialogs become bottom sheets. */
@@ -2684,9 +2677,9 @@ body {
 }
 
 /* A phone on its side: the player takes the whole screen (the page chrome
-   would leave a sliver of picture). Back stays in the stage's top bar. */
+   would leave a sliver of picture). The stage shows its own Back here. */
 @media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
-  .player__bar {
+  .player .player__bar {
     display: none;
   }
 
@@ -2779,8 +2772,9 @@ body {
 }
 
 /* --- Player: Back above the stage, title inside ---------------------------
- * The themed Back button lives above the player; the stage's own Back only
- * appears when the stage covers the page (fullscreen, a phone on its side).
+ * Global (TV, PC and phone): the themed Back button lives above the player;
+ * the stage's own Back only appears on a phone on its side outside
+ * fullscreen, where the stage covers the page (see the landscape block).
  */
 .player__bar {
   display: flex;
@@ -2833,7 +2827,8 @@ body {
   }
 }
 
-/* The activity time now carries the day as well. */
+/* Global: the activity time now carries the day as well (the phone block
+   below stacks it over the message). */
 .activity__row {
   grid-template-columns: 11.5rem 1fr;
 }
@@ -2857,9 +2852,19 @@ body {
     min-width: 0;
   }
 
+  /* A bottom sheet, like "+ Options": never past the screen edge. */
   .detail__actions .listmenu .dropdown__panel {
-    width: max-content;
-    min-width: 12rem;
-    max-width: calc(100vw - 2rem);
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    max-height: 70dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
   }
 }
