@@ -233,10 +233,14 @@ export type PlayerBackAction =
  */
 export function playerBackAction(
   current: unknown,
-  detailHref: string,
+  /** The movie's detail; `null`/`/library` while unknown or unresolved. */
+  detailHref: string | null,
 ): PlayerBackAction {
   const from = (current as Partial<AppHistoryState> | null)?.cinemaFrom;
-  return depthOf(current) > 0 && from === detailHref
-    ? { kind: 'history' }
-    : { kind: 'replace', to: detailHref };
+  const fromDetail = typeof from === 'string' && /^\/movie\/\d+$/.test(from);
+  const known = detailHref !== null && detailHref !== '/library';
+  if (depthOf(current) > 0 && fromDetail && (!known || from === detailHref)) {
+    return { kind: 'history' };
+  }
+  return { kind: 'replace', to: detailHref ?? '/library' };
 }

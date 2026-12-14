@@ -35,7 +35,7 @@ describe('phone mode', () => {
     }
   });
 
-  it('PHONE_QUERY matches the breakpoint pair in styles.css', () => {
+  it('PHONE_QUERY is the documented breakpoint pair', () => {
     expect(PHONE_QUERY).toBe(
       '(max-width: 600px), (max-height: 500px) and (pointer: coarse)',
     );

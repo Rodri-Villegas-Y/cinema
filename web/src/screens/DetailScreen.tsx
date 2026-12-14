@@ -164,7 +164,7 @@ function MovieDetail({
   const upgrading = upgradeLabel(tracked?.upgrade);
   const upgradeBusy = upgrade.state === 'busy' || Boolean(tracked?.upgrade);
 
-  // Everything that is not Play/Download, library, lists or Back lives in the
+  // Everything that is not Play/Download, library, lists, Trailer or Back lives in the
   // "+ Options" menu; lib/detail-options.ts decides which entries exist.
   const watchedState = watchedToggle(watched, movie.title);
   const optionFor = (id: ReturnType<typeof detailOptionIds>[number]): OptionItem => {
