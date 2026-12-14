@@ -150,3 +150,7 @@ current behaviour; phone rules apply only under the phone breakpoints.
   fullscreen (phone landscape only); phone detail buttons share one height,
   lists dropdown sized to its label. Headless flow at 360: library -> list ->
   detail -> play -> back -> detail -> back = `/library?list=4`.
+- **L13 (user request):** Videoclub titles in neon-tube letters like the
+  CINEMA sign; user chose Monoton. Bundled as woff2 (latin + latin-ext,
+  SIL OFL, `web/src/assets/fonts/`), no CDN; `--font-title` + word-spacing;
+  title sizes reduced (2.3rem / 2.6rem). Checked headless on PC and 360.
