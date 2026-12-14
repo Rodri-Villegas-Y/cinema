@@ -32,7 +32,7 @@ export type Route =
   | { name: 'dashboard' }
   | { name: 'browse'; filters: BrowseFilters }
   | { name: 'detail'; tmdbId: number }
-  | { name: 'library' }
+  | { name: 'library'; listId?: number }
   | { name: 'settings' }
   | { name: 'player'; itemId: number };
 
@@ -122,7 +122,13 @@ export function parseRoute(location: string, search = ''): Route {
 
   if (path === '/') return { name: 'dashboard' };
   if (path === '/login') return { name: 'login' };
-  if (path === '/library') return { name: 'library' };
+  if (path === '/library') {
+    // L12: the open list lives in the URL so Back from a detail returns to it.
+    const listId = Number(query.get('list'));
+    return Number.isInteger(listId) && listId > 0
+      ? { name: 'library', listId }
+      : { name: 'library' };
+  }
   if (path === '/settings') return { name: 'settings' };
   if (path === '/browse') {
     return { name: 'browse', filters: readFilters(query) };
@@ -180,6 +186,8 @@ export function watchHref(itemId: number): string {
  */
 export interface AppHistoryState {
   cinemaDepth: number;
+  /** The app location this entry was pushed from (L12). */
+  cinemaFrom?: string;
 }
 
 function depthOf(state: unknown): number {
@@ -190,8 +198,13 @@ function depthOf(state: unknown): number {
 }
 
 /** The state to push on top of `current`. */
-export function nextHistoryState(current: unknown): AppHistoryState {
-  return { cinemaDepth: depthOf(current) + 1 };
+export function nextHistoryState(
+  current: unknown,
+  from?: string,
+): AppHistoryState {
+  const next: AppHistoryState = { cinemaDepth: depthOf(current) + 1 };
+  if (from !== undefined) next.cinemaFrom = from;
+  return next;
 }
 
 export type BackAction = { kind: 'history' } | { kind: 'navigate'; to: string };
@@ -201,4 +214,29 @@ export function backAction(current: unknown): BackAction {
   return depthOf(current) > 0
     ? { kind: 'history' }
     : { kind: 'navigate', to: browseHref({}) };
+}
+
+/** Library URL, with the open list when there is one (L12). */
+export function libraryHref(listId: number | null): string {
+  return listId === null ? '/library' : `/library?list=${listId}`;
+}
+
+export type PlayerBackAction =
+  | { kind: 'history' }
+  | { kind: 'replace'; to: string };
+
+/**
+ * The player's Back (L12). Opened from the movie's own detail: go back in
+ * history, so the detail's Back then returns to the list/library before it.
+ * Opened from anywhere else: replace the player entry with the detail, so
+ * the player is never left behind it in history (no movie <-> watch loop).
+ */
+export function playerBackAction(
+  current: unknown,
+  detailHref: string,
+): PlayerBackAction {
+  const from = (current as Partial<AppHistoryState> | null)?.cinemaFrom;
+  return depthOf(current) > 0 && from === detailHref
+    ? { kind: 'history' }
+    : { kind: 'replace', to: detailHref };
 }

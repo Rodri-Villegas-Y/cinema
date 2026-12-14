@@ -1,3 +1,27 @@
+/* Monoton (SIL OFL 1.1, assets/fonts/Monoton-OFL.txt): the Videoclub titles.
+   Bundled, never fetched: the TV and the LAN must not need the internet. */
+@font-face {
+  font-family: 'Monoton';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/monoton-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Monoton';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('./assets/fonts/monoton-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /*
  * Cinema — UI themes (T10, S1).
  *
@@ -364,8 +388,9 @@ body::before {
   --shadow: 0 14px 30px rgba(0, 0, 0, 0.6);
   --font-display: Impact, Haettenschweiler, 'Arial Narrow Bold', 'Segoe UI',
     sans-serif;
-  --font-title: 'Brush Script MT', 'Segoe Script', cursive;
-  --title-style: italic;
+  /* Neon-tube letters, like the CINEMA sign in the artwork (bundled, OFL). */
+  --font-title: 'Monoton', Impact, 'Arial Narrow Bold', sans-serif;
+  --title-style: normal;
   --title-color: #ff4f6d;
   --title-shadow:
     0 0 6px rgba(255, 60, 100, 0.9), 0 0 22px rgba(255, 40, 90, 0.6);
@@ -802,6 +827,8 @@ body::before {
   font-style: var(--title-style);
   font-weight: 400;
   letter-spacing: 0.02em;
+  /* Monoton's own space is a hairline: words would run together. */
+  word-spacing: 0.35em;
   text-shadow: var(--title-shadow);
 }
 
@@ -821,11 +848,12 @@ body::before {
 }
 
 [data-theme='videoclub'] .pagehead__title {
-  font-size: 2.875rem;
+  font-size: 2.3rem;
 }
 
 [data-theme='videoclub'] .detail__title {
-  font-size: 3.375rem;
+  font-size: 2.6rem;
+  line-height: 1.2;
 }
 
 [data-theme='videoclub'] .pagehead__sub,
@@ -1113,4 +1141,24 @@ body::before {
   flex-wrap: wrap;
   gap: 0 0.4rem;
   font-size: 0.68rem;
+}
+
+/* Phone mode: the themes' large headings and wide brand stay on the screen. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  [data-theme='videoclub'] .pagehead__title,
+  [data-theme='videoclub'] .detail__title,
+  [data-theme='biomech'] .pagehead__title,
+  [data-theme='biomech'] .detail__title {
+    font-size: 1.5rem;
+    overflow-wrap: anywhere;
+  }
+
+  [data-theme='videoclub'] .topbar__brand {
+    font-size: 1.1rem;
+  }
+
+  [data-theme='videoclub'] .navbtn,
+  [data-theme='biomech'] .navbtn {
+    padding: 0.35rem 0.7rem;
+  }
 }

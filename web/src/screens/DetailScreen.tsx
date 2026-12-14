@@ -22,7 +22,8 @@ import {
   originalTitleLine,
   trailerEmbedUrl,
 } from '../lib/movie-details';
-import { isWatched } from '../lib/watched';
+import { isWatched, watchedToggle } from '../lib/watched';
+import { detailOptionIds } from '../lib/detail-options';
 import { watchHref } from '../lib/routes';
 import { goBack, navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
@@ -31,6 +32,7 @@ import { ActivityLog } from '../components/ActivityLog';
 import { DownloadProgressBar } from '../components/DownloadProgress';
 import { LibraryToggle } from '../components/LibraryToggle';
 import { ListsMenu } from '../components/ListsMenu';
+import { OptionsMenu, type OptionItem } from '../components/OptionsMenu';
 import { MainCast } from '../components/MainCast';
 import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
@@ -38,7 +40,6 @@ import { ReleasePicker } from '../components/ReleasePicker';
 import { Synopsis } from '../components/Synopsis';
 import { TrailerDialog } from '../components/TrailerDialog';
 import { WatchedPill } from '../components/WatchedPill';
-import { WatchedToggle } from '../components/WatchedToggle';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
 
@@ -163,6 +164,61 @@ function MovieDetail({
   const upgrading = upgradeLabel(tracked?.upgrade);
   const upgradeBusy = upgrade.state === 'busy' || Boolean(tracked?.upgrade);
 
+  // Everything that is not Play/Download, library, lists or Back lives in the
+  // "+ Options" menu; lib/detail-options.ts decides which entries exist.
+  const watchedState = watchedToggle(watched, movie.title);
+  const optionFor = (id: ReturnType<typeof detailOptionIds>[number]): OptionItem => {
+    switch (id) {
+      case 'watched':
+        return {
+          id,
+          label: watchedState.label,
+          title: watchedState.ariaLabel,
+          pressed: watchedState.pressed,
+          disabled: watching,
+          onSelect: onToggleWatched,
+        };
+      case 'upgrade':
+        return {
+          id,
+          label: upgrading ? upgrading : 'Look for a better version',
+          title: 'Search indexers for a better release of this movie',
+          disabled: upgradeBusy,
+          onSelect: onUpgrade,
+        };
+      case 'choose':
+        return {
+          id,
+          label: 'Choose another version',
+          title:
+            'Pick another release and replace the current file with it (subtitles are kept)',
+          disabled: upgradeBusy,
+          onSelect: onChooseVersion,
+        };
+      case 'advanced':
+        return {
+          id,
+          label: 'Advanced download',
+          title:
+            'See the releases the indexers found and pick the one to download',
+          disabled: busy,
+          onSelect: onAdvancedDownload,
+        };
+      case 'subtitles':
+        return {
+          id,
+          label: retrying ? 'Searching…' : 'Search subtitles again',
+          title: 'Search OpenSubtitles again for these subtitles',
+          disabled: retrying,
+          onSelect: onRetrySubtitles,
+        };
+    }
+  };
+  const optionItems = detailOptionIds({
+    playable: Boolean(playable),
+    retryable,
+  }).map(optionFor);
+
   return (
     <article className="detail">
       <div className="detail__art">
@@ -278,12 +334,6 @@ function MovieDetail({
             onToggle={onToggleLibrary}
             busy={adding}
           />
-          <WatchedToggle
-            watched={watched}
-            title={movie.title}
-            onToggle={onToggleWatched}
-            busy={watching}
-          />
           {tracked && lists.length > 0 && (
             // S3: only a tracked movie can sit in a list, and only when the
             // user has created at least one (Settings owns creating them).
@@ -294,6 +344,17 @@ function MovieDetail({
               onToggle={onToggleList}
             />
           )}
+          {!playable && (
+            <button
+              type="button"
+              className="btn btn--xl btn--primary"
+              disabled={busy}
+              onClick={onDownload}
+              title="Search indexers and start the download"
+            >
+              {busy ? 'Requesting…' : 'Download'}
+            </button>
+          )}
           {trailerUrl && (
             <button
               type="button"
@@ -303,67 +364,7 @@ function MovieDetail({
               ▶ Trailer
             </button>
           )}
-          {playable ? (
-            // S8: "Download again" is gone. On a playable movie the useful
-            // action is finding a strictly better release and swapping the
-            // file, keeping what the user already watched working meanwhile.
-            // S1 (T2): the second action is the user's own choice — any
-            // release, a lower resolution included, replaces the file.
-            <>
-              <button
-                type="button"
-                className="btn btn--ghost btn--xl"
-                disabled={upgradeBusy}
-                onClick={onUpgrade}
-                title="Search indexers for a better release of this movie"
-              >
-                {upgrading ? upgrading : 'Look for a better version'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={upgradeBusy}
-                onClick={onChooseVersion}
-                title="Pick another release and replace the current file with it (subtitles are kept)"
-              >
-                Choose another version
-              </button>
-            </>
-          ) : (
-            // S1: the same download, but the user chooses the release. It is
-            // the answer to "the automatic 1080p has no original audio".
-            <>
-              <button
-                type="button"
-                className="btn btn--xl btn--primary"
-                disabled={busy}
-                onClick={onDownload}
-                title="Search indexers and start the download"
-              >
-                {busy ? 'Requesting…' : 'Download'}
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={busy}
-                onClick={onAdvancedDownload}
-                title="See the releases the indexers found and pick the one to download"
-              >
-                Advanced download
-              </button>
-            </>
-          )}
-          {retryable && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--xl"
-              disabled={retrying}
-              onClick={onRetrySubtitles}
-              title="Search OpenSubtitles again for these subtitles"
-            >
-              {retrying ? 'Searching…' : 'Search subtitles again'}
-            </button>
-          )}
+          <OptionsMenu items={optionItems} />
           <button type="button" className="btn btn--ghost" onClick={goBack}>
             ‹ Back
           </button>

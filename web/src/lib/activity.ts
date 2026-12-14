@@ -29,11 +29,14 @@ function pad(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-/** Local clock time of an event, `HH:MM:SS`. */
+/** Local day and clock time of an event, `YYYY-MM-DD - HH:MM:SS`. */
 export function formatEventTime(at: number): string {
   if (!Number.isFinite(at)) return '--:--:--';
   const date = new Date(at);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )}`;
+  return `${day} - ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(
     date.getSeconds(),
   )}`;
 }

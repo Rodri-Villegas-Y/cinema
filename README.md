@@ -219,6 +219,22 @@ so the TV picks it up on its next refresh.
   (`UI_THEMES` in `backend/src/settings.ts`) are the only places to touch; see
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#themes-s1-t10).
 
+### Phone mode
+
+Under 600 px wide (or a touch phone on its side) every screen switches to a
+phone layout; the TV and PC layouts are untouched. Handy when the phone is
+mirrored to a TV whose own browser cannot play the video.
+
+- Compact top bar with a scrolling nav, 2-column poster grids, dialogs as
+  bottom sheets, no sideways page drift, no on-screen keypad on touch devices.
+- The player fills the width (landscape: the whole screen) with one row of
+  icon controls; the CC and audio menus open as bottom sheets. A tap on the
+  hidden controls only brings them back; fullscreen tries to lock landscape.
+- Subtitles keep the same proportion of the picture as on the TV
+  (`web/src/lib/subtitle-size.ts`).
+- The phone conditions live in `web/src/lib/use-phone.ts` and the phone
+  blocks at the end of `web/src/styles.css`; keep them in step.
+
 ## How it works
 
 ```

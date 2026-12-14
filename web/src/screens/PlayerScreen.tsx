@@ -2,6 +2,7 @@ import Hls, { PlaylistLevelType } from 'hls.js';
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -31,7 +32,7 @@ import {
   controlsVisible,
 } from '../lib/controls-visibility';
 import { paintCues } from '../lib/cues';
-import { playerBackHref } from '../lib/library';
+import { playerBackHref, playerTitle } from '../lib/library';
 import {
   choosePlayerMode,
   deliveryShift,
@@ -62,7 +63,9 @@ import {
 } from '../lib/subtitles';
 import { createTimelineMap, shiftFromInitPts } from '../lib/timeline-map';
 import { activeCuesAt, cueSignature, parseVtt, type Cue } from '../lib/vtt';
-import { navigate } from '../lib/use-route';
+import { goBackFromPlayer } from '../lib/use-route';
+import { usePhone } from '../lib/use-phone';
+import { cueFontSize } from '../lib/subtitle-size';
 import { SubtitleMenu } from '../components/SubtitleMenu';
 import {
   audioStore,
@@ -116,6 +119,24 @@ function supportsNativeHls(): boolean {
   if (typeof document === 'undefined') return false;
   const probe = document.createElement('video');
   return probe.canPlayType('application/vnd.apple.mpegurl') !== '';
+}
+
+/** Best-effort landscape lock for fullscreen on a phone; never throws. */
+async function lockLandscape(): Promise<void> {
+  const orientation = screen.orientation as
+    | (ScreenOrientation & { lock?: (type: string) => Promise<void> })
+    | undefined;
+  try {
+    await orientation?.lock?.('landscape');
+  } catch {
+    // Not fullscreen-capable, or unsupported: the player just stays as is.
+  }
+}
+
+/** Computed 1rem in CSS px (20 on the TV, 16-17 on a phone). */
+function rootFontPx(): number {
+  if (typeof document === 'undefined') return 16;
+  return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 }
 
 /** Samsung/older WebKit expose prefixed fullscreen entry points. */
@@ -217,6 +238,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     readAudioPrefs(audioStore()),
   );
   const [fullscreen, setFullscreen] = useState(false);
+  const phone = usePhone();
+  const tapRevealRef = useRef(false);
   const [pointerOverControls, setPointerOverControls] = useState(false);
   const [lastActivityMs, setLastActivityMs] = useState(() => Date.now());
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -224,6 +247,9 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   // Geometry for the cue overlay: the stage box, the video's own pixel size
   // and the height of the control bar (T10d).
   const [stageSize, setStageSize] = useState<Size>({ width: 0, height: 0 });
+  // 1rem changes only at a breakpoint, i.e. when the stage is resized: no
+  // forced style read on every render.
+  const rootPx = useMemo(rootFontPx, [phone, stageSize.width]);
   const [videoSize, setVideoSize] = useState<Size>({ width: 0, height: 0 });
   const [controlsHeight, setControlsHeight] = useState(0);
 
@@ -370,8 +396,15 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       ? stage.requestFullscreen.bind(stage)
       : (stage as WebkitStage).webkitRequestFullscreen?.bind(stage);
     // Unsupported (an older TV browser): the toggle simply does nothing.
-    if (request) void Promise.resolve(request()).catch(() => undefined);
-  }, [markActivity]);
+    if (request) {
+      void Promise.resolve(request())
+        .then(() => {
+          // A phone watching a film wants it landscape; best effort (no iOS).
+          if (phone) void lockLandscape();
+        })
+        .catch(() => undefined);
+    }
+  }, [markActivity, phone]);
 
   // --- video <-> state plumbing -----------------------------------------
 
@@ -660,11 +693,14 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
    * the `/library` fallback and never touches playback.
    */
   const [backHref, setBackHref] = useState('/library');
+  const [title, setTitle] = useState('');
   useEffect(() => {
     let alive = true;
     api.libraryItems().then(
       ({ items }) => {
-        if (alive) setBackHref(playerBackHref(items, itemId));
+        if (!alive) return;
+        setBackHref(playerBackHref(items, itemId));
+        setTitle(playerTitle(items, itemId));
       },
       () => {
         // Keep the fallback; the Back button still works.
@@ -1072,18 +1108,22 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       controlsHeight,
     })}px`,
     maxWidth: `${subtitleMaxWidth(picture)}px`,
-    // Only the type scale stays in CSS, so it follows the root font size.
-    '--cue-picture-height': `${picture.height}px`,
+    // Phone mode drops the TV floor so the type keeps the picture proportion.
+    fontSize: `${cueFontSize(picture.height, rootPx, phone)}px`,
   } as CSSProperties;
 
   return (
     <div className="page player">
-      <header className="pagehead">
-        <h1 className="pagehead__title">Now playing</h1>
-        <p className="pagehead__sub">
-          Click the video to play or pause — move the pointer for the controls.
-        </p>
-      </header>
+      {/* Back sits above the player as a regular, themed button. */}
+      <div className="player__bar">
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={() => goBackFromPlayer(backHref)}
+        >
+          ‹ Back
+        </button>
+      </div>
 
       <div
         ref={stageRef}
@@ -1091,14 +1131,25 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           fullscreen ? ' player__stage--fullscreen' : ''
         }`}
         onPointerMove={markActivity}
-        onPointerDown={markActivity}
+        onPointerDown={(event) => {
+          // A tap on a hidden overlay only brings it back; it must not also
+          // play or pause (the click that follows reads this flag).
+          tapRevealRef.current = phone && event.pointerType === 'touch' && !visible;
+          markActivity();
+        }}
       >
         <video
           ref={videoRef}
           className="player__video"
           playsInline
           preload="auto"
-          onClick={toggle}
+          onClick={() => {
+            if (tapRevealRef.current) {
+              tapRevealRef.current = false;
+              return;
+            }
+            toggle();
+          }}
           onDoubleClick={toggleFullscreen}
           onPlay={() => {
             setPlaying(true);
@@ -1160,13 +1211,16 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           }`}
         >
           <div className="player__topbar">
+            {/* Only shown on a phone on its side, where the stage covers the
+                page; in fullscreen the exit button brings the Back above. */}
             <button
               type="button"
               className="player__back"
-              onClick={() => navigate(backHref)}
+              onClick={() => goBackFromPlayer(backHref)}
             >
               ‹ Back
             </button>
+            {title && <h1 className="player__title">{title}</h1>}
           </div>
 
           {canPlay && !playing && (

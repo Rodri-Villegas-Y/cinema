@@ -1397,7 +1397,7 @@ button {
 }
 
 .player__back {
-  display: inline-flex;
+  display: none;
   gap: 0.4rem;
   align-items: center;
   min-height: 2.9rem;
@@ -1816,9 +1816,9 @@ button {
  * Cue text. It is painted by our own overlay, never by the video element: a
  * native cue sits at the bottom of the *element*, which for a letterboxed film
  * is the black bar under the picture (T10d, user report L26). `bottom`,
- * `max-width` and `--cue-picture-height` are recomputed from the real picture
- * rectangle in lib/picture-rect.ts; only the type scale lives here, so it keeps
- * following the root font size (20 px on the TV). 4.6 % of the picture height
+ * `max-width` and `font-size` are recomputed from the real picture
+ * rectangle in lib/picture-rect.ts and lib/subtitle-size.ts (4.6 % of the
+ * picture height, with a TV floor that phone mode drops). 4.6 % of the picture height
  * is ~1.7rem for a 16:9 film at this viewport and stays smaller for a
  * letterboxed 2.4:1 one, which is the point.
  */
@@ -1832,11 +1832,8 @@ button {
   align-items: center;
   gap: 0.1em;
   width: max-content;
-  font-size: clamp(
-    1.2rem,
-    calc(var(--cue-picture-height, 400px) * 0.046),
-    2.2rem
-  );
+  /* Fallback only: PlayerScreen sets font-size inline (lib/subtitle-size.ts). */
+  font-size: 1.7rem;
   line-height: 1.25;
   text-align: center;
   color: #fff;
@@ -2211,6 +2208,9 @@ button {
   flex: 1;
   flex-direction: column;
   gap: 0.1rem;
+  /* Without this the nowrap release name sets the row's minimum width and
+     pushes it past the dialog instead of truncating with an ellipsis. */
+  min-width: 0;
 }
 
 .rmopt__label {
@@ -2426,4 +2426,440 @@ button {
 
 .libcard__upgrade .libcard__hint {
   text-align: left;
+}
+
+/* --- Phone mode ----------------------------------------------------------
+ * Narrow screens, and a touch phone on its side. The TV and PC layouts above
+ * are untouched: everything here lives under these two conditions, which
+ * must match PHONE_QUERY in lib/use-phone.ts. Phone work is usually mirrored
+ * to the TV, so the player is designed for one hand and a short stage.
+ */
+html {
+  overflow-x: clip;
+}
+
+body {
+  overflow-x: clip;
+  overscroll-behavior-y: contain;
+}
+
+/* A phone has its own keyboard; an Android TV (coarse, but wide) does not. */
+@media (hover: none) and (pointer: coarse) and (max-width: 600px),
+  (hover: none) and (pointer: coarse) and (max-height: 500px) {
+  .keypad {
+    display: none;
+  }
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  html {
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .topbar,
+  .page {
+    padding-left: max(0.8rem, env(safe-area-inset-left));
+    padding-right: max(0.8rem, env(safe-area-inset-right));
+  }
+
+  .page {
+    padding-top: 0.5rem;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  /* Top bar: brand + scrolling nav on one row, user line below. */
+  .topbar {
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    height: auto;
+    padding-top: max(0.3rem, env(safe-area-inset-top));
+    padding-bottom: 0.3rem;
+  }
+
+  .topbar__brand {
+    font-size: 1.05rem;
+    letter-spacing: 0.16em;
+    padding: 0.2rem 0.3rem;
+  }
+
+  .topbar__nav {
+    order: 3;
+    flex: 1 0 100%;
+    gap: 0.2rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .topbar__nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .navbtn {
+    flex: 1 0 auto;
+    padding: 0.35rem 0.7rem;
+    font-size: 0.88rem;
+    text-align: center;
+  }
+
+  .topbar__user {
+    gap: 0.4rem;
+  }
+
+  .topbar__state {
+    display: none;
+  }
+
+  /* Smaller targets (still >= 40 px), smaller type. */
+  .btn {
+    min-height: 2.4rem;
+    padding: 0.35rem 0.9rem;
+    font-size: 0.88rem;
+  }
+
+  .btn--xl,
+  .libtoggle--wide {
+    min-height: 2.6rem;
+    padding: 0.4rem 1rem;
+    font-size: 0.95rem;
+  }
+
+  .pagehead__title {
+    font-size: 1.35rem;
+  }
+
+  .detail__title {
+    font-size: 1.5rem;
+  }
+
+  .detail__art {
+    flex-basis: auto;
+    width: 9rem;
+    max-width: 60%;
+  }
+
+  /* Filters and their panels never leave the screen. */
+  .filters {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .dropdown,
+  .picker {
+    min-width: 0;
+    flex: 1 1 8rem;
+  }
+
+  .dropdown__panel {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* Poster grids: two columns. */
+  .grid,
+  .libgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .row__arrow {
+    display: none;
+  }
+
+  .row__track {
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .activity__row {
+    grid-template-columns: 1fr;
+  }
+
+  /* Dialogs become bottom sheets. */
+  .scrim {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .dialog,
+  .dialog--wide {
+    width: 100%;
+    max-height: 88dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+
+  /* Login keypad, if a hardware pointer shows it on a narrow window. */
+  .keypad__row {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .keypad__key {
+    min-width: 0;
+    flex: 1 1 calc(20% - 0.4rem);
+  }
+
+  /* --- Player ---------------------------------------------------------- */
+  .player__stage {
+    max-height: none;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    margin-left: -0.8rem;
+    margin-right: -0.8rem;
+    width: calc(100% + 1.6rem);
+  }
+
+  .player__stage:fullscreen,
+  .player__stage--fullscreen {
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+  }
+
+  .player__topbar {
+    padding: 0.4rem 0.6rem;
+  }
+
+  .player__back {
+    min-height: 2.3rem;
+    padding: 0.2rem 0.8rem;
+    font-size: 0.85rem;
+  }
+
+  .player__controls {
+    padding: 0.8rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+  }
+
+  /* One compact row: icons only, no volume slider (hardware keys do it). */
+  .player__row {
+    flex-wrap: nowrap;
+    gap: 0.1rem;
+    justify-content: space-between;
+  }
+
+  .player__btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    padding: 0.1rem;
+  }
+
+  .player__btn--play {
+    min-width: 2.8rem;
+    min-height: 2.8rem;
+  }
+
+  .player__icon {
+    width: 1.6rem;
+    height: 1.6rem;
+  }
+
+  .player__btn-label,
+  .player__ccvalue,
+  .player__volume .player__slider {
+    display: none;
+  }
+
+  .player__time {
+    font-size: 0.78rem;
+    margin: 0 auto 0 0.2rem;
+  }
+
+  /* CC and audio menus: a sheet over the stage's bottom edge. */
+  .player__ccmenu,
+  .player__audiomenu {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    min-width: 0;
+    max-width: 100%;
+    max-height: 60dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* A phone on its side: the player takes the whole screen (the page chrome
+   would leave a sliver of picture). Back stays in the stage's top bar. */
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  .player__bar {
+    display: none;
+  }
+
+  .player__stage {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    width: 100%;
+    height: 100dvh;
+    margin: 0;
+    aspect-ratio: auto;
+    border: 0;
+  }
+
+  .player__controls {
+    padding-left: max(0.6rem, env(safe-area-inset-left));
+    padding-right: max(0.6rem, env(safe-area-inset-right));
+  }
+}
+
+/* --- Phone: movie detail ---------------------------------------------------
+ * Poster on the left, title and facts on its right; synopsis, status and the
+ * action row keep the full width below. `.detail__info` is dissolved
+ * (display: contents) so its children can share the grid with the poster.
+ * The "+ Options" panel becomes a bottom sheet, like the dialogs.
+ */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .detail {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.4rem 0.8rem;
+  }
+
+  .detail__art {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    width: 100%;
+    max-width: none;
+    flex: none;
+  }
+
+  .detail__info {
+    display: contents;
+  }
+
+  .detail__info > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .detail__info > .detail__title {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  .detail__info > .detail__original {
+    grid-column: 2;
+    grid-row: 2;
+    margin: 0;
+  }
+
+  .detail__info > .facts {
+    grid-column: 2;
+    grid-row: 3;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.4rem 0.6rem;
+    margin: 0;
+    font-size: 0.85rem;
+  }
+
+  .optmenu {
+    flex: 0 0 auto;
+  }
+
+  .optmenu .dropdown__panel {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    width: 100%;
+    max-width: 100%;
+    max-height: 70dvh;
+    border-radius: 14px 14px 0 0;
+    padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* --- Player: Back above the stage, title inside ---------------------------
+ * The themed Back button lives above the player; the stage's own Back only
+ * appears when the stage covers the page (fullscreen, a phone on its side).
+ */
+.player__bar {
+  display: flex;
+  margin-bottom: 0.6rem;
+}
+
+.player__topbar {
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.player__title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .player__bar {
+    margin-bottom: 0.4rem;
+  }
+
+  .player__title {
+    font-size: 0.95rem;
+  }
+
+  /* The centre play button was as big as the TV's on a 200 px stage. */
+  .player__bigplay {
+    width: 3.4rem;
+    height: 3.4rem;
+  }
+
+  .player__bigplay .player__icon {
+    width: 1.8rem;
+    height: 1.8rem;
+    margin-left: 0.15rem;
+  }
+}
+
+@media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
+  /* Not in fullscreen (L12 #3): the exit button brings back the Back above. */
+  .player__stage:not(.player__stage--fullscreen):not(:fullscreen) .player__back {
+    display: inline-flex;
+  }
+}
+
+/* The activity time now carries the day as well. */
+.activity__row {
+  grid-template-columns: 11.5rem 1fr;
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .activity__row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Phone detail (L12 #4): every action button the same height, and the lists
+   dropdown only as wide as its label. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .detail__actions .btn {
+    min-height: 2.6rem;
+    font-size: 0.95rem;
+  }
+
+  .detail__actions .listmenu {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .detail__actions .listmenu .dropdown__panel {
+    width: max-content;
+    min-width: 12rem;
+    max-width: calc(100vw - 2rem);
+  }
 }
