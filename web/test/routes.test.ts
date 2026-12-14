@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   backAction,
+  libraryHref,
+  playerBackAction,
   browseHref,
   nextHistoryState,
   movieHref,
@@ -255,5 +257,53 @@ describe('in-app history (detail Back)', () => {
       to: '/browse',
     });
     expect(backAction('junk')).toEqual({ kind: 'navigate', to: '/browse' });
+  });
+});
+
+describe('library list in the URL (L12 #1)', () => {
+  it('parses ?list=<id> as the open list', () => {
+    expect(parseRoute('/library?list=4')).toEqual({ name: 'library', listId: 4 });
+  });
+
+  it('ignores a missing or invalid list id', () => {
+    expect(parseRoute('/library')).toEqual({ name: 'library' });
+    expect(parseRoute('/library?list=x')).toEqual({ name: 'library' });
+    expect(parseRoute('/library?list=-2')).toEqual({ name: 'library' });
+  });
+
+  it('builds the library href with and without a list', () => {
+    expect(libraryHref(null)).toBe('/library');
+    expect(libraryHref(4)).toBe('/library?list=4');
+    expect(parseRoute(libraryHref(7))).toEqual({ name: 'library', listId: 7 });
+  });
+});
+
+describe('history entries remember where they came from (L12 #2)', () => {
+  it('records the previous location when one is given', () => {
+    expect(nextHistoryState(null, '/movie/603')).toEqual({
+      cinemaDepth: 1,
+      cinemaFrom: '/movie/603',
+    });
+    expect(nextHistoryState({ cinemaDepth: 2, cinemaFrom: '/x' })).toEqual({
+      cinemaDepth: 3,
+    });
+  });
+});
+
+describe('playerBackAction (L12 #2)', () => {
+  it('goes back in history when the player was opened from that movie', () => {
+    expect(
+      playerBackAction({ cinemaDepth: 2, cinemaFrom: '/movie/603' }, '/movie/603'),
+    ).toEqual({ kind: 'history' });
+  });
+
+  it('replaces the player entry when it came from elsewhere', () => {
+    expect(
+      playerBackAction({ cinemaDepth: 2, cinemaFrom: '/library' }, '/movie/603'),
+    ).toEqual({ kind: 'replace', to: '/movie/603' });
+    expect(playerBackAction(null, '/movie/603')).toEqual({
+      kind: 'replace',
+      to: '/movie/603',
+    });
   });
 });

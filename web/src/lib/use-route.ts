@@ -4,6 +4,7 @@ import {
   NAVIGATE_EVENT,
   nextHistoryState,
   parseRoute,
+  playerBackAction,
   type Route,
 } from './routes';
 
@@ -56,7 +57,12 @@ export function navigate(
   // A replace keeps the entry's depth; a push stacks one more app entry.
   if (options.replace)
     window.history.replaceState(window.history.state, '', to);
-  else window.history.pushState(nextHistoryState(window.history.state), '', to);
+  else
+    window.history.pushState(
+      nextHistoryState(window.history.state, readLocation()),
+      '',
+      to,
+    );
   window.dispatchEvent(new Event(NAVIGATE_EVENT));
 }
 
@@ -65,4 +71,11 @@ export function goBack(): void {
   const action = backAction(window.history.state);
   if (action.kind === 'history') window.history.back();
   else navigate(action.to);
+}
+
+/** Player "Back" (L12): see `playerBackAction`. */
+export function goBackFromPlayer(detailHref: string): void {
+  const action = playerBackAction(window.history.state, detailHref);
+  if (action.kind === 'history') window.history.back();
+  else navigate(action.to, { replace: true });
 }

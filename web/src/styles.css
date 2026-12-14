@@ -2804,11 +2804,6 @@ body {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
 }
 
-.player__stage--fullscreen .player__back,
-.player__stage:fullscreen .player__back {
-  display: inline-flex;
-}
-
 @media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
   .player__bar {
     margin-bottom: 0.4rem;
@@ -2845,5 +2840,25 @@ body {
 @media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
   .activity__row {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Phone detail (L12 #4): every action button the same height, and the lists
+   dropdown only as wide as its label. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .detail__actions .btn {
+    min-height: 2.6rem;
+    font-size: 0.95rem;
+  }
+
+  .detail__actions .listmenu {
+    flex: 0 0 auto;
+    min-width: 0;
+  }
+
+  .detail__actions .listmenu .dropdown__panel {
+    width: max-content;
+    min-width: 12rem;
+    max-width: calc(100vw - 2rem);
   }
 }

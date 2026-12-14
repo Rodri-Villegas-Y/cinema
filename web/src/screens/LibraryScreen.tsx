@@ -4,6 +4,8 @@ import { watchedSet } from '../lib/watched';
 import { itemsOfList, unlistedItems } from '../lib/library';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
+import { libraryHref } from '../lib/routes';
+import { navigate, useRoute } from '../lib/use-route';
 import { LibraryCard } from '../components/LibraryCard';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 
@@ -50,7 +52,12 @@ export function LibraryScreen() {
   const userLists = listsState.status === 'ready' ? listsState.data : [];
   // S7 (L3): the open list is an internal filter of the same grid, not a
   // separate page; `null` is the unfiltered Library.
-  const [openListId, setOpenListId] = useState<number | null>(null);
+  // L12: kept in the URL (`?list=`), so a detail's Back returns to the list.
+  const route = useRoute();
+  const openListId =
+    route.name === 'library' && route.listId !== undefined ? route.listId : null;
+  const setOpenListId = (listId: number | null) =>
+    navigate(libraryHref(listId), { replace: true });
   const openList = userLists.find((list) => list.id === openListId) ?? null;
 
   const reload = () => setVersion((current) => current + 1);

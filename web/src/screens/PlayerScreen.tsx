@@ -63,7 +63,7 @@ import {
 } from '../lib/subtitles';
 import { createTimelineMap, shiftFromInitPts } from '../lib/timeline-map';
 import { activeCuesAt, cueSignature, parseVtt, type Cue } from '../lib/vtt';
-import { navigate } from '../lib/use-route';
+import { goBackFromPlayer } from '../lib/use-route';
 import { usePhone } from '../lib/use-phone';
 import { cueFontSize } from '../lib/subtitle-size';
 import { SubtitleMenu } from '../components/SubtitleMenu';
@@ -1119,7 +1119,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         <button
           type="button"
           className="btn btn--ghost"
-          onClick={() => navigate(backHref)}
+          onClick={() => goBackFromPlayer(backHref)}
         >
           ‹ Back
         </button>
@@ -1211,12 +1211,12 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           }`}
         >
           <div className="player__topbar">
-            {/* Only shown when the stage covers the page (fullscreen, a
-                phone on its side): the Back above is out of reach then. */}
+            {/* Only shown on a phone on its side, where the stage covers the
+                page; in fullscreen the exit button brings the Back above. */}
             <button
               type="button"
               className="player__back"
-              onClick={() => navigate(backHref)}
+              onClick={() => goBackFromPlayer(backHref)}
             >
               ‹ Back
             </button>

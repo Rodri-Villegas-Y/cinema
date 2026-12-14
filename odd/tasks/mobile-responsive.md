@@ -135,3 +135,18 @@ current behaviour; phone rules apply only under the phone breakpoints.
   stage top bar (`playerTitle`, lib/library.ts); phone big-play 3.4rem;
   activity time `YYYY-MM-DD - HH:MM:SS` (`formatEventTime`). Headless 360 and
   844x390 checked; big-play size reasoned from CSS only.
+- **L12 (user request, verbatim):** "1- si estoy en el detalle de una peli que
+  esta en una lista, el btn back retorna a library y no a la lista. 2- existe
+  un bucle en la siguiente situacion: en la vista /movie/{id} -> play ->
+  /watch/{id} -> back -> vuelve a movie/{id} perfecto y si en movie pongo back
+  denuevo -> vuelve a watch/{id} entonces si precio back siempre esta en ese
+  bucle , si de watch le doy back -> movie y de aca le doy back deberia ir a
+  la lista o library. 3- quitar el btn back del reproductor cuando esta
+  fullscreen [...] 4- btn back en movil es un poco mas pequenio y el dropdown
+  de lista en mobil es muy ancho reducir un poco." Done: open list in the URL
+  (`/library?list=<id>`, `libraryHref`); pushed history entries record
+  `cinemaFrom`; player Back = history back when opened from that detail, else
+  replace (`playerBackAction`, `goBackFromPlayer`); stage Back no longer in
+  fullscreen (phone landscape only); phone detail buttons share one height,
+  lists dropdown sized to its label. Headless flow at 360: library -> list ->
+  detail -> play -> back -> detail -> back = `/library?list=4`.
