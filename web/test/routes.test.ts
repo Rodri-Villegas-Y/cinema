@@ -307,3 +307,34 @@ describe('playerBackAction (L12 #2)', () => {
     });
   });
 });
+
+describe('L12 navigation flows', () => {
+  it('list -> detail -> player: both Backs go back in history', () => {
+    const detail = nextHistoryState({ cinemaDepth: 1 }, '/library?list=4');
+    const player = nextHistoryState(detail, '/movie/603');
+    expect(playerBackAction(player, '/movie/603')).toEqual({ kind: 'history' });
+    expect(backAction(detail)).toEqual({ kind: 'history' });
+  });
+
+  it('library Play: the player entry is replaced, so the detail Back goes back', () => {
+    const player = nextHistoryState(null, '/library');
+    expect(playerBackAction(player, '/movie/603')).toEqual({
+      kind: 'replace',
+      to: '/movie/603',
+    });
+    expect(backAction(player)).toEqual({ kind: 'history' });
+  });
+
+  it('deep-linked player: replace, then the detail Back opens Browse', () => {
+    expect(playerBackAction(null, '/movie/603')).toEqual({
+      kind: 'replace',
+      to: '/movie/603',
+    });
+    expect(backAction(null)).toEqual({ kind: 'navigate', to: '/browse' });
+  });
+
+  it('rejects a zero or empty list id', () => {
+    expect(parseRoute('/library?list=0')).toEqual({ name: 'library' });
+    expect(parseRoute('/library?list=')).toEqual({ name: 'library' });
+  });
+});

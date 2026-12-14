@@ -2827,7 +2827,8 @@ body {
 }
 
 @media (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
-  .player__back {
+  /* Not in fullscreen (L12 #3): the exit button brings back the Back above. */
+  .player__stage:not(.player__stage--fullscreen):not(:fullscreen) .player__back {
     display: inline-flex;
   }
 }
