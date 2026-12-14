@@ -358,3 +358,35 @@ describe('playerBackAction without a resolved movie (review R3-004)', () => {
     });
   });
 });
+
+describe('playerBackAction matrix (R3-004 follow-up)', () => {
+  const from = (f: string) => nextHistoryState({ cinemaDepth: 1 }, f);
+
+  it('replaces with the resolved detail when opened from another movie', () => {
+    expect(playerBackAction(from('/movie/1'), '/movie/2')).toEqual({
+      kind: 'replace',
+      to: '/movie/2',
+    });
+  });
+
+  it('replaces with the detail when opened from a list, resolved', () => {
+    expect(playerBackAction(from('/library?list=4'), '/movie/603')).toEqual({
+      kind: 'replace',
+      to: '/movie/603',
+    });
+  });
+
+  it('a deep link to an item that is gone goes to the library', () => {
+    expect(playerBackAction(null, '/library')).toEqual({
+      kind: 'replace',
+      to: '/library',
+    });
+  });
+
+  it('never loops: list -> detail -> watch -> Back (unresolved) -> detail Back leaves', () => {
+    const detail = from('/library?list=4');
+    const player = nextHistoryState(detail, '/movie/603');
+    expect(playerBackAction(player, null)).toEqual({ kind: 'history' });
+    expect(backAction(detail)).toEqual({ kind: 'history' });
+  });
+});
