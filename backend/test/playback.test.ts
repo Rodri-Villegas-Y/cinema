@@ -790,6 +790,12 @@ describe('chooseDelivery (T9d)', () => {
 });
 
 describe('POST /api/playback/:itemId/start delivery (T9d)', () => {
+  it('allows a diagnostic request to force HLS for an otherwise direct source', async () => {
+    upstream.playback = MP4_SOURCE;
+    const result = await startStream({ forceHls: true });
+    expect(result.status).toBe(200);
+    expect(JSON.parse(result.raw).delivery).toBe('hls');
+  });
   it('sends a browser-compatible MP4 to the original file with Range', async () => {
     upstream.playback = MP4_SOURCE;
 

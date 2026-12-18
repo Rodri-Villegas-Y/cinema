@@ -5,6 +5,8 @@ import {
   choosePlayerMode,
   deliveryShift,
   detectCapabilities,
+  fallbackResumePlaying,
+  shouldFallbackToHls,
 } from '../src/lib/playback';
 
 describe('detectCapabilities', () => {
@@ -111,5 +113,77 @@ describe('delivery shift', () => {
   it('never shifts cues for a direct stream (file time = media time)', () => {
     expect(deliveryShift('direct')).toBe(0);
     expect(deliveryShift('hls')).toBeNull();
+  });
+});
+
+describe('direct playback fallback', () => {
+  it('renegotiates once with HLS when direct playback is rejected', () => {
+    expect(
+      shouldFallbackToHls({ delivery: 'direct', fallbackUsed: false }),
+    ).toBe(true);
+  });
+
+  it('never loops: a rejection after the fallback stays a failure', () => {
+    expect(
+      shouldFallbackToHls({ delivery: 'direct', fallbackUsed: true }),
+    ).toBe(false);
+  });
+
+  it('does not fall back from HLS itself', () => {
+    expect(shouldFallbackToHls({ delivery: 'hls', fallbackUsed: false })).toBe(
+      false,
+    );
+    expect(shouldFallbackToHls({ delivery: 'hls', fallbackUsed: true })).toBe(
+      false,
+    );
+  });
+});
+
+describe('direct fallback autoplay', () => {
+  it('plays after an initial direct failure even if playback never started', () => {
+    expect(
+      fallbackResumePlaying({
+        priorPlaying: null,
+        pausedByUser: false,
+        ended: false,
+      }),
+    ).toBe(true);
+  });
+
+  it('keeps an intentional pause', () => {
+    expect(
+      fallbackResumePlaying({
+        priorPlaying: null,
+        pausedByUser: true,
+        ended: false,
+      }),
+    ).toBe(false);
+    expect(
+      fallbackResumePlaying({
+        priorPlaying: true,
+        pausedByUser: true,
+        ended: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('honors a paused state captured before an audio switch', () => {
+    expect(
+      fallbackResumePlaying({
+        priorPlaying: false,
+        pausedByUser: false,
+        ended: false,
+      }),
+    ).toBe(false);
+  });
+
+  it('does not autoplay an ended stream', () => {
+    expect(
+      fallbackResumePlaying({
+        priorPlaying: true,
+        pausedByUser: false,
+        ended: true,
+      }),
+    ).toBe(false);
   });
 });

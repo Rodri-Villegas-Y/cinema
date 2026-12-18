@@ -82,3 +82,36 @@ export function choosePlayerMode(options: {
 export function deliveryShift(delivery: PlaybackDelivery): number | null {
   return delivery === 'direct' ? 0 : null;
 }
+
+/**
+ * Whether a media-element rejection of the direct stream should renegotiate
+ * once over Jellyfin's HLS (T9d) instead of failing playback.
+ *
+ * Only a direct stream can fall back, and only once: a rejection after the
+ * fallback is a real failure, so the player can never loop between the two
+ * deliveries.
+ */
+export function shouldFallbackToHls(options: {
+  delivery: PlaybackDelivery;
+  fallbackUsed: boolean;
+}): boolean {
+  return options.delivery === 'direct' && !options.fallbackUsed;
+}
+
+/**
+ * Whether the HLS fallback should autoplay after a direct stream failure.
+ *
+ * A fresh direct load can be rejected before the element starts playing, so
+ * `video.paused` is not a reliable intent signal there: the player intended to
+ * autoplay unless the user paused it. A paused state captured before an audio
+ * switch still wins, and an ended stream never restarts by itself.
+ */
+export function fallbackResumePlaying(options: {
+  /** Play state captured before an explicit switch, or `null` on a fresh play. */
+  priorPlaying: boolean | null;
+  pausedByUser: boolean;
+  ended: boolean;
+}): boolean {
+  if (options.pausedByUser || options.ended) return false;
+  return options.priorPlaying ?? true;
+}

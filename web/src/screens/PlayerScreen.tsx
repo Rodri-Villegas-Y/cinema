@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { ApiError, api, type AudioTrack, type SubtitleTrack } from '../lib/api';
 import { LoadingNotice } from '../components/Status';
+import { debugDetails } from '../lib/player-debug';
 import {
   FullscreenExitIcon,
   FullscreenIcon,
@@ -37,6 +38,8 @@ import {
   choosePlayerMode,
   deliveryShift,
   detectBrowserCapabilities,
+  fallbackResumePlaying,
+  shouldFallbackToHls,
   type PlaybackCapabilities,
   type PlaybackDelivery,
   type PlayerMode,
@@ -221,6 +224,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const selectedAudioRef = useRef<number | null>(null);
   /** Position to restore after an audio switch, captured before the swap. */
   const resumeRef = useRef<{ time: number; playing: boolean } | null>(null);
+  /** User explicitly paused; a failed initial autoplay must not override it. */
+  const pausedByUserRef = useRef(false);
   /** One automatic fallback per choice: a stale index must not loop. */
   const audioRevertedRef = useRef(false);
 
@@ -228,6 +233,11 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     detectBrowserCapabilities,
   );
   const [status, setStatus] = useState<PlayerStatus>({ state: 'starting' });
+  const [debug, setDebug] = useState('Waiting for playback');
+  const debugEnabled = new URLSearchParams(window.location.search).get('debug') === '1';
+  /** Movie whose direct stream was rejected; one HLS fallback, never a loop. */
+  const [hlsFallbackFor, setHlsFallbackFor] = useState<number | null>(null);
+  const hlsFallback = hlsFallbackFor === itemId;
   const [playing, setPlaying] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -343,9 +353,11 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      pausedByUserRef.current = false;
       // An autoplay policy may refuse this; the big button is the fallback.
       void video.play().catch(() => undefined);
     } else {
+      pausedByUserRef.current = true;
       video.pause();
     }
     markActivity();
@@ -480,6 +492,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     // the swap and restored once the new source has metadata.
     const resume = resumeRef.current;
     resumeRef.current = null;
+    if (!resume) pausedByUserRef.current = false;
 
     // In-app navigation keeps the click's sticky activation, so this usually
     // starts right away; when the browser refuses, the big Play button is the
@@ -507,7 +520,10 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       if (resume.playing) autoplay();
     };
 
-    api.startPlayback(itemId, capabilities, requestedAudioIndex).then(
+    const forceHls =
+      hlsFallback ||
+      (debugEnabled && new URLSearchParams(window.location.search).get('hls') === '1');
+    api.startPlayback(itemId, capabilities, requestedAudioIndex, forceHls).then(
       (stream) => {
         if (!alive) return;
         // The negotiation always answers the whole track list, so the menu is
@@ -532,12 +548,40 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           nativeHls: supportsNativeHls(),
         });
         deliveryRef.current = stream.delivery;
+        setDebug(debugDetails('negotiated', mode, stream.delivery));
+        if (debugEnabled && mode === 'direct') {
+          // Request only one byte; never display the URL or response body.
+          void fetch(stream.streamUrl, { headers: { Range: 'bytes=0-0' } })
+            .then((response) => {
+              void response.body?.cancel();
+              if (alive) setDebug((previous) => `${previous}; probeHTTP=${response.status}`);
+            })
+            .catch(() => {
+              if (alive) setDebug((previous) => `${previous}; probeHTTP=network_error`);
+            });
+        }
 
         // Direct play (T9d): the original file, so `currentTime` is the file's
         // own time and subtitles need no shift at all. hls.js is not involved.
         if (mode === 'direct') {
           onMediaError = () => {
             if (!alive) return;
+            setDebug((previous) => `${debugDetails('media', mode, undefined, undefined, undefined, video.error?.code)}; ${previous}`);
+            if (shouldFallbackToHls({ delivery: stream.delivery, fallbackUsed: hlsFallback })) {
+              // The TV refused the original file: renegotiate once over HLS,
+              // keeping the moment (same mechanism as an audio switch, S2).
+              resumeRef.current = {
+                time: video.currentTime,
+                playing: fallbackResumePlaying({
+                  priorPlaying: resume ? resume.playing : null,
+                  pausedByUser: pausedByUserRef.current,
+                  ended: video.ended,
+                }),
+              };
+              setDebug((previous) => `${debugDetails('fallback', 'hls')}; ${previous}`);
+              setHlsFallbackFor(itemId);
+              return;
+            }
             setStatus({ state: 'error', message: PLAYBACK_FAILED });
           };
           video.addEventListener('error', onMediaError);
@@ -562,6 +606,10 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         }
 
         if (mode === 'native') {
+          onMediaError = () => {
+            if (alive) setDebug(debugDetails('media', mode, undefined, undefined, undefined, video.error?.code));
+          };
+          video.addEventListener('error', onMediaError);
           if (resume) {
             onLoadedMetadata = restorePosition;
             video.addEventListener('loadedmetadata', onLoadedMetadata, {
@@ -611,6 +659,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         });
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!alive || !data.fatal) return;
+          setDebug(debugDetails('hls', mode, data.type, data.details, data.response?.code, video.error?.code));
           setStatus({ state: 'error', message: PLAYBACK_FAILED });
         });
         hls.loadSource(stream.streamUrl);
@@ -641,6 +690,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           return;
         }
         setAudioSwitching(false);
+        setDebug(debugDetails('negotiation', mode, error instanceof ApiError ? error.code ?? undefined : undefined, undefined, error instanceof ApiError ? error.status : undefined));
         setStatus({ state: 'error', message: streamError(error) });
       },
     );
@@ -662,6 +712,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     paintSubtitleCues,
     requestedAudioIndex,
     chooseAudio,
+    hlsFallback,
   ]);
 
   // Re-evaluate the idle rule only while it can actually hide something.
@@ -1394,6 +1445,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         </div>
       </div>
 
+      {debugEnabled && <div className="notice" role="status">Playback debug:{debug.split('; ').map((line, index) => <div key={index}>{line}</div>)}</div>}
       {status.state === 'starting' && <LoadingNotice label="Loading stream…" />}
       {status.state === 'error' && (
         <p className="notice notice--error" role="alert">

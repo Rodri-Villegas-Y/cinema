@@ -707,6 +707,7 @@ export const api = {
     itemId: number,
     capabilities?: PlaybackCapabilities,
     audioStreamIndex?: number | null,
+    forceHls = false,
   ) =>
     request<PlaybackStream>(playbackStartPath(itemId), {
       method: 'POST',
@@ -714,8 +715,8 @@ export const api = {
       // stays exactly what it was before the selector existed.
       body: JSON.stringify(
         audioStreamIndex === undefined || audioStreamIndex === null
-          ? { capabilities: capabilities ?? {} }
-          : { capabilities: capabilities ?? {}, audioStreamIndex },
+          ? { capabilities: capabilities ?? {}, ...(forceHls ? { forceHls: true } : {}) }
+          : { capabilities: capabilities ?? {}, audioStreamIndex, ...(forceHls ? { forceHls: true } : {}) },
       ),
     }),
   // `no-store`: the stored offset must always be the server's current one

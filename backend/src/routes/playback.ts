@@ -37,6 +37,7 @@ const StartBody = z.object({
    * is `invalid_request` before Jellyfin is called.
    */
   audioStreamIndex: z.number().int().min(0).nullish(),
+  forceHls: z.boolean().optional(),
 });
 
 const ItemParams = z.object({ itemId: z.coerce.number().int().positive() });
@@ -97,6 +98,7 @@ export const playbackRoutes: FastifyPluginAsync<PlaybackRouteOptions> = async (
       itemId,
       body.capabilities ?? {},
       body.audioStreamIndex ?? undefined,
+      body.forceHls,
     );
   });
 

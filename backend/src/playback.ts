@@ -123,6 +123,7 @@ export interface Playback {
     itemId: number,
     capabilities?: PlaybackCapabilities,
     audioStreamIndex?: number,
+    forceHls?: boolean,
   ): Promise<PlaybackStream>;
   /** Forward one proxied request (playlist or segment) to Jellyfin. */
   proxy(itemId: number, rest: string, query: string): Promise<ProxiedStream>;
@@ -649,7 +650,7 @@ export function createPlayback(options: PlaybackOptions): Playback {
   }
 
   return {
-    async getStream(itemId, capabilities = {}, audioStreamIndex) {
+    async getStream(itemId, capabilities = {}, audioStreamIndex, forceHls = false) {
       // A new playback session always asks Jellyfin which item it is now: a
       // better version (T8) replaces the file, so Jellyfin drops the old item
       // and indexes a new one under a new id. Remembering the old id answered
@@ -684,7 +685,7 @@ export function createPlayback(options: PlaybackOptions): Playback {
       // Jellyfin's HLS (S2). Everything else keeps the T9d decision.
       const nonDefaultChoice =
         audioStreamIndex !== undefined && audioStreamIndex !== defaultIndex;
-      const delivery: Delivery = nonDefaultChoice
+      const delivery: Delivery = forceHls || nonDefaultChoice
         ? 'hls'
         : chooseDelivery(source, capabilities);
 
