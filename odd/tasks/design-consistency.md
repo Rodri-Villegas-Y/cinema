@@ -30,8 +30,8 @@ cleanup. Branch `feat/design-consistency`. Workers read this file until
 | T1 | S1 | Library card hover parity with Dashboard/Browse | done | f02d55d |
 | T2 | S2 | Dashboard carousel must not clip the hover lift/glow | done | f02d55d |
 | T3 | S3 | Library shelf nav buttons: same hide-at-edge logic as Dashboard, theme-appropriate arrows | done | f02d55d |
-| T4 | S4 | Design proposal artboard for detail statuses, release buttons and dropdowns (all themes) | done | eeae08b |
-| T5 | S5 | Remove Biomech theme; retheme default to blue/cyan/purple and restyle badges | done | f02d55d, eeae08b |
+| T4 | S4 | Design proposal artboard for detail statuses, release buttons and dropdowns (all themes) | done | f4564c4 |
+| T5 | S5 | Remove Biomech theme; retheme default to blue/cyan/purple and restyle badges | done | f02d55d, f4564c4 |
 
 ## Log
 
@@ -64,7 +64,7 @@ cleanup. Branch `feat/design-consistency`. Workers read this file until
   refused by admission (trigger not satisfied in this unit), so it was done
   inline. `data/cinema.db-wal` still holds a stored `ui_theme='biomech'`; the
   runtime resolves unknown ids to the default, so no migration is needed.
-- **L5** — Design side landed in `eeae08b`: `design/cinema-themes/` now has 8
+- **L5** — Design side landed in `f4564c4`: `design/cinema-themes/` now has 8
   artboards for two themes (`01-library-classic.html` replaces the Biomech
   board; 04 and 07 moved to Classic) and `08-detail-actions.html` is the S4
   proposal (Statuses / Release buttons / Menus, Classic↔Videoclub preview).
