@@ -58,6 +58,107 @@ export function vhsColorFor(listId: number): VhsColor {
 }
 
 /**
+ * True only when the shelf moves from one open list to a *different* one
+ * (L9): opening the first list, closing a collection, coming back from a
+ * movie or refreshing never counts as a list change.
+ */
+export function vhsListSwitch(
+  currentListId: number | null,
+  nextListId: number | null,
+): boolean {
+  return (
+    currentListId !== null &&
+    nextListId !== null &&
+    currentListId !== nextListId
+  );
+}
+
+/**
+ * The next 300 ms scanline run id for the shelf (L9). `0` means idle; a new
+ * positive run id is returned only on a real A→B switch, so rapid switches
+ * restart the animation (a fresh id) instead of stacking or dropping it, and
+ * every other transition (first open, close, return, refresh) clears it.
+ */
+export function vhsShelfGlitch(
+  currentRun: number,
+  currentListId: number | null,
+  nextListId: number | null,
+): number {
+  if (!vhsListSwitch(currentListId, nextListId)) return 0;
+  return (Number.isInteger(currentRun) && currentRun > 0 ? currentRun : 0) + 1;
+}
+
+/** True when the shelf holds more than the six cassettes that fit at 1240px. */
+export function needsShelfCarousel(listCount: number): boolean {
+  return listCount > VHS_SHELF_SIZE;
+}
+
+export interface ShelfArrows {
+  canPrev: boolean;
+  canNext: boolean;
+}
+
+function finiteOrZero(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+/** Which carousel arrows make sense at a given scroll offset (1px tolerance). */
+export function shelfArrows(
+  left: number,
+  viewport: number,
+  total: number,
+): ShelfArrows {
+  const safeLeft = finiteOrZero(left);
+  const safeViewport = finiteOrZero(viewport);
+  const safeTotal = finiteOrZero(total);
+  return {
+    canPrev: safeLeft > 1,
+    canNext: safeLeft + safeViewport < safeTotal - 1,
+  };
+}
+
+/** The scroll offset one arrow press targets: one window, clamped to the ends. */
+export function shelfScrollTarget(
+  left: number,
+  viewport: number,
+  total: number,
+  direction: -1 | 1,
+): number {
+  const safeLeft = finiteOrZero(left);
+  const safeViewport = finiteOrZero(viewport);
+  const safeTotal = finiteOrZero(total);
+  const maxScroll = Math.max(0, safeTotal - safeViewport);
+  const target = safeLeft + direction * safeViewport;
+  return Math.min(maxScroll, Math.max(0, target));
+}
+
+/**
+ * The horizontal scroll offset that shows the selected cassette (L8: coming
+ * back from a movie must show it even when it sits past the first page).
+ * Only the shelf's own `scrollLeft` changes — the document never scrolls.
+ */
+export function shelfRevealTarget(
+  itemLeft: number,
+  itemWidth: number,
+  scrollLeft: number,
+  viewport: number,
+  total: number,
+): number {
+  const left = finiteOrZero(itemLeft);
+  const width = finiteOrZero(itemWidth);
+  const current = finiteOrZero(scrollLeft);
+  const view = finiteOrZero(viewport);
+  const sum = finiteOrZero(total);
+  const maxScroll = Math.max(0, sum - view);
+  const clamp = (value: number) => Math.min(maxScroll, Math.max(0, value));
+  // Wider than the window: its left edge is the best that fits.
+  if (width >= view) return clamp(left);
+  if (left < current) return clamp(left);
+  if (left + width > current + view) return clamp(left + width - view);
+  return current;
+}
+
+/**
  * Mouse hover preview state of one cassette (L8). The preview is a desktop
  * mouse affordance only: touch/pen never get a sticky hover, and a cassette
  * deselected under the pointer stays still until the pointer leaves.

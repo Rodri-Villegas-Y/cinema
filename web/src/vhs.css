@@ -1,5 +1,52 @@
 /* VHS cassette shell (movie-lists, L7/L8). */
 
+/* --- cassette shelf ----------------------------------------------------- */
+
+.vhs-shelf {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.vhs-shelf__track {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 0.7rem;
+  min-width: 0;
+  padding: 0.9rem 0.3rem 0.85rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 0.3rem;
+  scrollbar-color: var(--panel-line, var(--line)) transparent;
+  scrollbar-width: none;
+}
+
+.vhs-shelf__track:focus-visible {
+  border-radius: 8px;
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.vhs-shelf__arrow {
+  z-index: 1;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.vhs-shelf__arrow:disabled {
+  opacity: 0.3;
+}
+
 /* --- one cassette ------------------------------------------------------- */
 
 /* Six cassettes plus their five 0.7rem gaps fill the 1240px shelf. */
@@ -388,6 +435,58 @@
   line-height: 1;
   text-shadow: 0 0 8px rgba(255, 43, 69, 0.85);
   z-index: 2;
+}
+
+/*
+ * L9: the 300 ms VHS scanlines overlay, only over the shelf and only on a
+ * real A→B list change. Non-interactive and subtle: the movie grid below is
+ * never animated or remounted. The component renders it keyed by run id so
+ * rapid switches restart the animation.
+ */
+.vhs-shelf__scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16) 0 1px,
+      rgba(0, 0, 0, 0.22) 1px 3px
+    ),
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.1) 0 8%,
+      transparent 20% 78%,
+      rgba(255, 255, 255, 0.08) 90% 100%
+    );
+  animation: vhs-scanlines 300ms steps(4, end) 1;
+}
+
+@keyframes vhs-scanlines {
+  0% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  15% {
+    opacity: 0.5;
+  }
+  35% {
+    opacity: 0.22;
+    transform: translateY(1px);
+  }
+  55% {
+    opacity: 0.42;
+    transform: translateY(-1px);
+  }
+  80% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0);
+  }
 }
 
 @keyframes vhs-reel-spin {

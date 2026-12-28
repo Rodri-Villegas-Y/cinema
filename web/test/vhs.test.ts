@@ -4,6 +4,12 @@ import {
   VHS_COLORS,
   VHS_DRAG_MIME,
   VHS_HOVER_IDLE,
+  needsShelfCarousel,
+  shelfArrows,
+  shelfRevealTarget,
+  shelfScrollTarget,
+  vhsListSwitch,
+  vhsShelfGlitch,
   VHS_INTERFERENCE_MS,
   VHS_LIST_NAME_MAX,
   VHS_SHELF_SIZE,
@@ -82,6 +88,91 @@ describe('defaultVhsColor and vhsColorFor', () => {
       VHS_COLORS.find((color) => color.id === defaultVhsColor(3)),
     );
     expect(vhsColorFor(0).id).toBe(VHS_COLORS[0].id);
+  });
+});
+
+describe('shelf carousel', () => {
+  it('only needs a carousel beyond six lists', () => {
+    for (let count = 0; count <= VHS_SHELF_SIZE; count += 1) {
+      expect(needsShelfCarousel(count)).toBe(false);
+    }
+    expect(needsShelfCarousel(VHS_SHELF_SIZE + 1)).toBe(true);
+  });
+
+  it('reports which arrows are usable at a scroll offset', () => {
+    expect(shelfArrows(0, 1000, 1500)).toEqual({
+      canPrev: false,
+      canNext: true,
+    });
+    expect(shelfArrows(500, 1000, 1500)).toEqual({
+      canPrev: true,
+      canNext: false,
+    });
+    expect(shelfArrows(0, 1000, 600)).toEqual({
+      canPrev: false,
+      canNext: false,
+    });
+    expect(shelfArrows(Number.NaN, 1000, 1500)).toEqual({
+      canPrev: false,
+      canNext: true,
+    });
+  });
+
+  it('scrolls one window per arrow and clamps at both ends', () => {
+    expect(shelfScrollTarget(0, 1000, 1500, 1)).toBe(500);
+    expect(shelfScrollTarget(500, 1000, 1500, -1)).toBe(0);
+    expect(shelfScrollTarget(0, 1000, 2500, 1)).toBe(1000);
+    expect(shelfScrollTarget(1000, 1000, 2500, 1)).toBe(1500);
+    expect(shelfScrollTarget(1500, 1000, 2500, 1)).toBe(1500);
+    expect(shelfScrollTarget(0, 1000, 600, 1)).toBe(0);
+  });
+
+  it('reveals the selected cassette horizontally with the smallest scroll', () => {
+    // Already inside the visible window: leave the strip untouched.
+    expect(shelfRevealTarget(300, 180, 0, 1000, 2400)).toBe(0);
+    // Past the right edge: scroll just enough to show it whole.
+    expect(shelfRevealTarget(1900, 180, 0, 1000, 2400)).toBe(1080);
+    // Before the left edge: scroll back to it.
+    expect(shelfRevealTarget(100, 180, 1200, 1000, 2400)).toBe(100);
+    // Never past the scrollable range.
+    expect(shelfRevealTarget(2200, 200, 0, 1000, 2400)).toBe(1400);
+    expect(shelfRevealTarget(0, 180, 0, 1000, 600)).toBe(0);
+    // A cassette wider than the window aligns to its left edge.
+    expect(shelfRevealTarget(2400, 1200, 0, 1000, 4000)).toBe(2400);
+    // Negative/garbage measurements never scroll backwards.
+    expect(shelfRevealTarget(-50, 180, 0, 1000, 2400)).toBe(0);
+    expect(shelfRevealTarget(Number.NaN, 180, 0, 1000, 2400)).toBe(0);
+  });
+});
+
+describe('vhsListSwitch and vhsShelfGlitch', () => {
+  it('only treats a move between two different open lists as a switch', () => {
+    expect(vhsListSwitch(1, 2)).toBe(true);
+    expect(vhsListSwitch(2, 1)).toBe(true);
+    // First open, close, same list and no list at all are never a switch.
+    expect(vhsListSwitch(null, 1)).toBe(false);
+    expect(vhsListSwitch(1, null)).toBe(false);
+    expect(vhsListSwitch(null, null)).toBe(false);
+    expect(vhsListSwitch(1, 1)).toBe(false);
+  });
+
+  it('opens the first list without any glitch run', () => {
+    expect(vhsShelfGlitch(0, null, 1)).toBe(0);
+    // Returning from a movie starts from an idle shelf too.
+    expect(vhsShelfGlitch(0, null, 4)).toBe(0);
+  });
+
+  it('starts one 300 ms run when moving from list A to list B', () => {
+    expect(vhsShelfGlitch(0, 1, 2)).toBe(1);
+  });
+
+  it('restarts a new run for rapid list changes', () => {
+    expect(vhsShelfGlitch(1, 2, 3)).toBe(2);
+    expect(vhsShelfGlitch(2, 3, 1)).toBe(3);
+  });
+
+  it('clears the run when the collection is closed', () => {
+    expect(vhsShelfGlitch(1, 2, null)).toBe(0);
   });
 });
 
