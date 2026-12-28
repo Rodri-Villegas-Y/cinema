@@ -366,7 +366,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
     ]);
 
     fresh
@@ -1694,6 +1694,40 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
     expect(items(listed)[0].progress).toBeNull();
   });
 
+  it('keeps the saved progress in every unfinished state, never once ready', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      partialInfoHash: 'aaa111',
+      partialTitle: 'Release A',
+      partialFraction: 0.99,
+      partialDownloadedBytes: 99,
+      partialTotalBytes: 100,
+    });
+    for (const mediaState of [
+      'searching',
+      'downloading',
+      'stalled',
+      'failed',
+      'rejected',
+      'no-torrent-found',
+    ] as const) {
+      library.update(item.id, { mediaState });
+      const listed = await authedGet('/api/library/items');
+      expect(items(listed)[0].progress, mediaState).toEqual({
+        fraction: 0.99,
+        downloadedBytes: 99,
+        totalBytes: 100,
+        etaSeconds: null,
+        savedFrom: 'Release A',
+      });
+    }
+    for (const mediaState of ['importing', 'ready'] as const) {
+      library.update(item.id, { mediaState });
+      const listed = await authedGet('/api/library/items');
+      expect(items(listed)[0].progress, mediaState).toBeNull();
+    }
+  });
+
   it('sends upgrade: null for an item that is not upgrading', async () => {
     readyItemWithTracks();
 
@@ -1959,7 +1993,13 @@ describe('POST /api/library/request with a chosen release (S1)', () => {
 
     const stored = library.get(body.item.id);
     expect(stored?.selectedMagnetUrl).toBe(KOREAN_720.magnetUrl);
+    // The download run must not swap it for another release.
+    expect(stored?.selectedManual).toBe(true);
     expect(downloadsStarted).toEqual([body.item.id]);
+
+    // A plain Download afterwards is an automatic pick again.
+    await authedPost('/api/library/request', { tmdbId: 603 });
+    expect(library.get(body.item.id)?.selectedManual).toBe(false);
   });
 
   it('resolves the magnet itself and ignores one sent by the client', async () => {
@@ -2178,6 +2218,7 @@ describe('POST /api/library/:itemId/upgrade with a chosen release (S1, T2)', () 
       upgradeTitle: KOREAN_720.title,
       upgradeInfoHash: 'fff666',
       upgradeQuality: '720p WEB-DL H.264',
+      upgradeManual: true,
     });
     // The magnet was resolved server-side from the id the client sent.
     expect(stored.upgradeMagnetUrl).toBe(KOREAN_720.magnetUrl);

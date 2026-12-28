@@ -1272,6 +1272,13 @@ button {
   transition: width 0.3s ease;
 }
 
+.prog__saved {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 .prog__meta {
   display: flex;
   gap: 0.6rem;

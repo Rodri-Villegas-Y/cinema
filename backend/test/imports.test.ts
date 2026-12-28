@@ -153,6 +153,44 @@ describe('importDownload', () => {
     expect(warnings).toEqual([]);
   });
 
+  it('imports a single-file torrent whose path is the video itself', async () => {
+    // qBittorrent's content_path is the file, not a folder, for these.
+    const file = writeFile(
+      path.join(tmp, 'torrents'),
+      'Hope 1080.mkv',
+      Buffer.alloc(4096, 7),
+    );
+    const item = importingItem(file);
+
+    await imports.importDownload(item.id);
+
+    expect(errors).toEqual([]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      filePath: expectedPath(),
+      error: null,
+    });
+    expect(fs.readFileSync(expectedPath())).toEqual(Buffer.alloc(4096, 7));
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it('fails a single-file download that is not a video', async () => {
+    const file = writeFile(
+      path.join(tmp, 'torrents'),
+      'Hope.txt',
+      Buffer.from('not a video'),
+    );
+    const item = importingItem(file);
+
+    await imports.importDownload(item.id);
+
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'failed',
+      error: 'no-video',
+    });
+    expect(fs.existsSync(expectedPath())).toBe(false);
+  });
+
   it('fails with no-video when the download holds no video file', async () => {
     const dir = path.join(tmp, 'torrents', 'Hope.2026.1080p');
     writeFile(dir, 'info.txt', Buffer.from('not a video'));

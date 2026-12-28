@@ -173,3 +173,29 @@ before starting a task. Builds on `odd/tasks/cinema-themes-ux.md` (T8 upgrade).
   switch on a real multi-audio file, the picker/selector in the browser with
   a session, and the TV. Limitation: release names rarely state audio
   languages, so the picker shows language tags only when the name has them.
+- **L9** — User (verbatim excerpts): "creo q esta mal cambiar de inmediato al
+  default en especial cuando el default ya tiene error de import_failed [...]
+  talvez cuando se utiliza advanced download que no haga esta logita de cambiar
+  de realese ya que es una opcion manual, en el download normal si no hay
+  problema que lo haga." Findings: (a) `import_failed` was a bug: for a
+  single-file torrent qBittorrent's `content_path` is the video itself and
+  `listFiles` scanned it as a folder (`ENOTDIR`, seen live on three movies);
+  (b) "No peers answered in 180 s" means no file list arrived in that window,
+  not that the swarm is dead; (c) choosing a release while an automatic run was
+  still waiting was ignored and then overwritten by that run. Decisions: a
+  chosen release (migration v16, `selected_manual`) waits without limit, across
+  restarts, and replaces a live run; a chosen upgrade (`upgrade_manual`) does
+  not fall back but keeps the timeouts, because it would block later upgrades.
+  Known limit: once a chosen release is `downloading`, re-requesting is still a
+  no-op (invariant), so switching means removing the movie first.
+- **L10** — User (verbatim): "lo ideal seria que la barra de proceso siempre
+  este visible, si despues se cae los peers y no hay conexion lo que sea la
+  barra de proceso no se pierde se muestra siempre entones el usuario sabe q
+  esta descargando la peli". Live finding (*Blood-C: The Last Dark*): ~99 % was
+  on disk since Dec 23; every hourly retry re-hashed it (`checkingDL`, logged
+  as 25/50/75 % "download"), then the first `stalledDL` poll dropped the
+  torrent before any peer could connect. Decisions: checking is never progress
+  (it also reaches 100 % on an incomplete file, which would have imported it);
+  `stalledDL` gets the stall timeout since the last data (deliberate change of
+  7 tests); migration v17 stores the most complete partial download so the bar
+  survives stalls, failures, restarts and the search for another release.

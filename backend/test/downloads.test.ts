@@ -498,6 +498,8 @@ describe('pollDownloads', () => {
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0 });
 
     await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
 
     // A stalled torrent that never delivered bytes is junk: remove it (and
     // its empty files) instead of leaving it stopped in the session.
@@ -513,6 +515,8 @@ describe('pollDownloads', () => {
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0.3 });
 
     await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
 
     expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: false }]);
     expect(library.get(item.id)?.mediaState).toBe('stalled');
@@ -526,6 +530,8 @@ describe('pollDownloads', () => {
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0 });
     torrent.setFiles('bbb', [MOVIE_FILE]);
 
+    await downloads.pollDownloads();
+    clock += 600_000;
     await downloads.pollDownloads();
 
     expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
@@ -662,6 +668,8 @@ describe('download progress snapshot (S2)', () => {
     const item = searchingItem({ mediaState: 'downloading' });
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0.3 });
 
+    await downloads.pollDownloads();
+    clock += 600_000;
     await downloads.pollDownloads();
 
     expect(downloads.progressFor(item.id)).toBeNull();
@@ -996,6 +1004,8 @@ describe('item events (T17)', () => {
     torrent.setInfos('aaa', { state: 'stalledDL', progress: 0 });
 
     await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
 
     expect(lines(item.id)).toContainEqual([
       'download',
@@ -1171,6 +1181,8 @@ describe('pollUpgrades (S8)', () => {
     torrent.setFiles('ccc', [MOVIE_FILE]);
 
     await downloads.pollUpgrades();
+    clock += 600_000;
+    await downloads.pollUpgrades();
 
     expect(torrent.added.map((entry) => entry.infoHash)).toEqual(['ccc']);
     const stored = library.get(item.id) as LibraryItem;
@@ -1183,6 +1195,8 @@ describe('pollUpgrades (S8)', () => {
     const item = upgradingItem({ upgradeState: 'downloading' });
     torrent.setInfos('bbb', { state: 'stalledDL', progress: 0 });
 
+    await downloads.pollUpgrades();
+    clock += 600_000;
     await downloads.pollUpgrades();
 
     const stored = library.get(item.id) as LibraryItem;
@@ -1375,4 +1389,386 @@ describe('automatic start (stalled auto-retry S5, S6)', () => {
     expect(messages.some((m) => m.startsWith('Torrent added'))).toBe(false);
     expect(library.get(item.id)?.mediaState).toBe('downloading');
   });
+});
+
+describe('a release the user chose (advanced download)', () => {
+  const other = (hash = 'bbb') =>
+    candidate('The.Matrix.1999.1080p.BluRay.H.264-OTHER', hash);
+  const messages = (id: number) => itemEvents.list(id).map((e) => e.message);
+
+  /** Let a run that is parked on a gated sleep advance. */
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  /** Rebuild the service so every metadata wait parks until `tick()`. */
+  function gated(): { tick(): Promise<void> } {
+    let parked: (() => void)[] = [];
+    downloads = createDownloads({
+      events: itemEvents,
+      library,
+      indexer,
+      torrent,
+      savePath: SAVE_PATH,
+      downloadDir: SAVE_PATH,
+      metadataTimeoutMs: 2000,
+      metadataPollMs: 500,
+      now: () => clock,
+      sleep: (ms) =>
+        new Promise<void>((resolve) => {
+          parked.push(() => {
+            clock += ms;
+            resolve();
+          });
+        }),
+      onError: (error) => reported.push(error),
+    });
+    return {
+      async tick() {
+        const wake = parked;
+        parked = [];
+        for (const resolve of wake) resolve();
+        await flush();
+      },
+    };
+  }
+
+  it('keeps waiting for its peers past the metadata timeout', async () => {
+    const item = searchingItem({ selectedManual: true });
+    indexer.results = [other()];
+    torrent.setFiles('aaa', ...Array.from({ length: 20 }, () => []), [
+      MOVIE_FILE,
+    ]);
+
+    await downloads.startDownload(item.id);
+
+    expect(clock).toBe(10_000);
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['aaa']);
+    expect(torrent.deleted).toEqual([]);
+    expect(indexer.queries).toEqual([]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'downloading',
+      selectedInfoHash: 'aaa',
+      selectedManual: true,
+    });
+    expect(messages(item.id)).toEqual([
+      'Torrent added (chosen release)',
+      'Waiting for metadata',
+      'No peers answered in 2 s, still waiting for the chosen release',
+      'Metadata received: 1 files',
+      'Download started',
+    ]);
+  });
+
+  it('keeps a stalled torrent instead of switching release', async () => {
+    const item = searchingItem({
+      mediaState: 'downloading',
+      selectedManual: true,
+    });
+    indexer.results = [other()];
+    torrent.setInfos('aaa', { state: 'stalledDL', progress: 0.4 });
+
+    await downloads.pollDownloads();
+    await downloads.pollDownloads();
+
+    expect(torrent.deleted).toEqual([]);
+    expect(torrent.added).toEqual([]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'downloading',
+      selectedInfoHash: 'aaa',
+      error: null,
+    });
+    expect(
+      messages(item.id).filter((m) => m.includes('still waiting')),
+    ).toEqual(['No peers sending data, still waiting for the chosen release']);
+  });
+
+  it('keeps a torrent at zero bytes past the stall timeout', async () => {
+    const item = searchingItem({
+      mediaState: 'downloading',
+      selectedManual: true,
+    });
+    torrent.setInfos('aaa', { state: 'downloading', progress: 0 });
+
+    await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
+
+    expect(torrent.deleted).toEqual([]);
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+  });
+
+  it('rejects an unsafe chosen release without trying another', async () => {
+    const item = searchingItem({ selectedManual: true });
+    indexer.results = [other()];
+    torrent.setFiles('aaa', [RAR_FILE]);
+
+    await downloads.startDownload(item.id);
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['aaa']);
+    expect(library.get(item.id)?.mediaState).toBe('rejected');
+  });
+
+  it('replaces an automatic run that is still waiting for metadata', async () => {
+    const gate = gated();
+    const item = searchingItem();
+    const first = downloads.startDownload(item.id);
+    await flush();
+
+    library.update(item.id, { selectedInfoHash: 'ccc', selectedManual: true });
+    torrent.setFiles('ccc', [MOVIE_FILE]);
+    await downloads.startDownload(item.id);
+    await gate.tick();
+    await first;
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['aaa', 'ccc']);
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'downloading',
+      selectedInfoHash: 'ccc',
+    });
+  });
+
+  it('keeps the torrent when the user picks the one already being tried', async () => {
+    const gate = gated();
+    const item = searchingItem();
+    const first = downloads.startDownload(item.id);
+    await flush();
+
+    library.update(item.id, { selectedManual: true });
+    const second = downloads.startDownload(item.id);
+    await flush();
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    await gate.tick();
+    await Promise.all([first, second]);
+
+    expect(torrent.deleted).toEqual([]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'downloading',
+      selectedInfoHash: 'aaa',
+      selectedManual: true,
+    });
+  });
+
+  it('ends on the last choice when the user goes back and forth', async () => {
+    const gate = gated();
+    const item = searchingItem({ selectedManual: true });
+    const runs = [downloads.startDownload(item.id)];
+    await flush();
+    for (const hash of ['ccc', 'aaa']) {
+      library.update(item.id, { selectedInfoHash: hash });
+      runs.push(downloads.startDownload(item.id));
+      await flush();
+    }
+    // Asking for the same release again is not another run.
+    await downloads.startDownload(item.id);
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    torrent.setFiles('ccc', [MOVIE_FILE]);
+    await gate.tick();
+    await Promise.all(runs);
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual([
+      'aaa',
+      'ccc',
+      'aaa',
+    ]);
+    expect(torrent.deleted).toEqual([{ hashes: ['ccc'], deleteFiles: true }]);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'downloading',
+      selectedInfoHash: 'aaa',
+    });
+  });
+
+  it('starts again a movie that left the library mid-download', async () => {
+    const item = searchingItem({ selectedManual: true });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    await downloads.startDownload(item.id);
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+
+    // Archived while downloading, then requested again with the same release.
+    library.update(item.id, { mediaState: 'searching' });
+    await downloads.startDownload(item.id);
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['aaa', 'aaa']);
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+  });
+
+  it('stops waiting when the movie is removed', async () => {
+    const gate = gated();
+    const item = searchingItem({ selectedManual: true });
+    const run = downloads.startDownload(item.id);
+    await flush();
+
+    library.delete(item.id);
+    await gate.tick();
+    await run;
+
+    expect(torrent.deleted).toEqual([{ hashes: ['aaa'], deleteFiles: true }]);
+    expect(library.get(item.id)).toBeNull();
+  });
+
+  it('survives qBittorrent being down while it waits', async () => {
+    const item = searchingItem({ selectedManual: true });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+    vi.spyOn(torrent, 'files').mockRejectedValueOnce(new QbtError('down', 0));
+
+    await downloads.startDownload(item.id);
+
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+  });
+
+  it('resumes the wait after a restart, and only for a chosen release', async () => {
+    const chosen = searchingItem({ selectedManual: true });
+    const automatic = library.create({ tmdbId: 604, title: 'Other' });
+    library.update(automatic.id, {
+      mediaState: 'searching',
+      selectedInfoHash: 'ddd',
+    });
+    torrent.setFiles('aaa', [MOVIE_FILE]);
+
+    await downloads.pollDownloads();
+    await flush();
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['aaa']);
+    expect(library.get(chosen.id)?.mediaState).toBe('downloading');
+    expect(library.get(automatic.id)?.mediaState).toBe('searching');
+  });
+
+  it('ends a chosen upgrade without swapping in another release', async () => {
+    const item = upgradingItem({ upgradeManual: true });
+    indexer.results = [candidate('The.Matrix.1999.2160p.WEB-DL.H.265-X', 'eee')];
+
+    await downloads.startUpgrade(item.id);
+
+    expect(torrent.added.map((add) => add.infoHash)).toEqual(['bbb']);
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      upgradeState: null,
+      upgradeManual: false,
+      selectedInfoHash: 'aaa',
+    });
+    expect(messages(item.id)).toEqual([
+      'Torrent added (chosen release)',
+      'Waiting for metadata',
+      'Upgrade stalled: no metadata after 2 s',
+    ]);
+  });
+});
+
+describe('progress that survives a lost connection', () => {
+  const saved = (id: number) => {
+    const item = library.get(id) as LibraryItem;
+    return {
+      hash: item.partialInfoHash,
+      title: item.partialTitle,
+      fraction: item.partialFraction,
+      downloaded: item.partialDownloadedBytes,
+      total: item.partialTotalBytes,
+    };
+  };
+  const at = (fraction: number, state = 'downloading') => ({
+    state,
+    progress: fraction,
+    completed: Math.round(fraction * 4 * GB),
+    size: 4 * GB,
+  });
+  const messages = (id: number) => itemEvents.list(id).map((e) => e.message);
+
+  it('keeps the measurement when the download gives up', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', at(0.5, 'stalledDL'));
+
+    await downloads.pollDownloads();
+    clock += 600_000;
+    await downloads.pollDownloads();
+
+    expect(library.get(item.id)?.mediaState).toBe('stalled');
+    expect(saved(item.id)).toEqual({
+      hash: 'aaa',
+      title: 'The.Matrix.1999.1080p.WEB-DL.H.264-GRP',
+      fraction: 0.5,
+      downloaded: 2 * GB,
+      total: 4 * GB,
+    });
+  });
+
+  it('keeps the most complete release when a worse one stalls later', async () => {
+    const item = searchingItem({
+      mediaState: 'downloading',
+      partialInfoHash: 'zzz',
+      partialTitle: 'Best',
+      partialFraction: 0.9,
+      partialDownloadedBytes: 9,
+      partialTotalBytes: 10,
+    });
+    torrent.setInfos('aaa', at(0.1, 'stalledDL'));
+
+    await downloads.pollDownloads();
+
+    expect(saved(item.id)).toMatchObject({ hash: 'zzz', fraction: 0.9 });
+  });
+
+  it('forgets the partial download once one completes', async () => {
+    const item = searchingItem({
+      mediaState: 'downloading',
+      partialInfoHash: 'aaa',
+      partialFraction: 0.9,
+    });
+    torrent.setInfos('aaa', at(1, 'uploading'));
+
+    await downloads.pollDownloads();
+
+    expect(library.get(item.id)?.mediaState).toBe('importing');
+    expect(saved(item.id)).toEqual({
+      hash: null,
+      title: null,
+      fraction: null,
+      downloaded: null,
+      total: null,
+    });
+  });
+
+  it('gives a stalled torrent the stall timeout, counted from the last data', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos(
+      'aaa',
+      at(0.5, 'stalledDL'),
+      at(0.6, 'stalledDL'),
+      at(0.6, 'stalledDL'),
+      at(0.6, 'stalledDL'),
+    );
+
+    await downloads.pollDownloads();
+    clock += 400_000;
+    await downloads.pollDownloads();
+    clock += 400_000;
+    await downloads.pollDownloads();
+    expect(library.get(item.id)?.mediaState).toBe('downloading');
+    expect(torrent.deleted).toEqual([]);
+
+    clock += 200_000;
+    await downloads.pollDownloads();
+    expect(library.get(item.id)?.mediaState).toBe('stalled');
+  });
+
+  it.each(['checkingDL', 'checkingResumeData'])(
+    'never takes %s progress for downloaded data',
+    async (state) => {
+      const item = searchingItem({ mediaState: 'downloading' });
+      torrent.setInfos('aaa', at(0.5, state), at(1, state), at(0.8));
+
+      await downloads.pollDownloads();
+      await downloads.pollDownloads();
+      expect(library.get(item.id)?.mediaState).toBe('downloading');
+      expect(downloads.progressFor(item.id)).toBeNull();
+      expect(messages(item.id)).toEqual([
+        'Checking the files already on disk',
+      ]);
+
+      await downloads.pollDownloads();
+      expect(downloads.progressFor(item.id)?.fraction).toBe(0.8);
+      expect(messages(item.id)).toEqual([
+        'Checking the files already on disk',
+        'Download progress: 75%',
+      ]);
+    },
+  );
 });

@@ -107,8 +107,14 @@ export function sanitizeTitle(title: string): string {
   return title.replace(/[/\\:*?"<>|]/g, '').trim();
 }
 
-/** Every regular file under `root`, recursively, with its size. */
+/**
+ * Every regular file under `root`, recursively, with its size. `root` is
+ * qBittorrent's `content_path`, which for a torrent with a single file is the
+ * file itself, not a folder.
+ */
 function listFiles(root: string): FileEntry[] {
+  const rootStat = fs.statSync(root);
+  if (rootStat.isFile()) return [{ path: root, size: rootStat.size }];
   const entries = fs.readdirSync(root, { recursive: true, encoding: 'utf8' });
   const files: FileEntry[] = [];
   for (const entry of entries) {
@@ -306,6 +312,7 @@ export function createImports(options: ImportsOptions): Imports {
       upgradeMagnetUrl: null,
       upgradeQuality: null,
       upgradeDownloadPath: null,
+      upgradeManual: false,
     } as const;
   }
 

@@ -128,6 +128,8 @@ export interface LibraryItem {
   /** The indexer's magnet (usually a Prowlarr proxy url) for that release. */
   selectedMagnetUrl: string | null;
   selectedQuality: string | null;
+  /** The user picked the release by hand: never replace it with another. */
+  selectedManual: boolean;
   /** Absolute path of the completed download (torrent content). */
   downloadPath: string | null;
   filePath: string | null;
@@ -160,6 +162,14 @@ export interface LibraryItem {
   upgradeMagnetUrl: string | null;
   upgradeQuality: string | null;
   upgradeDownloadPath: string | null;
+  /** Same as `selectedManual`, for the better-version run. */
+  upgradeManual: boolean;
+  /** The most complete unfinished download, kept when its run gives up. */
+  partialInfoHash: string | null;
+  partialTitle: string | null;
+  partialFraction: number | null;
+  partialDownloadedBytes: number | null;
+  partialTotalBytes: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -189,6 +199,7 @@ export interface UpdateItemInput {
   selectedInfoHash?: string | null;
   selectedMagnetUrl?: string | null;
   selectedQuality?: string | null;
+  selectedManual?: boolean;
   downloadPath?: string | null;
   filePath?: string | null;
   mediaReadyAt?: number | null;
@@ -204,6 +215,12 @@ export interface UpdateItemInput {
   upgradeMagnetUrl?: string | null;
   upgradeQuality?: string | null;
   upgradeDownloadPath?: string | null;
+  upgradeManual?: boolean;
+  partialInfoHash?: string | null;
+  partialTitle?: string | null;
+  partialFraction?: number | null;
+  partialDownloadedBytes?: number | null;
+  partialTotalBytes?: number | null;
 }
 
 export interface LibraryStore {
@@ -282,6 +299,7 @@ interface ItemRow {
   selected_info_hash: string | null;
   selected_magnet_url: string | null;
   selected_quality: string | null;
+  selected_manual: number;
   download_path: string | null;
   file_path: string | null;
   media_ready_at: number | null;
@@ -297,6 +315,12 @@ interface ItemRow {
   upgrade_magnet_url: string | null;
   upgrade_quality: string | null;
   upgrade_download_path: string | null;
+  upgrade_manual: number;
+  partial_info_hash: string | null;
+  partial_title: string | null;
+  partial_fraction: number | null;
+  partial_downloaded_bytes: number | null;
+  partial_total_bytes: number | null;
   created_at: number;
   updated_at: number;
 }
@@ -313,6 +337,7 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   selectedInfoHash: 'selected_info_hash',
   selectedMagnetUrl: 'selected_magnet_url',
   selectedQuality: 'selected_quality',
+  selectedManual: 'selected_manual',
   downloadPath: 'download_path',
   filePath: 'file_path',
   mediaReadyAt: 'media_ready_at',
@@ -328,6 +353,12 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   upgradeMagnetUrl: 'upgrade_magnet_url',
   upgradeQuality: 'upgrade_quality',
   upgradeDownloadPath: 'upgrade_download_path',
+  upgradeManual: 'upgrade_manual',
+  partialInfoHash: 'partial_info_hash',
+  partialTitle: 'partial_title',
+  partialFraction: 'partial_fraction',
+  partialDownloadedBytes: 'partial_downloaded_bytes',
+  partialTotalBytes: 'partial_total_bytes',
 };
 
 function mapRow(row: ItemRow): LibraryItem {
@@ -347,6 +378,7 @@ function mapRow(row: ItemRow): LibraryItem {
     selectedInfoHash: row.selected_info_hash,
     selectedMagnetUrl: row.selected_magnet_url,
     selectedQuality: row.selected_quality,
+    selectedManual: row.selected_manual === 1,
     downloadPath: row.download_path,
     filePath: row.file_path,
     mediaReadyAt: row.media_ready_at,
@@ -362,6 +394,12 @@ function mapRow(row: ItemRow): LibraryItem {
     upgradeMagnetUrl: row.upgrade_magnet_url,
     upgradeQuality: row.upgrade_quality,
     upgradeDownloadPath: row.upgrade_download_path,
+    upgradeManual: row.upgrade_manual === 1,
+    partialInfoHash: row.partial_info_hash,
+    partialTitle: row.partial_title,
+    partialFraction: row.partial_fraction,
+    partialDownloadedBytes: row.partial_downloaded_bytes,
+    partialTotalBytes: row.partial_total_bytes,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -517,7 +555,8 @@ export function createLibrary(
         const value = patch[key];
         if (value === undefined) continue;
         assignments.push(`${UPDATE_COLUMNS[key]} = ?`);
-        values.push(value);
+        // SQLite has no boolean type.
+        values.push(typeof value === 'boolean' ? Number(value) : value);
       }
       if (assignments.length === 0) return get(id);
 

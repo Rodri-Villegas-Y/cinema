@@ -184,6 +184,13 @@ export function progressLabel(progress: DownloadProgress): string {
   );
 }
 
+/** Which release the saved bar belongs to; `null` for a live download. */
+export function savedLabel(progress: DownloadProgress): string | null {
+  return progress.savedFrom
+    ? `Downloaded so far from ${progress.savedFrom}`
+    : null;
+}
+
 /** `~6 min left`; `null` when qBittorrent has no estimate (S2). */
 export function etaLabel(seconds: number | null | undefined): string | null {
   if (seconds === null || seconds === undefined) return null;
