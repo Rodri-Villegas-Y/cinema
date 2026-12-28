@@ -2422,7 +2422,7 @@ button {
 }
 
 .watched__icon {
-  color: var(--accent-cyan);
+  color: var(--badge-tone, var(--accent-cyan));
   font-size: 0.85em;
   line-height: 1;
 }
