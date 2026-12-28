@@ -1,4 +1,72 @@
-/* VHS cassette shell (movie-lists, L7/L8). */
+/*
+ * VHS shelf — the user's lists as cassettes (odd/tasks/movie-lists.md,
+ * L7/L8).
+ *
+ * Imported from `LibraryScreen.tsx`; every selector is prefixed (`vhs-` /
+ * `.vhs`) so it never fights `styles.css` or the theme tokens in
+ * `themes.css`. Motion is driven by state classes (`.vhs--active`,
+ * `.vhs--preview`) instead of `:hover`/`:focus-visible`, so a deselected or
+ * touched cassette never keeps moving, and the open cassette keeps lifting
+ * and spinning its reels when coming back from a movie (L8). Everything
+ * moving lives under `prefers-reduced-motion: no-preference`.
+ */
+
+/* --- heading + "New list" ----------------------------------------------- */
+
+.pagehead--library {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.vhs-newlist {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.vhs-newlist__open {
+  border: 1px solid var(--accent);
+  background: transparent;
+  font-weight: 700;
+}
+
+.vhs-newlist__open:hover,
+.vhs-newlist__open:focus-visible {
+  border-color: var(--accent-hover, var(--accent));
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vhs-newlist__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.vhs-newlist__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.vhs-newlist__field .field__input {
+  min-width: 14rem;
+}
+
+.vhs-newlist__error {
+  margin: 0;
+  color: #ffb3b8;
+  font-size: 0.85rem;
+}
+
+.vhs-notice {
+  margin: 0.2rem 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
 
 /* --- cassette shelf ----------------------------------------------------- */
 
@@ -437,6 +505,71 @@
   z-index: 2;
 }
 
+/* --- the open collection: invisible panel, title/count + single × ------- */
+
+.vhs-collection {
+  position: relative;
+  margin: 0 0 1.2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.vhs-collection__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-bottom: 0.9rem;
+}
+
+.vhs-collection__title {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.vhs-collection__name {
+  margin: 0;
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-size: 1.4rem;
+  font-style: var(--title-style);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.vhs-collection__count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.vhs-collection__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border: 1px solid var(--panel-line, var(--line));
+  border-radius: 50%;
+  background: transparent;
+  color: #fff4df;
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.vhs-collection__close:hover,
+.vhs-collection__close:focus-visible {
+  border-color: var(--accent);
+}
+
 /*
  * L9: the 300 ms VHS scanlines overlay, only over the shelf and only on a
  * real A→B list change. Non-interactive and subtle: the movie grid below is
@@ -492,5 +625,46 @@
 @keyframes vhs-reel-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+/* --- movie cards stay untouched, only draggable ------------------------- */
+
+.vhs-movies {
+  margin-bottom: 1rem;
+}
+
+.vhs-movie {
+  display: flex;
+  min-width: 0;
+}
+
+.vhs-movie > .libcard {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vhs-movie[draggable='true'] {
+  cursor: grab;
+}
+
+.vhs-movie[draggable='true']:active {
+  cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vhs-shelf__scanlines {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .vhs {
+    min-width: 156px;
+  }
+
+  .vhs-newlist__field .field__input {
+    min-width: 0;
+    width: 100%;
   }
 }
