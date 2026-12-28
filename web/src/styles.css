@@ -11,15 +11,17 @@
 
 :root {
   color-scheme: dark;
-  --bg: #08080c;
-  --bg-soft: #12121a;
-  --bg-hover: #21222f;
-  --line: #2c2d3d;
-  --text: #f5f5f8;
-  --muted: #a7a8bc;
-  --accent: #e50914;
-  --accent-hover: #ff1f2b;
-  --focus: #64b5ff;
+  --bg: #070a17;
+  --bg-soft: #0f1631;
+  --bg-hover: #1b2649;
+  --line: #2b3966;
+  --text: #f2f5ff;
+  --muted: #9fb0d8;
+  --accent: #3b6fe0;
+  --accent-hover: #5b8cff;
+  --accent-cyan: #22d3ee;
+  --accent-violet: #8b5cf6;
+  --focus: #67e8f9;
   --radius: 14px;
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
 }
@@ -46,13 +48,18 @@ body {
   background:
     radial-gradient(
       1200px 600px at 15% -10%,
-      rgba(229, 9, 20, 0.22),
+      rgba(59, 111, 224, 0.34),
       transparent 70%
     ),
     radial-gradient(
       900px 500px at 100% 0%,
-      rgba(70, 110, 255, 0.16),
+      rgba(34, 211, 238, 0.2),
       transparent 65%
+    ),
+    radial-gradient(
+      950px 520px at 70% 110%,
+      rgba(139, 92, 246, 0.26),
+      transparent 70%
     ),
     var(--bg);
   overflow-x: hidden;
@@ -193,7 +200,7 @@ button {
 
 .navbtn--active {
   color: var(--text);
-  background: rgba(229, 9, 20, 0.22);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .topbar__user {
@@ -291,7 +298,9 @@ button {
   gap: 0.7rem;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 0.4rem 0.25rem 0.7rem;
+  /* The scrollport clips its children: the block padding has to fit the
+     hovered card's lift, scale, focus outline and poster shadow (S2). */
+  padding: 0.85rem 0.6rem 1.7rem;
   scrollbar-width: none;
   scroll-behavior: smooth;
 }
@@ -305,21 +314,52 @@ button {
   width: 7.3rem;
 }
 
-.row__arrow {
-  position: absolute;
-  top: 45%;
-  z-index: 2;
+/* Shared carousel arrow: the Dashboard rows and the Library VHS shelf use the
+   same visual (S3), with the theme panel tokens picking the palette. */
+.scroll-arrow {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 2.6rem;
   height: 4.6rem;
+  padding: 0;
   border-radius: 12px;
-  font-size: 1.9rem;
   line-height: 1;
-  color: #fff;
-  background: rgba(10, 10, 16, 0.72);
-  border: 1px solid var(--line);
+  color: var(--panel-text, #fff);
+  background: var(--panel, rgba(10, 10, 16, 0.72));
+  border: 1px solid var(--panel-line, var(--line));
+  transition:
+    opacity 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.scroll-arrow:hover:not(:disabled),
+.scroll-arrow:focus-visible:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--panel, #0f0f18) 84%, var(--accent));
+}
+
+.scroll-arrow:disabled {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.scroll-arrow__icon {
+  display: block;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.scroll-arrow__icon--forward {
+  transform: rotate(180deg);
+}
+
+.row__arrow {
+  position: absolute;
+  top: 45%;
+  z-index: 2;
   transform: translateY(-50%);
 }
 
@@ -329,16 +369,6 @@ button {
 
 .row__arrow--forward {
   right: 0;
-}
-
-.row__arrow:hover:not(:disabled),
-.row__arrow:focus-visible:not(:disabled) {
-  background: rgba(40, 41, 58, 0.95);
-}
-
-.row__arrow:disabled {
-  opacity: 0;
-  pointer-events: none;
 }
 
 /* --- cards ------------------------------------------------------------- */
@@ -543,7 +573,7 @@ button {
 
 .dropdown__option--active {
   color: #fff;
-  background: rgba(229, 9, 20, 0.28);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .dropdown__hint {
@@ -946,10 +976,10 @@ button {
 .login__error {
   margin: 0;
   padding: 0.6rem 0.9rem;
-  color: #ffc9cd;
+  color: #ffd4da;
   font-size: 0.95rem;
-  background: rgba(229, 9, 20, 0.18);
-  border: 1px solid rgba(229, 9, 20, 0.5);
+  background: color-mix(in srgb, #ff5d73 18%, transparent);
+  border: 1px solid color-mix(in srgb, #ff5d73 50%, transparent);
   border-radius: 10px;
 }
 
@@ -991,8 +1021,8 @@ button {
 }
 
 .keypad__key--on {
-  background: rgba(229, 9, 20, 0.35);
-  border-color: rgba(229, 9, 20, 0.7);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 /* --- attribution ------------------------------------------------------- */
@@ -1019,54 +1049,54 @@ button {
   border-radius: 6px;
 }
 
-/* --- badges and hints -------------------------------------------------- */
-
+/* S5: pills tinted with the blue/cyan/violet palette — one `--badge-tone`
+   drives the border, the translucent fill and the icon. */
 .badge {
   display: inline-flex;
   gap: 0.35rem;
   align-items: center;
-  padding: 0.2rem 0.65rem;
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 600;
+  padding: 0.2rem 0.7rem;
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   white-space: nowrap;
-  background: #1a1a25;
-  border: 1px solid var(--line);
+  background: color-mix(
+    in srgb,
+    var(--badge-tone, var(--muted)) 16%,
+    transparent
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--badge-tone, var(--muted)) 62%, transparent);
   border-radius: 999px;
 }
 
 /* The icon keeps a pill readable without relying on its colour (S3). */
 .badge__icon {
+  color: var(--badge-tone, currentColor);
   font-size: 0.85em;
   line-height: 1;
 }
 
 .badge--muted {
-  color: var(--muted);
+  --badge-tone: var(--muted);
 }
 
 .badge--ready {
-  color: #c9f7d4;
-  background: rgba(38, 160, 85, 0.22);
-  border-color: rgba(38, 160, 85, 0.6);
+  --badge-tone: var(--accent-cyan);
 }
 
 .badge--busy {
-  color: #cfe4ff;
-  background: rgba(70, 110, 255, 0.22);
-  border-color: rgba(70, 110, 255, 0.55);
+  --badge-tone: var(--accent-violet);
 }
 
 .badge--warn {
-  color: #ffd9a8;
-  background: rgba(229, 140, 9, 0.2);
-  border-color: rgba(229, 140, 9, 0.55);
+  --badge-tone: #ffb454;
 }
 
 .badge--error {
-  color: #ffc9cd;
-  background: rgba(229, 9, 20, 0.18);
-  border-color: rgba(229, 9, 20, 0.5);
+  --badge-tone: #ff5d73;
 }
 
 .hint {
@@ -1167,6 +1197,23 @@ button {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+/* S1: the same hover language as a Dashboard/Browse card — the whole card
+   lifts and takes the focus border, not only the poster frame. */
+.libcard:hover,
+.libcard:focus-within {
+  transform: translateY(-4px) scale(1.03);
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.libcard:hover .libcard__poster,
+.libcard:focus-within .libcard__poster {
+  box-shadow: 0 22px 44px rgba(0, 0, 0, 0.7);
 }
 
 /* S5: the poster is the card's hero, a big click target like a Browse card. */
@@ -1186,12 +1233,6 @@ button {
   height: 100%;
   object-fit: cover;
   display: block;
-}
-
-.libcard__poster:hover,
-.libcard__poster:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .libcard__body {
@@ -2371,16 +2412,17 @@ button {
   gap: 0.3rem;
   align-items: center;
   padding: 0.15rem 0.55rem;
-  color: #cfe4ff;
+  color: var(--text);
   font-size: 0.75rem;
   font-weight: 700;
   white-space: nowrap;
-  background: rgba(70, 110, 255, 0.32);
-  border: 1px solid rgba(70, 110, 255, 0.65);
+  background: color-mix(in srgb, var(--accent-cyan) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 65%, transparent);
   border-radius: 999px;
 }
 
 .watched__icon {
+  color: var(--accent-cyan);
   font-size: 0.85em;
   line-height: 1;
 }

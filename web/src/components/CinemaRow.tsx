@@ -113,12 +113,26 @@ export function CinemaRow({ title, movies, emptyLabel }: CinemaRowProps) {
       <div className="row__shell">
         <button
           type="button"
-          className="row__arrow row__arrow--back"
+          className="scroll-arrow row__arrow row__arrow--back"
           onClick={() => scroll(-1)}
           disabled={!arrows.back}
           aria-label={`Scroll ${title} backwards`}
         >
-          ‹
+          <svg
+            className="scroll-arrow__icon"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M15 5 8 12l7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
         <div
           className="row__track"
@@ -139,12 +153,26 @@ export function CinemaRow({ title, movies, emptyLabel }: CinemaRowProps) {
         </div>
         <button
           type="button"
-          className="row__arrow row__arrow--forward"
+          className="scroll-arrow row__arrow row__arrow--forward"
           onClick={() => scroll(1)}
           disabled={!arrows.forward}
           aria-label={`Scroll ${title} forwards`}
         >
-          ›
+          <svg
+            className="scroll-arrow__icon scroll-arrow__icon--forward"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M15 5 8 12l7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
       </div>
     </section>

@@ -56,7 +56,6 @@ describe('theme registry', () => {
   it('lists every theme in display order, starting with the default', () => {
     expect(THEMES.map((theme) => theme.id)).toEqual([
       'classic',
-      'biomech',
       'videoclub',
     ]);
     expect(DEFAULT_THEME).toBe('classic');
@@ -76,17 +75,21 @@ describe('theme registry', () => {
   });
 
   it('looks a theme up by id and falls back to the default', () => {
-    expect(themeById('biomech').label).toBe('Biomech');
     expect(themeById('videoclub').label).toBe('Videoclub');
     expect(themeById('neon')).toBe(THEMES[0]);
     expect(themeById('')).toBe(THEMES[0]);
+  });
+
+  it('no longer offers biomech: it resolves to the default theme', () => {
+    expect(isThemeId('biomech')).toBe(false);
+    expect(resolveTheme('biomech')).toBe(DEFAULT_THEME);
+    expect(themeById('biomech')).toBe(THEMES[0]);
   });
 });
 
 describe('resolveTheme', () => {
   it('keeps a known theme', () => {
     expect(resolveTheme('classic')).toBe('classic');
-    expect(resolveTheme('biomech')).toBe('biomech');
     expect(resolveTheme('videoclub')).toBe('videoclub');
   });
 
@@ -106,9 +109,9 @@ describe('resolveTheme', () => {
 describe('theme cache', () => {
   it('round-trips the active theme through the storage', () => {
     const storage = memoryStorage();
-    expect(writeThemeCache(storage, 'biomech')).toBe(true);
-    expect(storage.values[THEME_STORAGE_KEY]).toBe('biomech');
-    expect(readThemeCache(storage)).toBe('biomech');
+    expect(writeThemeCache(storage, 'videoclub')).toBe(true);
+    expect(storage.values[THEME_STORAGE_KEY]).toBe('videoclub');
+    expect(readThemeCache(storage)).toBe('videoclub');
   });
 
   it('answers null for a missing or unknown entry', () => {
@@ -177,9 +180,9 @@ describe('applyTheme', () => {
   it('applies and caches in one step', () => {
     const root = fakeRoot();
     const storage = memoryStorage();
-    activateTheme(root, storage, 'biomech');
-    expect(root.attributes['data-theme']).toBe('biomech');
-    expect(readThemeCache(storage)).toBe('biomech');
+    activateTheme(root, storage, 'videoclub');
+    expect(root.attributes['data-theme']).toBe('videoclub');
+    expect(readThemeCache(storage)).toBe('videoclub');
     // A blocked storage must not stop the theme from being applied.
     activateTheme(root, blockedStorage(), 'videoclub');
     expect(root.attributes['data-theme']).toBe('videoclub');

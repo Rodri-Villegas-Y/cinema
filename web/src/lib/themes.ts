@@ -11,7 +11,7 @@
  * the API answers — a TV browser would otherwise flash the default.
  */
 
-export type ThemeId = 'classic' | 'biomech' | 'videoclub';
+export type ThemeId = 'classic' | 'videoclub';
 
 export interface Theme {
   id: ThemeId;
@@ -26,12 +26,7 @@ export const THEMES: readonly Theme[] = [
   {
     id: 'classic',
     label: 'Classic',
-    description: "Today's look: dark, red accent, minimal",
-  },
-  {
-    id: 'biomech',
-    label: 'Biomech',
-    description: 'Dark organic sci-fi, teal glow, ribbed frame',
+    description: "Dark indigo look: blue accent with cyan and violet highlights",
   },
   {
     id: 'videoclub',

@@ -201,7 +201,7 @@ file is ready.
 
 ### Themes
 
-Three looks ship today — **Classic** (the default), **Biomech** and
+Two looks ship today — **Classic** (the default, blue/cyan/violet) and
 **Videoclub** — chosen in *Settings → Appearance*; the choice is server-wide,
 so the TV picks it up on its next refresh.
 

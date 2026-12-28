@@ -99,20 +99,12 @@
   outline-offset: 2px;
 }
 
+/* Same arrow as the Dashboard rows (S3): the shared `.scroll-arrow` in
+   styles.css owns the size, palette and the hide-at-the-edge state. */
 .vhs-shelf__arrow {
   z-index: 1;
   flex: 0 0 auto;
   align-self: center;
-  width: 2.6rem;
-  height: 2.6rem;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 1.6rem;
-  line-height: 1;
-}
-
-.vhs-shelf__arrow:disabled {
-  opacity: 0.3;
 }
 
 /* --- one cassette ------------------------------------------------------- */

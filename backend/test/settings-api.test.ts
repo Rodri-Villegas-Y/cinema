@@ -163,7 +163,7 @@ describe('the UI theme setting (T10, S1)', () => {
       method: 'PUT',
       url: '/api/settings',
       headers: { cookie: await cookie() },
-      payload: { uiTheme: 'biomech' },
+      payload: { uiTheme: 'videoclub' },
     });
     expect(put.statusCode).toBe(204);
 
@@ -177,7 +177,7 @@ describe('the UI theme setting (T10, S1)', () => {
       subtitleLanguages: ['ko'],
       capabilityTier: 'gpu',
       minFreeGb: 30,
-      uiTheme: 'biomech',
+      uiTheme: 'videoclub',
     });
   });
 
@@ -186,7 +186,7 @@ describe('the UI theme setting (T10, S1)', () => {
       method: 'PUT',
       url: '/api/settings',
       headers: { cookie: await cookie() },
-      payload: { uiTheme: 'biomech' },
+      payload: { uiTheme: 'videoclub' },
     });
 
     const res = await app.inject({
@@ -203,7 +203,7 @@ describe('the UI theme setting (T10, S1)', () => {
       url: '/api/settings',
       headers: { cookie: await cookie() },
     });
-    expect(stored.json().uiTheme).toBe('biomech');
+    expect(stored.json().uiTheme).toBe('videoclub');
   });
 
   it('rejects a theme that is not a string', async () => {

@@ -310,8 +310,8 @@ Screens:
 
 ### Themes (S1, T10)
 
-Three themes ship today — `classic` (the default and the original look),
-`biomech` and `videoclub` — and the design is *N themes*, not three.
+Two themes ship today — `classic` (the default: dark indigo with blue, cyan
+and violet accents) and `videoclub` — and the design is *N themes*, not two.
 
 - **One registry**: `web/src/lib/themes.ts` lists `{ id, label, description }`
   and owns `resolveTheme`/`themeById`/`applyTheme`. Adding an N-th theme is

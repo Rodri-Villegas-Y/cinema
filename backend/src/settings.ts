@@ -14,7 +14,7 @@ export const UI_THEME_KEY = 'ui_theme';
  * is a stored, server-wide setting that every device picks up, and a new theme
  * is one entry here plus its CSS block in `web/src/themes.css`.
  */
-export const UI_THEMES = ['classic', 'biomech', 'videoclub'] as const;
+export const UI_THEMES = ['classic', 'videoclub'] as const;
 
 export type UiTheme = (typeof UI_THEMES)[number];
 
