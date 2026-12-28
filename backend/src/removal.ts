@@ -205,6 +205,7 @@ export function createRemoval(options: RemovalOptions): Removal {
       upgradeMagnetUrl: null,
       upgradeQuality: null,
       upgradeDownloadPath: null,
+      upgradeManual: false,
     } as const;
   }
 
@@ -378,6 +379,11 @@ export function createRemoval(options: RemovalOptions): Removal {
             selectedQuality: null,
             downloadPath: null,
             error: null,
+            partialInfoHash: null,
+            partialTitle: null,
+            partialFraction: null,
+            partialDownloadedBytes: null,
+            partialTotalBytes: null,
           }
         : // R3: every track was deleted while the video stayed. Leaving
           // `ready` would claim subtitles the item no longer has, and the

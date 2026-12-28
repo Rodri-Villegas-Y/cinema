@@ -228,7 +228,8 @@ Screens:
   `Generating subtitles`…) — each with an icon, so a state is never conveyed
   by colour alone (S3). A downloading item also shows a progress bar with
   percent, downloaded/total size and the time left when qBittorrent knows it
-  (S2).
+  (S2). The bar stays when the peers go away or the run gives up, naming the
+  release the data belongs to.
   - `POST /api/library/items` `{ tmdbId }` → adds the movie to the library
     with media state `not-downloaded` and subtitle state `none`; the poster,
     title, year, IMDb id and original language come from the same TMDB
@@ -239,7 +240,10 @@ Screens:
     time; items created before that column are backfilled lazily on this
     list, best effort — a TMDB failure only leaves the placeholder) and
     `progress: { fraction, downloadedBytes, totalBytes, etaSeconds } | null`,
-    which is only non-null while the media state is `downloading`.
+    live while the media state is `downloading`. In every other unfinished
+    state it is the most complete partial download (`items.partial_*`), with
+    `savedFrom` naming its release; `null` when there is none, and always
+    once the item is `importing` / `ready`.
     **Archived items are never listed.** `upgrade: { state, quality,
     progress } | null` reports the better-version run (S8); its `progress` is
     non-null only while that run is `downloading`.
@@ -281,9 +285,9 @@ Screens:
     track already covers, and marks the item `ready` right away when the kept
     tracks cover them all. A kept track is also never pruned by a worker
     result that does not mention it (L25): its file is on disk on purpose.
-  - The progress snapshot is **in memory** in the download orchestrator: it
-    is ephemeral polling data, no screen reads it after the download ends,
-    and a DB write per poll tick would buy nothing. It is the same
+  - The live progress snapshot is **in memory** in the download orchestrator:
+    a DB write per poll tick would buy nothing. It is stored on the item only
+    at the 25/50/75 % milestones and when its peers go away. It is the same
     measurement the `/ws` `item.progress` event carries, so the 5 s library
     poll draws the bar even when the WebSocket channel misses events.
 - **Player** — `hls.js` (native HLS where available) consuming the HLS
@@ -430,8 +434,18 @@ The orchestrator and the **only** component the client talks to.
     candidate) if there is no main video file, or if it contains
     executables (`.exe`, `.lnk`, `.bat`, `.scr`…) or password-protected
     archives. New releases attract fakes.
-  - **stall handling:** no progress / no seeders within a timeout → try the
-    next candidate (bounded), then `stalled`.
+  - **stall handling:** no data for `TORRENT_STALL_TIMEOUT_MS`, counted from
+    the last data received → try the next candidate (bounded), then
+    `stalled`. While qBittorrent checks files already on disk its `progress`
+    is the check's, so it is neither shown nor taken for a finished download.
+  - **chosen release** (*Advanced download*, `items.selected_manual`): never
+    falls back. Without peers the torrent stays in qBittorrent and the run
+    keeps waiting, with no time limit and across restarts, until it downloads,
+    the movie is removed or the user requests another release while it is
+    still `searching` (which replaces the live run, automatic or chosen). An
+    unsafe payload is still `rejected`. A chosen *replacement* of a playable
+    file (`items.upgrade_manual`) does not fall back either, but keeps the
+    timeouts: it ends and the current file stays.
   - **automatic retry:** `stalled`, `no-torrent-found` and `failed` are not
     final. A sweep (every minute, `auto-retry.ts`) schedules each such item
     `STALLED_RETRY_INTERVAL_MINUTES` (default 60) after it gave up

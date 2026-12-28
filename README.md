@@ -112,7 +112,8 @@ networks entirely — use at your own risk.
   rejected.
 - qBittorrent download with a **safety check of the file list** before any
   data arrives (no executables, no password archives, a real video file),
-  automatic fallback to the next release on dead swarms or stalls.
+  automatic fallback to the next release on dead swarms or stalls. A release
+  you pick yourself is never swapped: it waits for its peers.
 - Optional **VPN kill-switch** (gluetun) and configurable **torrent
   retention** (`keep` / seed to a `ratio` / `remove` once imported).
 - **Minimum free space guard**: new downloads are refused when the disk is
@@ -272,7 +273,8 @@ subtitles:  pending → searching → syncing → translating → generating →
    one by quality profile (preferring what the id indexers found), and adds it
    to qBittorrent.
 2. When the file list arrives it is safety-checked, then the download runs
-   (dead swarm or stall → next release).
+   (dead swarm or stall → next release, unless you picked the release
+   yourself: then it keeps waiting).
 3. The finished video is **hardlinked** into
    `media/movies/<Title> (<Year>) [tmdbid-<id>]/` (no copy, no extra space) and
    Jellyfin is asked to scan it → `ready`.

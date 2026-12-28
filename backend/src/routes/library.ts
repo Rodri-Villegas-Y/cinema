@@ -32,7 +32,12 @@ import {
   type LibraryStore,
 } from '../library.js';
 import type { RequireAuth } from '../auth-plugin.js';
-import type { Downloads, ItemProgress } from '../downloads.js';
+import {
+  savedProgress,
+  type Downloads,
+  type ItemProgress,
+  type ShownProgress,
+} from '../downloads.js';
 import type { Capabilities } from '../capabilities.js';
 import type { Events } from '../events.js';
 import { RemovalError, type Removal } from '../removal.js';
@@ -168,13 +173,13 @@ function candidateDto(candidate: IndexerCandidate) {
 /** Item shape sent to the UI (already camelCase from the store). */
 function itemDto(
   item: LibraryItem,
-  progress: ItemProgress | null = null,
+  progress: ShownProgress | null = null,
   upgrade: ItemUpgrade | null = null,
 ): Omit<
   LibraryItem,
   'selectedMagnetUrl' | 'upgradeMagnetUrl' | 'upgradeDownloadPath'
 > & {
-  progress: ItemProgress | null;
+  progress: ShownProgress | null;
   upgrade: ItemUpgrade | null;
 } {
   // The stored magnets are Prowlarr proxy urls with the api key in them and
@@ -214,10 +219,16 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
   const downloads = options.downloads;
   const lists = options.lists;
 
-  /** The progress bar only exists while the item is actually downloading. */
-  function progressOf(item: LibraryItem): ItemProgress | null {
-    if (item.mediaState !== 'downloading') return null;
-    return downloads?.progressFor(item.id) ?? null;
+  /**
+   * The live measurement while the item downloads; otherwise what an earlier
+   * run already got, so the bar does not vanish with the peers.
+   */
+  function progressOf(item: LibraryItem): ShownProgress | null {
+    const live =
+      item.mediaState === 'downloading'
+        ? (downloads?.progressFor(item.id) ?? null)
+        : null;
+    return live ?? savedProgress(item);
   }
 
   /**
@@ -469,6 +480,9 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           posterPath: movie.posterPath,
           mediaState: 'searching',
           qualityProfile: profile,
+          // Written with the state: the poller resumes a chosen release that
+          // is `searching`, so an old choice must not linger here.
+          selectedManual: false,
           error: null,
           // A manual retry starts a fresh automatic-retry window (S7).
           mediaRetryAt: null,
@@ -535,6 +549,8 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         selectedInfoHash: selected.infoHash,
         selectedMagnetUrl: selected.magnetUrl,
         selectedQuality: quality,
+        // A release the user chose is never swapped for another one.
+        selectedManual: chosen !== null,
         error: null,
       }) ?? item;
 
@@ -685,6 +701,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         upgradeMagnetUrl: selected.magnetUrl,
         upgradeQuality: quality,
         upgradeDownloadPath: null,
+        upgradeManual: chosenByUser,
       }) ?? item;
     events?.add(
       itemId,

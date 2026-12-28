@@ -17,6 +17,7 @@ import {
   progressLabel,
   progressPercent,
   readyLibraryItem,
+  savedLabel,
   subtitleBadge,
   subtitleStateLabel,
   unlistedItems,
@@ -287,6 +288,19 @@ describe('download progress text (S2)', () => {
         etaSeconds: null,
       }),
     ).toBe('50%');
+  });
+
+  it('names the release only for a saved measurement', () => {
+    const live = {
+      fraction: 0.99,
+      downloadedBytes: 99,
+      totalBytes: 100,
+      etaSeconds: null,
+    };
+    expect(savedLabel(live)).toBeNull();
+    expect(savedLabel({ ...live, savedFrom: 'Release A' })).toBe(
+      'Downloaded so far from Release A',
+    );
   });
 
   it('clamps a fraction outside 0..1', () => {

@@ -126,7 +126,7 @@ export type SubtitleState =
   | 'none'
   | 'failed';
 
-/** Latest download measurement, sent only while the item downloads (S2). */
+/** Latest download measurement: live, or what an earlier try left (S2). */
 export interface DownloadProgress {
   /** 0..1. */
   fraction: number;
@@ -135,6 +135,11 @@ export interface DownloadProgress {
   totalBytes: number;
   /** Seconds left; `null` when qBittorrent has no estimate. */
   etaSeconds: number | null;
+  /**
+   * Set when nothing is downloading right now: the release whose unfinished
+   * data this measurement describes.
+   */
+  savedFrom?: string;
 }
 
 /**
@@ -172,7 +177,7 @@ export interface LibraryItem {
   error: string | null;
   /** The user lists this movie belongs to (T2/S3); `[]` when in none. */
   listIds: number[];
-  /** Only while `mediaState` is `downloading`, otherwise `null` (S2). */
+  /** `null` when nothing was ever downloaded, or once it is complete (S2). */
   progress: DownloadProgress | null;
   /** The better-version download in flight (S8), `null` when there is none. */
   upgrade: ItemUpgrade | null;

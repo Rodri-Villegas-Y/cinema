@@ -228,6 +228,29 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN media_retry_since INTEGER;
     `,
   },
+  {
+    version: 16,
+    name: 'manual_release',
+    sql: `
+      -- Whether the user picked the release by hand (advanced download): such
+      -- a run never falls back to another release, also after a restart.
+      ALTER TABLE items ADD COLUMN selected_manual INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE items ADD COLUMN upgrade_manual INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 17,
+    name: 'partial_download',
+    sql: `
+      -- The most complete unfinished download of the item, so its progress
+      -- stays visible after the run gave up or qBittorrent went away.
+      ALTER TABLE items ADD COLUMN partial_info_hash TEXT;
+      ALTER TABLE items ADD COLUMN partial_title TEXT;
+      ALTER TABLE items ADD COLUMN partial_fraction REAL;
+      ALTER TABLE items ADD COLUMN partial_downloaded_bytes INTEGER;
+      ALTER TABLE items ADD COLUMN partial_total_bytes INTEGER;
+    `,
+  },
 ];
 
 export type Db = Database.Database;
