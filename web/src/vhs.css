@@ -1,0 +1,670 @@
+/*
+ * VHS shelf — the user's lists as cassettes (odd/tasks/movie-lists.md,
+ * L7/L8).
+ *
+ * Imported from `LibraryScreen.tsx`; every selector is prefixed (`vhs-` /
+ * `.vhs`) so it never fights `styles.css` or the theme tokens in
+ * `themes.css`. Motion is driven by state classes (`.vhs--active`,
+ * `.vhs--preview`) instead of `:hover`/`:focus-visible`, so a deselected or
+ * touched cassette never keeps moving, and the open cassette keeps lifting
+ * and spinning its reels when coming back from a movie (L8). Everything
+ * moving lives under `prefers-reduced-motion: no-preference`.
+ */
+
+/* --- heading + "New list" ----------------------------------------------- */
+
+.pagehead--library {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.vhs-newlist {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.vhs-newlist__open {
+  border: 1px solid var(--accent);
+  background: transparent;
+  font-weight: 700;
+}
+
+.vhs-newlist__open:hover,
+.vhs-newlist__open:focus-visible {
+  border-color: var(--accent-hover, var(--accent));
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vhs-newlist__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.vhs-newlist__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.vhs-newlist__field .field__input {
+  min-width: 14rem;
+}
+
+.vhs-newlist__error {
+  margin: 0;
+  color: #ffb3b8;
+  font-size: 0.85rem;
+}
+
+.vhs-notice {
+  margin: 0.2rem 0 0.6rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+/* --- cassette shelf ----------------------------------------------------- */
+
+.vhs-shelf {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  margin: 0 0 0.5rem;
+}
+
+.vhs-shelf__track {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  gap: 0.7rem;
+  min-width: 0;
+  padding: 0.9rem 0.3rem 0.85rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 0.3rem;
+  scrollbar-color: var(--panel-line, var(--line)) transparent;
+  scrollbar-width: none;
+}
+
+.vhs-shelf__track:focus-visible {
+  border-radius: 8px;
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.vhs-shelf__arrow {
+  z-index: 1;
+  flex: 0 0 auto;
+  align-self: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.vhs-shelf__arrow:disabled {
+  opacity: 0.3;
+}
+
+/* --- one cassette ------------------------------------------------------- */
+
+/* Six cassettes plus their five 0.7rem gaps fill the 1240px shelf. */
+.vhs {
+  position: relative;
+  display: flex;
+  flex: 0 0 calc((100% - 3.5rem) / 6);
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 8.4rem;
+  container-type: inline-size;
+  scroll-snap-align: start;
+}
+
+/* No background, border or shadow on the button: the shell is the artwork. */
+.vhs__button {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 2.4cqi;
+  background: none;
+  box-shadow: none;
+}
+
+/* Black molded plastic shell, landscape like a real VHS tape. */
+.vhs__body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3cqi;
+  aspect-ratio: 1.6;
+  padding: 8cqi 6cqi 5cqi;
+  overflow: hidden;
+  border: 1px solid #2e2e36;
+  border-radius: 2.4cqi;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.1) 0,
+      rgba(255, 255, 255, 0) 8%,
+      rgba(0, 0, 0, 0.45) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.022) 0 1px,
+      transparent 1px 3px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.16) 0 1px,
+      transparent 1px 2px
+    ),
+    linear-gradient(155deg, #232329 0%, #141419 42%, #0a0a0d 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.7),
+    inset 2px 0 4px rgba(0, 0, 0, 0.45),
+    0 6px 12px rgba(0, 0, 0, 0.55);
+}
+
+/* The hinged top flap seam of a VHS shell. */
+.vhs__flap {
+  position: absolute;
+  top: 3cqi;
+  right: 6cqi;
+  left: 6cqi;
+  height: 4cqi;
+  border-radius: 1.2cqi 1.2cqi 1.6cqi 1.6cqi;
+  background: linear-gradient(180deg, #33333c 0%, #1c1c22 55%, #09090c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 1px 0 rgba(255, 255, 255, 0.05),
+    0 2px 3px rgba(0, 0, 0, 0.85);
+}
+
+/* Inset screws of the shell, with a cross notch. */
+.vhs__screw {
+  position: absolute;
+  width: 3.4cqi;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    #4a4a54,
+    #17171b 62%,
+    #000 100%
+  );
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 1px 1px rgba(0, 0, 0, 0.9);
+}
+
+.vhs__screw::after {
+  content: '';
+  position: absolute;
+  inset: 18%;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 42%,
+      rgba(0, 0, 0, 0.85) 42% 58%,
+      transparent 58%
+    ),
+    linear-gradient(
+      0deg,
+      transparent 42%,
+      rgba(0, 0, 0, 0.85) 42% 58%,
+      transparent 58%
+    );
+  opacity: 0.8;
+}
+
+.vhs__screw--tl {
+  top: 7cqi;
+  left: 3cqi;
+}
+
+.vhs__screw--tr {
+  top: 7cqi;
+  right: 3cqi;
+}
+
+.vhs__screw--bl {
+  bottom: 3cqi;
+  left: 3cqi;
+}
+
+.vhs__screw--br {
+  bottom: 3cqi;
+  right: 3cqi;
+}
+
+/* Embossed "VHS" mark on the bottom band of the shell plastic. */
+.vhs__mark {
+  position: absolute;
+  bottom: 0.9cqi;
+  left: 8cqi;
+  color: rgba(196, 196, 208, 0.24);
+  font-size: 3.4cqi;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  text-shadow: 0 -1px 0 rgba(0, 0, 0, 0.7);
+}
+
+/* Reflective transparent window over the twin tape spools. */
+.vhs__window {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 94cqi;
+  height: 35cqi;
+  overflow: hidden;
+  border: 1px solid rgba(0, 0, 0, 0.85);
+  border-radius: 2.2cqi;
+  background:
+    linear-gradient(
+      115deg,
+      rgba(255, 255, 255, 0.16) 0 12%,
+      rgba(255, 255, 255, 0) 22% 62%,
+      rgba(255, 255, 255, 0.08) 74% 82%,
+      rgba(255, 255, 255, 0) 92%
+    ),
+    linear-gradient(180deg, rgba(18, 22, 30, 0.85), rgba(4, 5, 8, 0.94));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.9),
+    0 0 0 1cqi rgba(0, 0, 0, 0.45),
+    0 0 6cqi rgba(0, 0, 0, 0.5);
+}
+
+.vhs__glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    120deg,
+    rgba(255, 255, 255, 0.22) 0 16%,
+    rgba(255, 255, 255, 0.03) 20% 54%,
+    rgba(255, 255, 255, 0.1) 61% 69%,
+    transparent 75%
+  );
+}
+
+/* Tape spool: wound film rings on the outside, toothed hub in the middle. */
+.vhs__reel {
+  position: relative;
+  width: 34cqi;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      rgba(255, 255, 255, 0.05) 0 0.6cqi,
+      rgba(0, 0, 0, 0.5) 0.6cqi 1.2cqi
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      #2a211c 0 44%,
+      #443228 70%,
+      #1b1410 100%
+    );
+  box-shadow:
+    inset 0 0 2cqi rgba(0, 0, 0, 0.85),
+    0 0 1.5cqi rgba(0, 0, 0, 0.8);
+  transform-origin: 50% 50%;
+}
+
+.vhs__hub {
+  position: absolute;
+  inset: 26%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #0b0b0e 0 26%, transparent 27%),
+    repeating-conic-gradient(from 0deg, #f0ebdd 0 9deg, #8e8776 9deg 18deg);
+  box-shadow:
+    inset 0 0 0 0.4cqi rgba(0, 0, 0, 0.55),
+    0 0 1cqi rgba(0, 0, 0, 0.8);
+}
+
+.vhs__hub::after {
+  content: '';
+  position: absolute;
+  inset: 38%;
+  border-radius: 50%;
+  background: #08080b;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* A fuller tape pack hides more of the left hub, like a played-in tape. */
+.vhs__reel--left .vhs__hub {
+  inset: 34%;
+}
+
+.vhs__reel--right .vhs__hub {
+  inset: 27%;
+}
+
+/* Paper label: cream stock, bold condensed uppercase name, two stripes. */
+.vhs__label {
+  position: absolute;
+  top: 12cqi;
+  bottom: 9cqi;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1cqi;
+  width: 53cqi;
+  min-height: 0;
+  padding: 1.2cqi 2cqi;
+  overflow: hidden;
+  border-radius: 1cqi;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.55) 0 4%,
+      transparent 5%
+    ),
+    repeating-linear-gradient(
+      0deg,
+      rgba(0, 0, 0, 0.022) 0 1px,
+      transparent 1px 3px
+    ),
+    linear-gradient(180deg, #f7f0dc, #e9dfc6);
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.35),
+    0 0 0 0.4cqi rgba(0, 0, 0, 0.35);
+  color: #0c0b09;
+}
+
+.vhs__stripe {
+  flex-shrink: 0;
+  order: 1;
+  width: 100%;
+  height: 2.6cqi;
+  border-radius: 0.25cqi;
+}
+
+.vhs__stripe--top {
+  background: var(--vhs-stripe, #e0142f);
+}
+
+.vhs__stripe--bottom {
+  background: var(--vhs-stripe-alt, #ff6b7d);
+}
+
+.vhs__name {
+  display: -webkit-box;
+  width: 130%;
+  transform: scaleX(0.76);
+  min-height: 0;
+  overflow: hidden;
+  font-family:
+    Impact, 'Arial Narrow', 'Roboto Condensed', sans-serif;
+  font-size: 9.8cqi;
+  font-stretch: condensed;
+  font-weight: 900;
+  letter-spacing: 0.01em;
+  line-height: 1.04;
+  text-align: center;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.vhs__count {
+  order: 2;
+  flex-shrink: 0;
+  color: #30281f;
+  font-size: 5.6cqi;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/*
+ * Motion is state driven, never `:hover`/`:focus-visible` (L8): the selected
+ * cassette lifts and spins its reels for as long as its collection is open
+ * — also when coming back from a movie — and only a real mouse hover sets
+ * `.vhs--preview` (the component suppresses it after a deselect).
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .vhs__button {
+    transition: transform 180ms ease;
+  }
+
+  .vhs__body {
+    transition: box-shadow 180ms ease;
+  }
+
+  .vhs--preview .vhs__button,
+  .vhs--active .vhs__button {
+    transform: translateY(-0.5rem);
+  }
+
+  .vhs--drop .vhs__button {
+    transform: translateY(-0.35rem);
+  }
+
+  .vhs--preview .vhs__reel,
+  .vhs--active .vhs__reel {
+    animation: vhs-reel-spin 1.4s linear infinite;
+  }
+}
+
+/* Active cassette: red neon outline and the down triangle to its collection. */
+.vhs--active .vhs__body {
+  border-color: #ff2b45;
+  box-shadow:
+    0 0 0 2px #ff2b45,
+    0 0 18px rgba(255, 43, 69, 0.75),
+    0 8px 16px rgba(0, 0, 0, 0.6);
+}
+
+/* Preview shadow: the cassette is pulled slightly out of the shelf. */
+.vhs--preview:not(.vhs--active) .vhs__body {
+  box-shadow:
+    0 14px 22px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* A movie is hovering this cassette: it lights up as a drop target. */
+.vhs--drop .vhs__body {
+  border-color: #5fe0d6;
+  box-shadow:
+    0 0 0 2px #5fe0d6,
+    0 0 22px rgba(95, 224, 214, 0.7);
+}
+
+.vhs__triangle {
+  position: absolute;
+  top: calc(100% + 0.05rem);
+  left: 50%;
+  transform: translateX(-50%);
+  color: #ff2b45;
+  font-size: 0.72rem;
+  line-height: 1;
+  text-shadow: 0 0 8px rgba(255, 43, 69, 0.85);
+  z-index: 2;
+}
+
+/* --- the open collection: invisible panel, title/count + single × ------- */
+
+.vhs-collection {
+  position: relative;
+  margin: 0 0 1.2rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.vhs-collection__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  margin-bottom: 0.9rem;
+}
+
+.vhs-collection__title {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  margin-right: auto;
+}
+
+.vhs-collection__name {
+  margin: 0;
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-size: 1.4rem;
+  font-style: var(--title-style);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.vhs-collection__count {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.vhs-collection__close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  border: 1px solid var(--panel-line, var(--line));
+  border-radius: 50%;
+  background: transparent;
+  color: #fff4df;
+  font-size: 1.5rem;
+  line-height: 1;
+}
+
+.vhs-collection__close:hover,
+.vhs-collection__close:focus-visible {
+  border-color: var(--accent);
+}
+
+/*
+ * L9: the 300 ms VHS scanlines overlay, only over the shelf and only on a
+ * real A→B list change. Non-interactive and subtle: the movie grid below is
+ * never animated or remounted. The component renders it keyed by run id so
+ * rapid switches restart the animation.
+ */
+.vhs-shelf__scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16) 0 1px,
+      rgba(0, 0, 0, 0.22) 1px 3px
+    ),
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.1) 0 8%,
+      transparent 20% 78%,
+      rgba(255, 255, 255, 0.08) 90% 100%
+    );
+  animation: vhs-scanlines steps(4, end) forwards;
+}
+
+@keyframes vhs-scanlines {
+  0% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  15% {
+    opacity: 0.5;
+  }
+  35% {
+    opacity: 0.22;
+    transform: translateY(1px);
+  }
+  55% {
+    opacity: 0.42;
+    transform: translateY(-1px);
+  }
+  80% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vhs-reel-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- movie cards stay untouched, only draggable ------------------------- */
+
+.vhs-movies {
+  margin-bottom: 1rem;
+}
+
+.vhs-movie {
+  display: flex;
+  min-width: 0;
+}
+
+.vhs-movie > .libcard {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vhs-movie[draggable='true'] {
+  cursor: grab;
+}
+
+.vhs-movie[draggable='true']:active {
+  cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vhs-shelf__scanlines {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .vhs {
+    min-width: 156px;
+  }
+
+  .vhs-newlist__field .field__input {
+    min-width: 0;
+    width: 100%;
+  }
+}

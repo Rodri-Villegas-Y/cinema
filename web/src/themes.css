@@ -821,6 +821,7 @@ body::before {
 
 [data-theme='videoclub'] .pagehead__title,
 [data-theme='videoclub'] .detail__title,
+[data-theme='videoclub'] .vhs-collection__name,
 [data-theme='videoclub'] .row__title {
   color: var(--title-color);
   font-family: var(--font-title);
