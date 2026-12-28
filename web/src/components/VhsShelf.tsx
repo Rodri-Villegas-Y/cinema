@@ -1,12 +1,13 @@
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import type { LibraryItem, UserList } from '../lib/api';
 import {
+  VHS_INTERFERENCE_MS,
   listMovieCount,
   needsShelfCarousel,
   shelfArrows,
@@ -34,7 +35,7 @@ interface VhsShelfProps {
 const NO_ARROWS: ShelfArrows = { canPrev: false, canNext: false };
 
 /**
- * The wooden shelf of VHS cassettes, one per user list (L7). Six cassettes
+ * The shelf of VHS cassettes, one per user list (L7). Six cassettes
  * fit at 1240px; beyond that (or on a narrow window) the shelf becomes a
  * carousel: a keyboard-focusable scroll strip with accessible left/right
  * buttons and scroll snapping. The selected cassette is scrolled into view
@@ -53,24 +54,25 @@ export function VhsShelf({
   const [arrows, setArrows] = useState<ShelfArrows>(NO_ARROWS);
   const [overflowing, setOverflowing] = useState(false);
 
+  const carousel = needsShelfCarousel(lists.length) || overflowing;
+  const counts = useMemo(
+    () => lists.map((list) => listMovieCount(items, list.id)),
+    [items, lists],
+  );
+
   const measure = useCallback(() => {
     const track = trackRef.current;
     if (!track) return;
-    setArrows(
-      shelfArrows(track.scrollLeft, track.clientWidth, track.scrollWidth),
+    const next = shelfArrows(track.scrollLeft, track.clientWidth, track.scrollWidth);
+    setArrows((prev) =>
+      prev.canPrev === next.canPrev && prev.canNext === next.canNext ? prev : next,
     );
     setOverflowing(track.scrollWidth > track.clientWidth + 1);
   }, []);
 
-  useEffect(() => {
-    measure();
-    window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
-  }, [measure, lists.length]);
-
   // L8: the selected cassette must be visible even when it sits past the
   // first carousel page (e.g. returning from a movie with `?list=`).
-  useLayoutEffect(() => {
+  const reveal = useCallback(() => {
     const track = trackRef.current;
     if (!track || activeListId === null) return;
     const cassette = Array.from(
@@ -87,8 +89,19 @@ export function VhsShelf({
     if (Math.abs(target - track.scrollLeft) > 1) {
       track.scrollLeft = target;
     }
-    measure();
-  }, [activeListId, lists.length, measure]);
+  }, [activeListId]);
+
+  // Mounting the arrows narrows the track. Measure again with both in place,
+  // but never force the selection back into view during manual scrolling.
+  useLayoutEffect(() => {
+    function layout() {
+      reveal();
+      measure();
+    }
+    layout();
+    window.addEventListener('resize', layout);
+    return () => window.removeEventListener('resize', layout);
+  }, [carousel, lists, measure, reveal]);
 
   function scrollByWindow(direction: -1 | 1): void {
     const track = trackRef.current;
@@ -104,8 +117,6 @@ export function VhsShelf({
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     track.scrollTo({ left: target, behavior: reduced ? 'auto' : 'smooth' });
   }
-
-  const carousel = needsShelfCarousel(lists.length) || overflowing;
 
   return (
     <div className={`vhs-shelf${carousel ? ' vhs-shelf--carousel' : ''}`}>
@@ -128,12 +139,12 @@ export function VhsShelf({
         tabIndex={0}
         onScroll={measure}
       >
-        {lists.map((list) => (
+        {lists.map((list, index) => (
           <VhsCassette
             key={list.id}
             list={list}
             color={vhsColorFor(list.id)}
-            count={listMovieCount(items, list.id)}
+            count={counts[index]}
             active={list.id === activeListId}
             onSelect={onSelect}
             onDropMovie={onDropMovie}
@@ -155,6 +166,7 @@ export function VhsShelf({
         <span
           key={glitchRun}
           className="vhs-shelf__scanlines"
+          style={{ animationDuration: `${VHS_INTERFERENCE_MS}ms` }}
           aria-hidden="true"
         />
       )}

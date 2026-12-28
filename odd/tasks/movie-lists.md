@@ -224,3 +224,5 @@ Deleting a list never deletes movies (S5 keeps them visible unlisted).
   test/library.test.ts test/routes.test.ts` 114 passed, web typecheck
   clean. No App/routing changes; parent runs browser checks, full
   suite/build and deployment.
+
+- **L10** — Follow-up to the seven VHS review advisories ("perfecto, corrige estos detalles"). The page heading stays `Library` on open and close; the collection heading identifies the selected list below the shelf. This supersedes the combined page heading from L5. Both close controls clear confirmations and stop the shelf overlay. Its CSS and timer share `VHS_INTERFERENCE_MS`. After creation, keep the returned list and existing selection visible if the refresh fails; `Retry lists` repeats only the read. Recheck visibility after carousel arrows mount and reuse counts across scrolls. Browser checks: run `npm run dev --workspace web` and open `/test/vhs.browser.html` on the dev server. The fixture uses mock data, not the live library.

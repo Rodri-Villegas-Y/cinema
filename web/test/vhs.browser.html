@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>VHS browser regression — Cinema</title>
+    <style>
+      #stage { width: 550px; max-width: 100%; }
+      #results { white-space: pre-wrap; }
+      [data-status="fail"] { color: #ff8787; }
+    </style>
+  </head>
+  <body>
+    <h2 id="summary" role="status">Running VHS browser checks…</h2>
+    <ol id="results"></ol>
+    <main id="stage"></main>
+    <script type="module" src="./vhs.browser.jsx"></script>
+  </body>
+</html>

@@ -594,7 +594,7 @@
       transparent 20% 78%,
       rgba(255, 255, 255, 0.08) 90% 100%
     );
-  animation: vhs-scanlines 300ms steps(4, end) 1;
+  animation: vhs-scanlines steps(4, end) forwards;
 }
 
 @keyframes vhs-scanlines {

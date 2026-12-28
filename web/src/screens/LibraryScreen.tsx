@@ -66,14 +66,27 @@ export function LibraryScreen() {
     watchedState.status === 'ready' ? watchedState.data : [],
   );
 
-  // S1: the user's lists, read on mount — "New list" here bumps the key so
-  // the new cassette appears without an F5.
+  // Keep the last successful shelf while refreshing. Retrying a failed read
+  // must never replay a successful creation or reset the open collection.
+  const [userLists, setUserLists] = useState<UserList[]>([]);
   const [listsVersion, setListsVersion] = useState(0);
-  const listsState = useAsync<UserList[]>(
-    () => api.lists().then((all) => all.lists),
-    `library:lists:${listsVersion}`,
-  );
-  const userLists = listsState.status === 'ready' ? listsState.data : [];
+  const [listsFailed, setListsFailed] = useState(false);
+  const refreshLists = () => setListsVersion((current) => current + 1);
+  useEffect(() => {
+    let active = true;
+    setListsFailed(false);
+    api.lists().then(
+      ({ lists }) => {
+        if (active) setUserLists(lists);
+      },
+      () => {
+        if (active) setListsFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [listsVersion]);
 
   // S7 (L3): the open list is an internal filter of the same grid, not a
   // separate page; `null` is the unfiltered Library.
@@ -124,9 +137,10 @@ export function LibraryScreen() {
 
   /** L7: a second click on the open cassette closes its collection (S7). */
   function handleSelectList(list: UserList): void {
+    if (openList?.id === list.id) return handleCloseCollection();
     setNotice(null);
-    const currentListId = openList ? openList.id : null;
-    const nextListId = currentListId === list.id ? null : list.id;
+    const currentListId = openList?.id ?? null;
+    const nextListId = list.id;
     const switched = vhsListSwitch(currentListId, nextListId);
     setOpenListId(nextListId);
     clearGlitchTimer();
@@ -145,6 +159,7 @@ export function LibraryScreen() {
 
   /** L9: closing a collection never plays the scanlines. */
   function handleCloseCollection(): void {
+    setNotice(null);
     clearGlitchTimer();
     setShelfGlitchRun(0);
     setOpenListId(null);
@@ -184,7 +199,12 @@ export function LibraryScreen() {
         setCreating(false);
         setNewName('');
         setNotice(`Created the list ${created.list.name}.`);
-        setListsVersion((current) => current + 1);
+        setUserLists((lists) =>
+          lists.some((list) => list.id === created.list.id)
+            ? lists
+            : [...lists, created.list],
+        );
+        refreshLists();
       },
       (error: unknown) => {
         setBusy(false);
@@ -196,9 +216,7 @@ export function LibraryScreen() {
   return (
     <div className="page">
       <header className="pagehead pagehead--library">
-        <h1 className="pagehead__title">
-          Library
-        </h1>
+        <h1 className="pagehead__title">Library</h1>
         <div className="vhs-newlist">
           {creating ? (
             <form className="vhs-newlist__form" onSubmit={handleCreateList}>
@@ -256,6 +274,14 @@ export function LibraryScreen() {
       {state.status === 'loading' && <LoadingNotice />}
       {state.status === 'error' && <ErrorNotice error={state.error} />}
       {actionError !== null && <ErrorNotice error={actionError} />}
+      {listsFailed && (
+        <div className="notice notice--error" role="alert">
+          Could not load lists.{' '}
+          <button type="button" className="btn btn--ghost" onClick={refreshLists}>
+            Retry lists
+          </button>
+        </div>
+      )}
       {notice !== null && (
         <p className="vhs-notice" role="status">
           {notice}
