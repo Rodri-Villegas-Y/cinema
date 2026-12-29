@@ -11,7 +11,7 @@ export interface OptionItem {
 }
 
 /**
- * The "+ Options" menu of the movie detail: every secondary action in one
+ * The "Options" (ellipsis) menu of the movie detail: every secondary action in one
  * panel, so the action row stays short. Same in-page panel as the
  * lists and genre dropdowns (outside click and Escape close it); a phone
  * shows it as a bottom sheet (styles.css, phone block).
@@ -29,10 +29,14 @@ export function OptionsMenu({ items }: { items: OptionItem[] }) {
       if (ev.key === 'Escape') setOpen(false);
     };
     document.addEventListener('mousedown', onOutside);
+    document.addEventListener('focusin', onOutside);
+    document.addEventListener('click', onOutside);
     document.addEventListener('touchstart', onOutside);
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('focusin', onOutside);
+      document.removeEventListener('click', onOutside);
       document.removeEventListener('touchstart', onOutside);
       document.removeEventListener('keydown', onKeyDown);
     };
@@ -44,13 +48,25 @@ export function OptionsMenu({ items }: { items: OptionItem[] }) {
     <div className="dropdown optmenu" ref={rootRef}>
       <button
         type="button"
-        className="btn btn--ghost btn--xl optmenu__button"
+        className="btn btn--ghost optmenu__button"
         onClick={() => setOpen((on) => !on)}
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label="Options"
         title="More actions for this movie"
       >
-        + Options
+        <svg
+          className="detail__icon"
+          viewBox="0 0 24 24"
+          width="20"
+          height="20"
+          aria-hidden="true"
+          fill="currentColor"
+        >
+          <circle cx="5" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="19" cy="12" r="2" />
+        </svg>
       </button>
       {open && (
         <ul className="dropdown__panel" role="menu" aria-label="Options">

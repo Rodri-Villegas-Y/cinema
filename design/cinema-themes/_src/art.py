@@ -1,49 +1,5 @@
-import math, random
+import random
 
-def _bez(p0,p1,p2,p3,t):
-    u=1-t
-    return (u**3*p0[0]+3*u*u*t*p1[0]+3*u*t*t*p2[0]+t**3*p3[0], u**3*p0[1]+3*u*u*t*p1[1]+3*u*t*t*p2[1]+t**3*p3[1])
-
-def _spine(p0,p1,p2,p3,n,w0,w1,h):
-    out=[]
-    pts=[_bez(p0,p1,p2,p3,i/(n-1)) for i in range(n)]
-    for i,(x,y) in enumerate(pts):
-        a=pts[min(i+1,n-1)]; b=pts[max(i-1,0)]
-        ang=math.degrees(math.atan2(a[1]-b[1],a[0]-b[0]))
-        w=w0+(w1-w0)*i/(n-1)
-        out.append(f'<g transform="translate({x:.1f},{y:.1f}) rotate({ang+90:.1f})"><ellipse rx="{w:.1f}" ry="{h:.1f}" fill="url(#bone)"/><ellipse rx="{w*0.82:.1f}" ry="{h*0.35:.1f}" cy="{-h*0.35:.1f}" fill="rgba(255,255,255,.10)"/><ellipse rx="{w*0.25:.1f}" ry="{h*0.6:.1f}" fill="#05090a" opacity=".7"/></g>')
-    return ''.join(out)
-
-def biomech_svg():
-    r=random.Random(7)
-    tube=lambda d,w: f'<path d="{d}" fill="none" stroke="#030505" stroke-width="{w+8}"/><path d="{d}" fill="none" stroke="url(#metal)" stroke-width="{w}"/><path d="{d}" fill="none" stroke="rgba(190,220,215,.22)" stroke-width="{max(2,w*0.12):.0f}" stroke-dasharray="2 {w*0.35:.0f}"/>'
-    arches=''.join(f'<ellipse cx="720" cy="{150+i*6}" rx="{70+i*46}" ry="{120+i*40}" fill="none" stroke="rgba(130,170,165,{0.20-i*0.012:.3f})" stroke-width="{3+i*1.4:.1f}"/>' for i in range(14))
-    ribsL=_spine((40,-40),(170,250),(-40,520),(110,960),26,58,30,15)
-    ribsR=_spine((1400,-40),(1270,250),(1480,520),(1330,960),26,58,30,15)
-    ribsTop=_spine((180,20),(520,120),(920,120),(1260,20),30,22,22,9)
-    tubes=tube("M -20 300 C 120 360, 60 520, 190 640 S 120 880, 210 940",46)+tube("M 1460 260 C 1320 330, 1400 520, 1250 640 S 1320 860, 1230 940",46)+tube("M 0 120 C 200 60, 300 200, 420 90",26)+tube("M 1440 120 C 1240 60, 1140 200, 1020 90",26)
-    cables=''.join(f'<path d="M {x} 0 C {x+r.randint(-40,40)} 200, {x+r.randint(-80,80)} 500, {x+r.randint(-30,30)} 900" fill="none" stroke="rgba(40,55,57,.9)" stroke-width="{r.randint(3,8)}"/>' for x in [70,95,120,1320,1345,1372])
-    lights=''.join(f'<ellipse cx="{x}" cy="{y}" rx="9" ry="5" fill="#ffae3a" opacity=".85" filter="url(#bl)"/>' for x,y in [(42,360),(46,384),(50,408),(54,432),(58,456)])
-    return f'''<svg class="art-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-<defs>
-<radialGradient id="tun" cx="50%" cy="18%" r="45%"><stop offset="0" stop-color="#7ff5e6" stop-opacity=".55"/><stop offset=".35" stop-color="#1f6f69" stop-opacity=".35"/><stop offset="1" stop-color="#040708" stop-opacity="0"/></radialGradient>
-<radialGradient id="vig" cx="50%" cy="50%" r="75%"><stop offset=".55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".85"/></radialGradient>
-<radialGradient id="bone" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#7d8f8c"/><stop offset=".45" stop-color="#2e3b3c"/><stop offset="1" stop-color="#070b0c"/></radialGradient>
-<linearGradient id="metal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a1012"/><stop offset=".45" stop-color="#4a5d5f"/><stop offset=".55" stop-color="#7d908d"/><stop offset="1" stop-color="#0a1012"/></linearGradient>
-<radialGradient id="pod" cx="50%" cy="55%" r="55%"><stop offset="0" stop-color="#ffcf7a"/><stop offset=".3" stop-color="#e2701c"/><stop offset=".7" stop-color="#3a1606"/><stop offset="1" stop-color="#0b0503"/></radialGradient>
-<filter id="bl" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>
-<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 .5  0 0 0 0 .6  0 0 0 0 .6  0 0 0 .06 0"/></filter>
-</defs>
-<rect width="1440" height="900" fill="#040708"/>
-<rect width="1440" height="900" fill="url(#tun)"/>
-{arches}
-<path d="M 700 250 L 704 210 L 712 206 L 716 250 Z" fill="#071012" opacity=".9"/><circle cx="708" cy="200" r="5" fill="#071012"/>
-{cables}{tubes}{ribsTop}{ribsL}{ribsR}
-<g transform="translate(1376 430)"><rect x="-38" y="-110" width="76" height="220" rx="38" fill="#141c1e" stroke="#3b4a4c" stroke-width="5"/><rect x="-30" y="-100" width="60" height="200" rx="30" fill="url(#pod)"/><ellipse cx="0" cy="10" rx="40" ry="90" fill="#ff9a3c" opacity=".35" filter="url(#bl)"/><path d="M -6 -20 c 18 -6 22 26 4 34 c -14 6 -20 -8 -10 -14" fill="none" stroke="#5a2408" stroke-width="5" opacity=".8"/></g>
-{lights}
-<rect width="1440" height="900" filter="url(#grain)"/>
-<rect width="1440" height="900" fill="url(#vig)"/>
-</svg>'''
 
 def videoclub_svg():
     r=random.Random(11)

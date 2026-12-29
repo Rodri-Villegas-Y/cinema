@@ -1,0 +1,245 @@
+/*
+ * Movie detail only: poster, information with one row of actions, and the
+ * status panel on the right. This file loads before styles.css and themes.css,
+ * so its selectors win by specificity, not by order.
+ */
+
+.detail.detail {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr) 295px;
+  gap: 28px;
+  align-items: start;
+}
+
+.detail .detail__art {
+  width: 210px;
+  height: 315px;
+}
+
+.detail .detail__status {
+  align-self: center;
+  min-width: 0;
+}
+
+.detail .detail__back {
+  margin: 0 0 8px;
+  padding: 2px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.detail .detail__back:hover,
+.detail .detail__back:focus-visible {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+.detail .detail__title {
+  margin: 0 0 8px;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+[data-theme='videoclub'] .detail .detail__title {
+  font-weight: 400;
+  font-size: 40px;
+}
+
+.detail .detail__original {
+  margin: -2px 0 8px;
+}
+
+.detail .detail__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.detail .detail__meta li + li::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--muted);
+}
+
+.detail .detail__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.detail .detail__credit {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+
+.detail .detail__credit .linkbtn {
+  font-size: 14px;
+}
+
+.detail .detail__synopsis {
+  margin: 0;
+}
+
+.detail .detail__actions {
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.detail .detail__actions .btn {
+  gap: 7px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 clamp(8px, 7vw - 75px, 16px);
+  font-size: 16px;
+  white-space: nowrap;
+  border-radius: 10px;
+}
+
+.detail .detail__actions .btn--ghost {
+  border-color: var(--btn-line, var(--muted));
+  background: var(--btn-bg, var(--panel));
+  color: var(--btn-text, var(--panel-text));
+}
+
+.detail .detail__actions .btn.btn--ghost:hover,
+.detail .detail__actions .btn.btn--ghost:focus-visible,
+.detail .detail__actions .btn.btn--ghost[aria-expanded='true'] {
+  background: var(--btn-hover-bg, var(--focus));
+  color: var(--btn-hover-text, var(--bg));
+}
+
+.detail .detail__separator {
+  width: 1px;
+  height: 28px;
+  margin: 0 3px;
+  background: var(--line);
+}
+
+.detail .detail__icon {
+  flex: none;
+}
+
+.detail .detail__actions .dropdown {
+  flex: none;
+  min-width: 0;
+}
+
+.detail .detail__actions .optmenu__button {
+  width: 48px;
+  padding: 0;
+}
+
+.detail .detail__actions .dropdown__panel {
+  color: var(--panel-text);
+  background: var(--panel);
+  border-color: var(--panel-line);
+}
+
+.detail .detail__actions .dropdown__option:hover,
+.detail .detail__actions .dropdown__option:focus-visible,
+.detail .detail__actions .dropdown__option--active {
+  color: var(--panel-text);
+  background: color-mix(in srgb, var(--accent) 20%, var(--panel));
+}
+
+.detail .detail__actions .dropdown__caret {
+  flex: none;
+  color: inherit;
+}
+
+.detail .detail__actions .btn[aria-expanded='true'] .dropdown__caret {
+  transform: rotate(180deg);
+}
+
+@media (min-width: 601px) and (min-height: 501px) {
+  .detail .detail__actions .optmenu .dropdown__panel {
+    left: auto;
+    right: 0;
+  }
+}
+
+@media (min-width: 1220px) {
+  .detail .detail__actions .btn--primary {
+    min-width: 122px;
+  }
+}
+
+@media (min-width: 1200px) and (max-width: 1279px) {
+  .detail .detail__actions {
+    gap: 6px;
+  }
+
+  .detail .detail__actions .btn {
+    font-size: 15px;
+    gap: 5px;
+  }
+}
+
+/* Too narrow for three columns: the status goes under the information. */
+@media (max-width: 1199px) {
+  .detail.detail {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+
+  .detail .detail__status {
+    grid-column: 2;
+  }
+}
+
+/* Phone: one column. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .detail.detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .detail .detail__art {
+    grid-row: auto;
+    justify-self: center;
+    width: 160px;
+    height: 240px;
+  }
+
+  .detail .detail__info {
+    display: block;
+    min-width: 0;
+  }
+
+  .detail .detail__status {
+    grid-column: 1;
+  }
+
+  .detail .detail__title,
+  [data-theme='videoclub'] .detail .detail__title {
+    font-size: 26px;
+  }
+
+  .detail .detail__actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+  }
+
+  .detail .detail__actions .detail__bookmark {
+    grid-column: 1;
+  }
+
+  .detail .detail__actions .btn {
+    font-size: 14px;
+    padding-inline: 4px;
+    gap: 4px;
+  }
+
+  .detail .detail__separator {
+    display: none;
+  }
+}

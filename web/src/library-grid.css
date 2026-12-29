@@ -1,0 +1,36 @@
+/*
+ * S10: the static status pills of a Library card, stacked, each short label on
+ * one line (S15). Theme colours come from themes.css.
+ */
+.libcard .libcard__states {
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Three classes outrank the Videoclub sticker size and the compact grid. */
+.libcard .libcard__states .badge {
+  position: relative;
+  gap: 0.25rem;
+  padding-inline: 0.3rem;
+  overflow: visible;
+  font-size: 0.66rem;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+/* The full state name, for assistive technology only. */
+.libcard .badge__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The CC icon never breaks into two lines on a phone. */
+.libcard__states .badge__icon {
+  flex: none;
+  white-space: nowrap;
+}

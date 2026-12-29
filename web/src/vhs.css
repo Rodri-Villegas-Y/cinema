@@ -74,7 +74,6 @@
   position: relative;
   display: flex;
   align-items: stretch;
-  gap: 0.5rem;
   margin: 0 0 0.5rem;
 }
 
@@ -85,6 +84,8 @@
   flex: 1 1 auto;
   gap: 0.7rem;
   min-width: 0;
+  /* Keep room for focus rings without indenting the first film. */
+  margin-inline: -0.3rem;
   padding: 0.9rem 0.3rem 0.85rem;
   overflow-x: auto;
   scroll-snap-type: x proximity;
@@ -99,20 +100,29 @@
   outline-offset: 2px;
 }
 
+/* Same arrow as the Dashboard rows (S3): the shared `.scroll-arrow` in
+   styles.css owns the size, palette and the hide-at-the-edge state. */
 .vhs-shelf__arrow {
-  z-index: 1;
-  flex: 0 0 auto;
-  align-self: center;
-  width: 2.6rem;
-  height: 2.6rem;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 1.6rem;
-  line-height: 1;
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
 }
 
-.vhs-shelf__arrow:disabled {
-  opacity: 0.3;
+.vhs-shelf__arrow--prev {
+  left: 0;
+}
+
+.vhs-shelf__arrow--next {
+  right: 0;
+}
+
+/* As on Dashboard, phones use the native horizontal swipe. */
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .vhs-shelf__arrow {
+    display: none;
+  }
 }
 
 /* --- one cassette ------------------------------------------------------- */
@@ -551,23 +561,6 @@
 
 .vhs-collection__close {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2.6rem;
-  height: 2.6rem;
-  padding: 0;
-  border: 1px solid var(--panel-line, var(--line));
-  border-radius: 50%;
-  background: transparent;
-  color: #fff4df;
-  font-size: 1.5rem;
-  line-height: 1;
-}
-
-.vhs-collection__close:hover,
-.vhs-collection__close:focus-visible {
-  border-color: var(--accent);
 }
 
 /*
@@ -667,4 +660,183 @@
     min-width: 0;
     width: 100%;
   }
+}
+
+/*
+ * Classic only (S7): the same list control drawn as a strip of 35mm
+ * celluloid. Everything is scoped to the Classic theme, so the Videoclub
+ * cassette above stays as it is. The reel window becomes the frame row and
+ * the paper label becomes the exposed frame that carries the name and count.
+ */
+[data-theme='classic'] .vhs__button {
+  border-radius: 1cqi;
+}
+
+[data-theme='classic'] .vhs__button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+/* Acetate base: near-black with a warm cast and a diagonal gloss. */
+[data-theme='classic'] .vhs__body {
+  padding: 0;
+  border-color: #34303c;
+  border-radius: 1cqi;
+  background:
+    linear-gradient(
+      112deg,
+      transparent 0 18%,
+      rgba(255, 255, 255, 0.13) 30%,
+      rgba(255, 255, 255, 0.02) 42% 68%,
+      rgba(139, 198, 255, 0.09) 78%,
+      transparent 88%
+    ),
+    linear-gradient(180deg, #241a1c 0%, #130f15 45%, #1d1417 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 6px 12px rgba(0, 0, 0, 0.55);
+}
+
+/* Sprocket holes punched along both edges. */
+[data-theme='classic'] .vhs__body::before,
+[data-theme='classic'] .vhs__body::after {
+  content: '';
+  position: absolute;
+  right: 1cqi;
+  left: 1cqi;
+  height: 9cqi;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='18' viewBox='0 0 16 18'%3E%3Crect x='4' y='3.5' width='8' height='11' rx='2.2' fill='%23070a17' stroke='%238fb6d9' stroke-opacity='.55'/%3E%3C/svg%3E");
+  background-repeat: round no-repeat;
+  background-size: 8cqi 9cqi;
+  pointer-events: none;
+}
+
+[data-theme='classic'] .vhs__body::before {
+  top: 1cqi;
+}
+
+[data-theme='classic'] .vhs__body::after {
+  bottom: 1cqi;
+}
+
+/* One exact sprocket pitch per cycle; round would resize tiles to fit. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme='classic'] .vhs--preview .vhs__body::before,
+  [data-theme='classic'] .vhs--preview .vhs__body::after,
+  [data-theme='classic'] .vhs--active .vhs__body::before,
+  [data-theme='classic'] .vhs--active .vhs__body::after {
+    background-repeat: repeat no-repeat;
+    animation: film-advance 360ms linear infinite;
+  }
+}
+
+@keyframes film-advance {
+  to {
+    background-position-x: -8cqi;
+  }
+}
+
+[data-theme='classic'] .vhs__flap,
+[data-theme='classic'] .vhs__screw,
+[data-theme='classic'] .vhs__mark,
+[data-theme='classic'] .vhs__reel,
+[data-theme='classic'] .vhs__glare,
+[data-theme='classic'] .vhs__stripe {
+  display: none;
+}
+
+/* Frame row: the edges of the neighbouring frames and the dark frame lines. */
+[data-theme='classic'] .vhs__window {
+  position: absolute;
+  top: 11.5cqi;
+  right: 0;
+  bottom: 11.5cqi;
+  left: 0;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 0 8cqi,
+      #050407 8cqi 11cqi,
+      transparent 11cqi 89cqi,
+      #050407 89cqi 92cqi,
+      transparent 92cqi
+    ),
+    linear-gradient(165deg, #1d4f7a 0%, #202a66 50%, #4a2a78 100%);
+  box-shadow:
+    0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* The exposed frame: deep emulsion with a cyan and violet light leak. */
+[data-theme='classic'] .vhs__label {
+  top: 11.5cqi;
+  right: 11cqi;
+  bottom: 11.5cqi;
+  left: 11cqi;
+  gap: 2cqi;
+  width: auto;
+  border-radius: 1.6cqi;
+  background:
+    radial-gradient(
+      ellipse at 0 0,
+      rgba(34, 211, 238, 0.34),
+      transparent 60%
+    ),
+    radial-gradient(
+      ellipse at 100% 100%,
+      rgba(139, 92, 246, 0.42),
+      transparent 62%
+    ),
+    linear-gradient(160deg, #13294d, #0b1024 55%, #1a1138);
+  box-shadow:
+    inset 0 0 0 1px rgba(150, 200, 255, 0.35),
+    inset 0 0 6cqi rgba(0, 0, 0, 0.55);
+  color: #f2f7ff;
+}
+
+[data-theme='classic'] .vhs__name {
+  width: 100%;
+  transform: none;
+  font-family: var(--font-display);
+  font-size: 9cqi;
+  font-stretch: normal;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.12;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+}
+
+[data-theme='classic'] .vhs__count {
+  color: #9fe8f7;
+  font-size: 6cqi;
+}
+
+[data-theme='classic'] .vhs--preview:not(.vhs--active) .vhs__body {
+  border-color: #6f86c9;
+}
+
+[data-theme='classic'] .vhs--active .vhs__body {
+  border-color: #22d3ee;
+  box-shadow:
+    0 0 0 2px #22d3ee,
+    0 0 18px rgba(34, 211, 238, 0.6),
+    0 8px 16px rgba(0, 0, 0, 0.6);
+}
+
+/* After the active rule: the drop target shows on the open list too. */
+[data-theme='classic'] .vhs--drop .vhs__body {
+  border-color: #8b5cf6;
+  box-shadow:
+    0 0 0 3px #8b5cf6,
+    0 0 22px rgba(139, 92, 246, 0.8);
+}
+
+[data-theme='classic'] .vhs__triangle {
+  color: #22d3ee;
+  text-shadow: 0 0 8px rgba(34, 211, 238, 0.85);
 }

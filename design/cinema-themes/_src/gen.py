@@ -23,6 +23,8 @@ I = {
  'reset':'<path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
  'pause':'<path d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/>',
  'trash':'<path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
+ 'x':'<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+ 'chevron':'<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
 }
 def ic(n, s=18): return f'<svg class="ic" width="{s}" height="{s}" viewBox="0 0 24 24" aria-hidden="true">{I[n]}</svg>'
 
@@ -30,30 +32,13 @@ CSS = r"""
 *{box-sizing:border-box}
 html{font-size:16px}
 body{margin:0;min-height:100vh;font-family:var(--font-body);color:var(--text);background:var(--bg);overflow-x:hidden;line-height:1.4}
-body[data-theme=classic]{--bg:#08080c;--bg-soft:#12121a;--bg-hover:#21222f;--line:#2c2d3d;--text:#f5f5f8;--muted:#a7a8bc;--accent:#e50914;--accent-hover:#ff1f2b;--focus:#64b5ff;--radius:14px;--shadow:0 18px 40px rgba(0,0,0,.55);--font-body:'Segoe UI','Noto Sans',system-ui,-apple-system,sans-serif;--font-display:var(--font-body);--font-title:var(--font-body);--title-style:normal;--title-color:var(--text);--title-shadow:none;--nav-transform:none;--panel:#12121a;--panel-text:#f5f5f8;--panel-muted:#a7a8bc;--panel-line:#2c2d3d;--input-bg:#08080c;--input-text:#f5f5f8;--card-bg:#12121a;--card-line:#2c2d3d;--glow:none;--brand-color:#e50914;--brand-spacing:.28em}
-body[data-theme=biomech]{--bg:#040708;--bg-soft:rgba(10,18,20,.86);--bg-hover:rgba(30,48,50,.92);--line:rgba(110,190,180,.3);--text:#e8f1ef;--muted:#a3b8b5;--accent:#d4121e;--accent-hover:#f02331;--focus:#5ff0dc;--radius:12px;--shadow:0 18px 50px rgba(0,0,0,.8);--font-body:'Segoe UI','Noto Sans',system-ui,sans-serif;--font-display:'Segoe UI Semibold','Segoe UI',system-ui,sans-serif;--font-title:'Segoe UI',system-ui,sans-serif;--title-style:normal;--title-color:#f2f6f5;--title-shadow:0 2px 18px rgba(0,0,0,.9);--nav-transform:none;--panel:rgba(6,13,15,.82);--panel-text:#e8f1ef;--panel-muted:#a3b8b5;--panel-line:rgba(110,190,180,.32);--input-bg:rgba(2,6,8,.9);--input-text:#e8f1ef;--card-bg:rgba(11,17,19,.92);--card-line:rgba(150,180,175,.26);--glow:0 0 18px rgba(212,18,30,.55);--brand-color:#e0202c;--brand-spacing:.45em}
+body[data-theme=classic]{--bg:#070a17;--bg-soft:#0f1631;--bg-hover:#1b2649;--line:#2b3966;--text:#f2f5ff;--muted:#9fb0d8;--accent:#3b6fe0;--accent-hover:#5b8cff;--accent-cyan:#22d3ee;--accent-violet:#8b5cf6;--focus:#67e8f9;--radius:14px;--shadow:0 18px 40px rgba(0,0,0,.55);--font-body:'Segoe UI','Noto Sans',system-ui,-apple-system,sans-serif;--font-display:var(--font-body);--font-title:var(--font-body);--title-style:normal;--title-color:var(--text);--title-shadow:none;--nav-transform:none;--panel:#0c1226;--panel-text:#f2f5ff;--panel-muted:#9fb0d8;--panel-line:#2b3966;--input-bg:#080d1c;--input-text:#f2f5ff;--card-bg:#0f1631;--card-line:#2b3966;--glow:none;--brand-color:#3b6fe0;--brand-spacing:.28em}
 body[data-theme=videoclub]{--bg:#130e22;--bg-soft:#211a38;--bg-hover:#2e2550;--line:#4a3d72;--text:#fbf3e4;--muted:#cfc3e6;--accent:#c8102e;--accent-hover:#e5203f;--focus:#ffd23f;--radius:6px;--shadow:0 14px 30px rgba(0,0,0,.6);--font-body:'Segoe UI','Noto Sans',system-ui,sans-serif;--font-display:Impact,Haettenschweiler,'Arial Narrow Bold','Segoe UI',sans-serif;--font-title:'Brush Script MT','Segoe Script',cursive;--title-style:italic;--title-color:#ff4f6d;--title-shadow:0 0 6px rgba(255,60,100,.9),0 0 22px rgba(255,40,90,.6);--nav-transform:uppercase;--panel:#efe3c8;--panel-text:#2a2018;--panel-muted:#5b4a36;--panel-line:#b9a682;--input-bg:#fffaf0;--input-text:#2a2018;--card-bg:#231b3b;--card-line:#5c4c8a;--glow:0 0 14px rgba(255,60,120,.6);--brand-color:#fff;--brand-spacing:.06em}
 
 /* backdrops */
 .backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
 .backdrop>*{position:absolute}
-body[data-theme=classic] .backdrop{background:radial-gradient(1200px 600px at 15% -10%,rgba(229,9,20,.22),transparent 70%),radial-gradient(900px 500px at 100% 0%,rgba(70,110,255,.16),transparent 65%),#08080c}
-body[data-theme=biomech] .backdrop{background:
-  radial-gradient(260px 340px at 50% 8%,rgba(120,240,225,.35),transparent 70%),
-  radial-gradient(700px 420px at 50% 0%,rgba(40,120,115,.28),transparent 70%),
-  radial-gradient(ellipse at 50% 120%,rgba(0,0,0,.9),transparent 60%),
-  repeating-radial-gradient(ellipse at 50% -10%,rgba(150,180,175,.07) 0 3px,transparent 3px 46px),
-  #040708}
-.bio-rib{display:none}
-body[data-theme=biomech] .bio-rib{display:block;top:-40px;bottom:-40px;width:150px;
-  background:
-   radial-gradient(ellipse 60px 14px at 50% 50%,rgba(190,210,205,.35),transparent 70%) 0 0/150px 34px,
-   repeating-linear-gradient(180deg,#1a2426 0 9px,#2b383a 9px 13px,#0a1012 13px 34px);
-  border-radius:70px;box-shadow:inset 0 0 40px #000,0 0 40px rgba(0,0,0,.9);opacity:.85}
-body[data-theme=biomech] .bio-rib.l{left:-60px;transform:rotate(-4deg)}
-body[data-theme=biomech] .bio-rib.r{right:-60px;transform:rotate(4deg)}
-.bio-pod{display:none}
-body[data-theme=biomech] .bio-pod{display:block;right:28px;top:330px;width:70px;height:200px;border-radius:40px;background:radial-gradient(circle at 50% 55%,rgba(255,150,50,.85),rgba(160,60,10,.6) 35%,rgba(20,10,5,.9) 70%);box-shadow:0 0 50px rgba(255,130,40,.45),inset 0 0 20px #000;border:3px solid #2a3436}
+body[data-theme=classic] .backdrop{background:radial-gradient(1200px 600px at 15% -10%,rgba(59,111,224,.34),transparent 70%),radial-gradient(900px 500px at 100% 0%,rgba(34,211,238,.2),transparent 65%),radial-gradient(950px 520px at 70% 110%,rgba(139,92,246,.26),transparent 70%),#070a17}
 .vc-shelf{display:none}
 body[data-theme=videoclub] .backdrop{background:radial-gradient(600px 300px at 60% 0%,rgba(255,200,120,.16),transparent 70%),linear-gradient(180deg,#1a1230,#130e22 60%)}
 body[data-theme=videoclub] .vc-shelf{display:block;top:0;bottom:0;width:140px;opacity:.75;
@@ -68,7 +53,6 @@ body[data-theme=videoclub] .vc-sign{display:block;right:190px;top:78px;padding:6
 body[data-theme=videoclub] .vc-sign.tag{right:auto;left:18px;top:520px;font-size:18px;border-color:#ffd23f;color:#fff6d0;text-shadow:0 0 6px #ffb800;box-shadow:0 0 12px #ffb800;transform:rotate(-6deg)}
 
 .page{position:relative;z-index:1;padding:0 64px 48px}
-body[data-theme=biomech] .page{padding:0 120px 48px}
 body[data-theme=videoclub] .page{padding:0 160px 48px}
 
 /* topbar */
@@ -80,7 +64,7 @@ body[data-theme=videoclub] .brand::before{content:"";width:44px;height:22px;back
 .nav{display:flex;gap:8px}
 .nav a{color:var(--muted);text-decoration:none;padding:8px 18px;border-radius:999px;font:600 17px/1.2 var(--font-display);text-transform:var(--nav-transform);border:1px solid transparent}
 body[data-theme=videoclub] .nav a{font-size:22px;letter-spacing:.03em;border-radius:6px}
-.nav a[aria-current=page]{color:var(--text);border-color:var(--accent);background:rgba(229,9,20,.18);box-shadow:var(--glow)}
+.nav a[aria-current=page]{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,transparent);box-shadow:var(--glow)}
 .nav a:hover{color:var(--text);background:var(--bg-hover)}
 .user{margin-left:auto;display:flex;align-items:center;gap:16px;color:var(--muted);font-size:15px}
 a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
@@ -95,7 +79,7 @@ body[data-theme=videoclub] .btn{border-radius:6px}
 .btn--danger{background:#8f0b14;border-color:#c8102e;color:#fff}
 .btn--icon{width:38px;height:38px;padding:0;border-radius:999px}
 .btn--lg{padding:13px 26px;font-size:17px}
-.btn[aria-pressed=true]{border-color:#3ecf8e;color:#c9f7d4;background:rgba(38,160,85,.22)}
+.btn[aria-pressed=true]{border-color:var(--accent);color:var(--text);background:color-mix(in srgb,var(--accent) 22%,transparent)}
 
 /* screen header */
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin:28px 0 18px}
@@ -113,7 +97,7 @@ body[data-theme=videoclub] .sub{font-style:italic;color:#f1e6cf}
 .tile span{font-size:14px;color:var(--muted)}
 body[data-theme=videoclub] .tile{background:color-mix(in srgb,var(--tone) 30%,#1a1330);border-width:2px}
 body[data-theme=videoclub] .tile span{text-transform:uppercase;font:700 14px/1 var(--font-display);letter-spacing:.04em;color:#f1e6cf}
-.t-ready{--tone:#3ecf8e}.t-busy{--tone:#e8a33a}.t-subs{--tone:#6ea8ff}.t-lib{--tone:#9aa3b5}.t-watch{--tone:#c08bff}
+.t-ready{--tone:var(--accent-cyan)}.t-busy{--tone:var(--accent-violet)}.t-subs{--tone:var(--accent)}.t-lib{--tone:var(--muted)}.t-watch{--tone:#c08bff}
 
 /* filter panel */
 .filters{display:grid;gap:14px 16px;align-items:end;padding:16px 20px;border-radius:var(--radius);background:var(--panel);border:1px solid var(--panel-line);color:var(--panel-text);margin-bottom:14px;backdrop-filter:blur(6px)}
@@ -134,21 +118,22 @@ body[data-theme=videoclub] .filters{box-shadow:0 6px 0 rgba(0,0,0,.35);backgroun
 
 /* badges */
 .badges{display:flex;flex-wrap:wrap;gap:6px}
-.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font:600 12.5px/1.3 var(--font-body);white-space:nowrap;color:var(--muted);background:#1a1a25;border:1px solid var(--line)}
-.badge .ic{width:13px;height:13px}
-.b-lib{color:#e3e6ee;background:rgba(154,163,181,.16);border-color:rgba(154,163,181,.55)}
-.b-ready{color:#c9f7d4;background:rgba(38,160,85,.22);border-color:rgba(38,160,85,.65)}
-.b-busy{color:#ffe0b0;background:rgba(232,163,58,.18);border-color:rgba(232,163,58,.6)}
-.b-subs{color:#cfe0ff;background:rgba(110,168,255,.18);border-color:rgba(110,168,255,.6)}
-.b-ai{color:#e6d4ff;background:rgba(192,139,255,.18);border-color:rgba(192,139,255,.6)}
-.b-warn{color:#ffd9a8;background:rgba(229,140,9,.2);border-color:rgba(229,140,9,.6)}
-.b-err{color:#ffc9cd;background:rgba(229,9,20,.2);border-color:rgba(229,9,20,.6)}
-.b-muted{color:#b9bccb}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font:700 11.5px/1.3 var(--font-body);letter-spacing:.04em;text-transform:uppercase;white-space:nowrap;color:var(--text);background:color-mix(in srgb,var(--badge-tone,var(--muted)) 16%,transparent);border:1px solid color-mix(in srgb,var(--badge-tone,var(--muted)) 62%,transparent)}
+.badge .ic{width:13px;height:13px;color:var(--badge-tone,var(--muted))}
+.b-muted{--badge-tone:var(--muted)}
+.b-lib{--badge-tone:var(--muted)}
+.b-ready{--badge-tone:var(--accent-cyan)}
+.b-busy{--badge-tone:var(--accent-violet)}
+.b-subs{--badge-tone:var(--accent)}
+.b-ai{--badge-tone:var(--accent-violet)}
+.b-watch{--badge-tone:#c08bff}
+.b-warn{--badge-tone:#ffb454}
+.b-err{--badge-tone:#ff5d73}
 
 /* progress */
 .prog{display:flex;flex-direction:column;gap:4px}
 .bar{height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;border:1px solid rgba(255,255,255,.08)}
-.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#e8a33a,#ffcf6e)}
+.bar>i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent-violet),var(--accent-cyan))}
 .bar.stalled>i{background:repeating-linear-gradient(45deg,#a86a10 0 6px,#7a4c0c 6px 12px)}
 .prog small{font-size:12.5px;color:var(--muted);display:flex;justify-content:space-between;gap:8px}
 
@@ -218,7 +203,6 @@ body[data-theme=videoclub] .sec h2{font-weight:400;font-size:28px;text-transform
 /* dialog */
 .scrim{position:fixed;inset:0;z-index:5;background:rgba(0,0,0,.66);display:grid;place-items:center}
 .dialog{width:620px;border-radius:calc(var(--radius) + 4px);background:var(--bg-soft);border:1px solid var(--line);box-shadow:0 30px 80px rgba(0,0,0,.8);padding:26px 28px;color:var(--text)}
-body[data-theme=biomech] .dialog{background:#0b1416}
 body[data-theme=videoclub] .dialog{background:#efe3c8;color:#2a2018;border:3px solid #c8102e;--muted:#5b4a36;--line:#b9a682}
 .dialog h2{margin:0 0 6px;font:700 24px/1.2 var(--font-display)}
 .dialog p{margin:0 0 16px;color:var(--muted);font-size:15px}
@@ -237,7 +221,7 @@ body[data-theme=videoclub] .summary{background:rgba(0,0,0,.07)}
 .panel{padding:22px 24px;border-radius:var(--radius);background:var(--panel);border:1px solid var(--panel-line);color:var(--panel-text)}
 .panel h2{margin:0 0 4px;font:700 21px/1.2 var(--font-display)}
 .panel>p{margin:0 0 16px;color:var(--panel-muted);font-size:15px}
-.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;border:0;padding:0;margin:0}
+.themes{display:grid;grid-template-columns:repeat(2,1fr);gap:18px;border:0;padding:0;margin:0}
 .themes legend{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .tcard{display:flex;flex-direction:column;border-radius:var(--radius);border:2px solid var(--panel-line);overflow:hidden;cursor:pointer;background:var(--input-bg);color:var(--input-text)}
 .tcard:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 40%,transparent)}
@@ -274,31 +258,70 @@ body[data-theme=videoclub] .summary{background:rgba(0,0,0,.07)}
 
 
 .bg{position:absolute;inset:0;display:none}.bg svg{width:100%;height:100%;display:block}
-body[data-theme=biomech] .bg-bio,body[data-theme=videoclub] .bg-vc{display:block}
-body[data-theme=biomech] .backdrop,body[data-theme=videoclub] .backdrop{background:none}
-body[data-theme=biomech] .page{padding:0 150px 48px}
+body[data-theme=videoclub] .bg-vc{display:block}
+body[data-theme=videoclub] .backdrop{background:none}
 body[data-theme=videoclub] .page{padding:0 180px 48px}
-/* ---- Biomech components: gunmetal capsules, chamfered bezels, recessed inputs ---- */
-body[data-theme=biomech] .topbar{background:linear-gradient(180deg,rgba(3,6,7,.92),rgba(3,6,7,.55));border-bottom:1px solid rgba(110,190,180,.25)}
-body[data-theme=biomech] .btn{border-radius:10px;background:linear-gradient(180deg,#2c3739,#0d1315 55%,#182123);border:1px solid #55696b;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 -3px 6px rgba(0,0,0,.65),0 3px 10px rgba(0,0,0,.6);text-transform:uppercase;letter-spacing:.09em;font-size:13px}
-body[data-theme=biomech] .btn:hover{border-color:#5ff0dc;box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 14px rgba(95,240,220,.35)}
-body[data-theme=biomech] .btn--primary{background:linear-gradient(180deg,#ff4b55,#b30d18 48%,#6e0610);border-color:#ff7a80;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -3px 6px rgba(0,0,0,.4),0 0 20px rgba(212,18,30,.65)}
-body[data-theme=biomech] .btn--danger{background:linear-gradient(180deg,#ff4b55,#8f0b14);border-color:#ff7a80}
-body[data-theme=biomech] .btn[aria-pressed=true]{background:linear-gradient(180deg,#1f5c4a,#0a2a20);border-color:#5ff0b8;color:#d8fff0}
-body[data-theme=biomech] .mcard{border:2px solid transparent;background:linear-gradient(#0a1012,#0a1012) padding-box,linear-gradient(160deg,#8aa3a1,#1b2426 35%,#0b1012 60%,#5d7273) border-box;clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px);box-shadow:none}
-body[data-theme=biomech] .mcard:hover{background:linear-gradient(#0a1012,#0a1012) padding-box,linear-gradient(160deg,#5ff0dc,#1b2426 40%,#d4121e) border-box}
-body[data-theme=biomech] .mcard h3{letter-spacing:.02em}
-body[data-theme=biomech] .badge{border-radius:4px;background:rgba(0,0,0,.7);text-transform:uppercase;letter-spacing:.07em;font-size:11px;box-shadow:inset 0 0 8px color-mix(in srgb,currentColor 30%,transparent),0 0 6px color-mix(in srgb,currentColor 25%,transparent)}
-body[data-theme=biomech] .inp{border-radius:8px;background:#020506;box-shadow:inset 0 2px 8px rgba(0,0,0,.9),inset 0 0 0 1px rgba(95,240,220,.08)}
-body[data-theme=biomech] .filters,body[data-theme=biomech] .panel{border-radius:16px;box-shadow:inset 0 0 40px rgba(95,240,220,.06),0 10px 40px rgba(0,0,0,.7);border-color:rgba(130,170,165,.35)}
-body[data-theme=biomech] .tile{border-radius:16px;background:rgba(4,8,9,.82);border-width:1px;clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px)}
-body[data-theme=biomech] .toggle{border-radius:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);border:0;background:rgba(8,14,15,.9);box-shadow:inset 0 0 0 2px #7d908d}
-body[data-theme=biomech] .toggle[aria-pressed=true]{background:#0f4a36}
-body[data-theme=biomech] .bar{border-radius:2px;height:9px;background:repeating-linear-gradient(90deg,#0c1416 0 6px,#071011 6px 8px)}
-body[data-theme=biomech] .bar>i{border-radius:2px;background:linear-gradient(90deg,#1aa89a,#5ff0dc);box-shadow:0 0 10px #5ff0dc}
-body[data-theme=biomech] .title,body[data-theme=biomech] .dt{letter-spacing:.01em}
-body[data-theme=biomech] .dialog{border-radius:18px;border-color:#55696b;box-shadow:0 0 0 1px rgba(95,240,220,.15),0 30px 80px #000}
-body[data-theme=biomech] .avatar{border-color:#7d908d;box-shadow:0 0 0 4px rgba(0,0,0,.8),0 0 16px rgba(95,240,220,.25)}
+/* ---- 08 detail actions proposal: statuses, release cards and menus ---- */
+.act08{padding-bottom:20px}
+.act08 .head{margin:6px 0 10px;align-items:baseline}
+.act08 .title{font-size:24px}
+.act08 .sub{font-size:13px;margin-top:1px;line-height:1.35}
+.actgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:14px}
+.actpanel{padding:10px 14px}
+.actpanel h2{display:flex;align-items:center;gap:8px;margin:0 0 2px;font:700 17px/1.2 var(--font-display)}
+.act08 .panel .proposal{margin-left:0}
+.actpanel .pnote{margin:0 0 8px;font-size:12.5px;line-height:1.35;color:var(--panel-muted)}
+.availrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.chip-outline{background:transparent}
+.stsep{color:var(--panel-muted);font-size:12px}
+.stgroups{display:flex;flex-direction:column;gap:2px}
+.strow{display:grid;grid-template-columns:88px 1fr;gap:8px;align-items:center;padding:5px 0;border-top:1px solid color-mix(in srgb,var(--panel-line) 55%,transparent)}
+.strow:first-child{border-top:0}
+.stlabel{font:700 10.5px/1.2 var(--font-body);letter-spacing:.08em;text-transform:uppercase;color:var(--panel-muted)}
+.sttone{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.actprog{display:flex;flex-direction:column;gap:2px;min-width:170px;max-width:230px;flex:1 1 170px}
+.vbar>i{background:var(--accent-violet)}
+body[data-theme=videoclub] .vbar>i{background:repeating-linear-gradient(90deg,#c8102e 0 8px,#e5203f 8px 10px)}
+.actprog small{font-size:11px;color:var(--panel-muted);display:flex;justify-content:space-between;gap:6px}
+.relcards{display:flex;flex-direction:column;gap:5px}
+.relcard{position:relative;display:block;padding:6px 10px;border-radius:12px;border:2px solid var(--panel-line);background:color-mix(in srgb,var(--panel-text) 5%,var(--panel));color:var(--panel-text);cursor:pointer}
+.relcard input{position:absolute;opacity:0;width:1px;height:1px}
+.relcard:has(input:checked){border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 35%,transparent)}
+.relcard:has(input:focus-visible){outline:3px solid var(--focus);outline-offset:2px}
+.relcard.disabled{cursor:default;border-color:color-mix(in srgb,var(--panel-line) 70%,transparent);background:color-mix(in srgb,var(--panel-text) 2%,var(--panel))}
+.relmain{display:block;min-width:0}
+.relline{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.relline+.relline{margin-top:3px}
+.relq{font:700 15px/1.25 var(--font-body);color:var(--panel-text)}
+.relmeta{font:600 12.5px/1.25 var(--font-body);font-variant-numeric:tabular-nums;color:var(--panel-muted);white-space:nowrap}
+.reltags{display:flex;gap:4px;flex-wrap:wrap}
+.tag{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;border:1px solid var(--panel-line);background:color-mix(in srgb,var(--panel-line) 18%,transparent);color:var(--panel-text);font:700 10.5px/1.4 var(--font-body);letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
+.relname{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--panel-muted);font:12px/1.3 ui-monospace,Consolas,monospace}
+.relnote{display:block;margin-top:3px;font-size:11.5px;line-height:1.3;color:var(--panel-muted);font-style:italic}
+.relcard.disabled .relq,.relcard.disabled .relmeta,.relcard.disabled .relname{color:var(--panel-muted)}
+.relfoot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px}
+.relsum{font-size:12px;color:var(--panel-muted)}
+.relfoot .btns{display:flex;gap:8px;flex:0 0 auto}
+.relfoot .btn{padding:6px 12px;font-size:13.5px;min-height:32px}
+.mhead{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:6px}
+.mhead>div:first-child{flex:1 1 380px;min-width:0}
+.mhead .pnote{margin-bottom:0}
+.act-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.act-row .btn{padding:7px 13px;font-size:13px;min-height:34px}
+.mcols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ddwrap{min-width:0}
+.ddbtn{gap:8px;padding:6px 12px;font-size:13.5px;min-height:34px}
+.ddbtn .chev{display:inline-flex;color:currentColor;opacity:.85}
+.ddbtn .chev .ic{width:15px;height:15px}
+.ddbtn.open .chev{transform:rotate(180deg)}
+.ddpanel{list-style:none;margin:5px 0 0;padding:4px;max-width:420px;border-radius:12px;background:var(--panel);border:1px solid var(--panel-line);box-shadow:var(--shadow);color:var(--panel-text)}
+.ddopt{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--panel-text);font:600 14px/1.25 var(--font-body);text-align:left;cursor:pointer}
+.ddopt:hover,.ddopt:focus-visible{background:color-mix(in srgb,var(--panel-text) 10%,transparent)}
+.ddopt.active{background:color-mix(in srgb,var(--accent) 24%,transparent)}
+.ddopt .ck{display:inline-flex;width:18px;flex:0 0 18px;color:var(--panel-text)}
+.ddopt .ck .ic{width:17px;height:17px}
+.ddopt .ck.empty{visibility:hidden}
+.ddhint{margin:5px 2px 0;font-size:11.5px;color:var(--panel-muted)}
 /* ---- Videoclub components: chunky print buttons, VHS-case cards, sticker badges ---- */
 body[data-theme=videoclub] .btn{border-radius:4px;border:2px solid #0b0716;box-shadow:3px 3px 0 #0b0716;font:400 17px/1.1 var(--font-display);text-transform:uppercase;letter-spacing:.05em;background:#fbf3e4;color:#1d1530}
 body[data-theme=videoclub] .btn:hover{background:#ffd23f}
@@ -307,7 +330,7 @@ body[data-theme=videoclub] .btn--primary{background:#c8102e;color:#fff}
 body[data-theme=videoclub] .btn--primary:hover{background:#e5203f}
 body[data-theme=videoclub] .btn--danger{background:#c8102e;color:#fff}
 body[data-theme=videoclub] .btn--ghost{background:#1d1530;color:#fbf3e4;border-color:#fbf3e4;box-shadow:3px 3px 0 #000}
-body[data-theme=videoclub] .btn[aria-pressed=true]{background:#2f9e5a;color:#fff}
+body[data-theme=videoclub] .btn[aria-pressed=true]{background:#23854a;color:#fff}
 body[data-theme=videoclub] .user .btn{font-size:15px}
 body[data-theme=videoclub] .mcard{border:3px solid #0b0716;border-radius:4px;box-shadow:6px 6px 0 #0b0716;background:#f4ead2}
 body[data-theme=videoclub] .mcard:hover{border-color:#ffd23f}
@@ -315,12 +338,13 @@ body[data-theme=videoclub] .mcard .body{background:#f4ead2;color:#2a2018;positio
 body[data-theme=videoclub] .mcard .body::before{content:"";position:absolute;left:0;right:0;top:0;height:6px;background:linear-gradient(90deg,#ff3b3b 0 33%,#ff9a1f 33% 66%,#ffd23f 66%)}
 body[data-theme=videoclub] .mcard h3{color:#1d1530;font:400 18px/1.1 var(--font-display);text-transform:uppercase;letter-spacing:.02em}
 body[data-theme=videoclub] .mcard .meta,body[data-theme=videoclub] .prog small{color:#5b4a36}
-body[data-theme=videoclub] .badge{border-radius:3px;border:2px solid #0b0716;font:400 13px/1.2 var(--font-display);text-transform:uppercase;letter-spacing:.04em;color:#fff;background:#6a6478}
+body[data-theme=videoclub] .badge{--badge-tone:currentColor;border-radius:3px;border:2px solid #0b0716;font:400 13px/1.2 var(--font-display);text-transform:uppercase;letter-spacing:.04em;color:#fff;background:#6a6478}
 body[data-theme=videoclub] .b-lib{background:#3c3456}
 body[data-theme=videoclub] .b-ready{background:#23854a}
-body[data-theme=videoclub] .b-busy{background:#c86a0a}
+body[data-theme=videoclub] .b-busy{background:#c86a0a;color:#201600}
 body[data-theme=videoclub] .b-subs{background:#2550b0}
 body[data-theme=videoclub] .b-ai{background:#7a2fb0}
+body[data-theme=videoclub] .b-watch{background:#7a2fb0}
 body[data-theme=videoclub] .b-warn{background:#ffd23f;color:#201600}
 body[data-theme=videoclub] .b-err{background:#c8102e}
 body[data-theme=videoclub] .b-muted{background:#ddd2b8;color:#2a2018}
@@ -348,6 +372,7 @@ body[data-theme=videoclub] .avatar{border:3px solid #0b0716;box-shadow:4px 4px 0
  body[data-theme=videoclub] .vc-sign{animation:flick 6s infinite}
  @keyframes flick{0%,92%,100%{opacity:1}93%{opacity:.55}95%{opacity:1}96%{opacity:.7}}
  .mcard{transition:border-color .15s}
+ .relcard,.ddopt,.ddbtn,.ddbtn .chev,.badge{transition:border-color .15s,background-color .15s,transform .15s}
 }
 """
 
@@ -374,17 +399,17 @@ SWITCH_JS = """
 
 def page(title, theme, body, nav='Library'):
     navs = ''.join(f'<a href="#" {"aria-current=page" if n==nav else ""}>{n}</a>' for n in ['Dashboard','Browse','Library','Settings'])
-    sw = ''.join(f'<button type="button" data-t="{t}" aria-pressed="{str(t==theme).lower()}">{l}</button>' for t,l in [('classic','Classic'),('biomech','Biomech'),('videoclub','Videoclub')])
+    sw = ''.join(f'<button type="button" data-t="{t}" aria-pressed="{str(t==theme).lower()}">{l}</button>' for t,l in [('classic','Classic'),('videoclub','Videoclub')])
     return f'''<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{E(title)} — Cinema themes</title><style>{CSS}</style></head>
 <body data-theme="{theme}">
-<div class="backdrop" aria-hidden="true"><div class="bg bg-bio">{{BIO}}</div><div class="bg bg-vc">{{VC}}</div></div>
+<div class="backdrop" aria-hidden="true"><div class="bg bg-vc">{{VC}}</div></div>
 <header class="topbar"><a class="brand" href="#">CINEMA</a><nav class="nav" aria-label="Main">{navs}</nav><div class="user">Signed in as admin <button class="btn btn--ghost" type="button">Log out</button></div></header>
 {body}
 <div class="switch" role="group" aria-label="Artboard only: preview theme"><span>Preview theme</span>{sw}</div>
 {SWITCH_JS}
-</body></html>'''.replace('{BIO}',bgart.biomech_svg()).replace('{VC}',bgart.videoclub_svg())
+</body></html>'''.replace('{VC}',bgart.videoclub_svg())
 
 # ---- movies -------------------------------------------------------------
 M = [
@@ -564,17 +589,16 @@ def remove_dialog(theme):
 def settings(theme):
     def mini(t):
         if t=='classic':
-            bg='radial-gradient(160px 90px at 15% 0,rgba(229,9,20,.45),transparent 70%),radial-gradient(140px 80px at 100% 0,rgba(70,110,255,.3),transparent 65%),#08080c'
-            deco='<div style="position:absolute;left:14px;top:12px;font:800 14px Segoe UI;letter-spacing:.28em;color:#e50914">CINEMA</div>'
-        elif t=='biomech':
-            bg='radial-gradient(60px 80px at 50% 15%,rgba(120,240,225,.55),transparent 70%),repeating-radial-gradient(ellipse at 50% -10%,rgba(150,180,175,.12) 0 2px,transparent 2px 16px),#040708'
-            deco='<div style="position:absolute;left:-14px;top:0;bottom:0;width:40px;border-radius:20px;background:repeating-linear-gradient(180deg,#1a2426 0 5px,#2b383a 5px 7px,#0a1012 7px 14px)"></div><div style="position:absolute;right:-14px;top:0;bottom:0;width:40px;border-radius:20px;background:repeating-linear-gradient(180deg,#1a2426 0 5px,#2b383a 5px 7px,#0a1012 7px 14px)"></div><div style="position:absolute;left:36px;top:12px;font:700 14px Segoe UI;letter-spacing:.45em;color:#e0202c;text-shadow:0 0 8px rgba(212,18,30,.8)">CINEMA</div>'
+            bg='radial-gradient(160px 90px at 15% 0,rgba(59,111,224,.5),transparent 70%),radial-gradient(140px 80px at 100% 0,rgba(34,211,238,.3),transparent 65%),radial-gradient(120px 80px at 70% 110%,rgba(139,92,246,.4),transparent 70%),#070a17'
+            deco='<div style="position:absolute;left:14px;top:12px;font:800 14px Segoe UI;letter-spacing:.28em;color:#5b8cff">CINEMA</div>'
+            bar='linear-gradient(90deg,#22d3ee,#3b6fe0 55%,#8b5cf6)'
         else:
             bg='linear-gradient(180deg,#1a1230,#130e22)'
             deco='<div style="position:absolute;left:0;top:0;bottom:0;width:40px;background:repeating-linear-gradient(180deg,transparent 0 40px,#3a2314 40px 44px),repeating-linear-gradient(90deg,#b01c2e 0 6px,#1d3f8a 6px 11px,#e8a92e 11px 15px,#5e2a86 15px 21px)"></div><div style="position:absolute;right:12px;top:8px;padding:2px 8px;border:2px solid #ff3f6c;border-radius:6px;color:#ffe3ea;font:italic 700 13px Impact,sans-serif;text-shadow:0 0 6px #ff3f6c;box-shadow:0 0 8px #ff1f55">VIDEOCLUB</div><div style="position:absolute;left:50px;top:10px;font:400 16px Impact,sans-serif;color:#fff">CINEMA</div>'
+            bar='#efe3c8'
         cards=''.join(f'<div style="position:absolute;top:{70}px;left:{50+i*42}px;width:34px;height:50px;border-radius:4px;background:linear-gradient(160deg,{c},#111)"></div>' for i,c in enumerate(['#2b4a3a','#6b1010','#8a7a3a','#3a2a5a']))
-        return f'<div class="mini" style="background:{bg}" aria-hidden="true">{deco}{cards}<div style="position:absolute;left:50px;right:30px;top:44px;height:14px;border-radius:4px;background:{"#efe3c8" if t=="videoclub" else "rgba(255,255,255,.1)"}"></div></div>'
-    opts=[('classic','Classic','Today\'s look: dark, red accent, minimal'),('biomech','Biomech','Dark organic sci-fi, teal glow, ribbed frame'),('videoclub','Videoclub','80s rental store: neon, VHS shelves, paper filters')]
+        return f'<div class="mini" style="background:{bg}" aria-hidden="true">{deco}{cards}<div style="position:absolute;left:50px;right:30px;top:44px;height:14px;border-radius:4px;background:{bar}"></div></div>'
+    opts=[('classic','Classic','Dark indigo look: blue accent with cyan and violet highlights'),('videoclub','Videoclub','80s rental store: neon, VHS shelves, paper filters')]
     tc=''.join(f'<label class="tcard">{mini(v)}<input type="radio" name="theme" value="{v}" {"checked" if v==theme else ""}><span class="tb"><span><b>{l}</b><small>{d}</small></span><span class="radio" aria-hidden="true"></span></span></label>' for v,l,d in opts)
     body=f'''<main class="page"><div class="head"><div><h1 class="title">Settings</h1><p class="sub">Server-wide preferences.</p></div></div>
 <div class="set">
@@ -594,18 +618,81 @@ def player(theme):
 <div class="pctl"><button class="btn btn--icon" type="button" aria-label="Pause">{ic("pause",18)}</button><span class="time">50:10 / 2:12:00</span><span class="sp"></span><button class="btn btn--ghost" type="button">{ic("cc",18)} ES</button></div></div></main>'''
     return page('Player', theme, body, '')
 
+def detail_actions(theme):
+    def pill(cls, icon, label, extra=''):
+        return f'<span class="badge {cls}{(" "+extra) if extra else ""}">{ic(icon,13)} {E(label)}</span>'
+    def rel_card(value, quality, pills, indexer, meta, langs, note, name, checked=False, disabled=False):
+        attrs = ' checked' if checked else ''
+        dis = ' disabled' if disabled else ''
+        cls = 'relcard disabled' if disabled else 'relcard'
+        tags = ''.join(f'<span class="tag">{E(l)}</span>' for l in langs)
+        note_html = f'<span class="relnote">{E(note)}</span>' if note else ''
+        return f'''<label class="{cls}"><input type="radio" name="rel08" value="{E(value)}"{attrs}{dis}>
+<span class="relmain"><span class="relline"><b class="relq">{E(quality)}</b>{pills}<span class="tag">{E(indexer)}</span><span class="relmeta">{E(meta)}</span></span>
+<span class="relline"><span class="reltags">{tags}</span><span class="relname" title="{E(name)}">{E(name)}</span></span>{note_html}</span></label>'''
+
+    statuses = f'''<section class="panel actpanel" aria-labelledby="st-h">
+<h2 id="st-h">Statuses <span class="proposal">proposal</span></h2>
+<p class="pnote">Replaces green hint: “found” is not “downloaded”; label always shown; tone drives border/fill/icon.</p>
+<div class="availrow">{pill('b-muted','search','Indexers · 1 release found','chip-outline')}<span class="stsep">availability is separate from media state</span></div>
+<div class="stgroups">
+<div class="strow"><span class="stlabel">Playable</span><div class="sttone">{pill('b-ready','play','Ready')}{pill('b-subs','cc','Subtitles ready')}{pill('b-watch','eye','Watched')}</div></div>
+<div class="strow"><span class="stlabel">Downloading</span><div class="sttone">{pill('b-busy','download','Downloading')}<div class="actprog"><div class="bar vbar" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100"><i style="width:62%"></i></div><small><span>62% · 1.4 of 2.3 GB</span><span>~6 min left</span></small></div></div></div>
+<div class="strow"><span class="stlabel">Stalled / no release</span><div class="sttone">{pill('b-warn','warn','Download stalled')}{pill('b-warn','warn','No release found')}</div></div>
+<div class="strow"><span class="stlabel">Queued</span><div class="sttone">{pill('b-muted','clock','Requested')}{pill('b-muted','cc','Subtitles queued')}</div></div>
+<div class="strow"><span class="stlabel">Failed</span><div class="sttone">{pill('b-err','x','Failed')}{pill('b-err','x','Subtitles failed')}</div></div>
+</div></section>'''
+
+    rels = f'''<section class="panel actpanel" aria-labelledby="rel-h">
+<h2 id="rel-h">Release buttons <span class="proposal">proposal</span></h2>
+<p class="pnote">One pill family and selectable release cards replace the loose hint + pill mix.</p>
+<div class="relcards" role="radiogroup" aria-label="Releases">
+{rel_card('a','1080p BluRay REMUX H.264','','TorrentGalaxy','8.4 GB · 12 seeders',['ES','EN'],'','Parasite.2019.1080p.BluRay.REMUX.H.264-FGT.mkv',checked=True)}
+{rel_card('b','1080p WEB-DL H.264',pill('b-ready','check','Recommended'),'YTS','2.3 GB · 48 seeders',['ES','EN'],'','Parasite.2019.1080p.WEB-DL.H.264-YIFY.mkv')}
+{rel_card('c','720p WEB-DL H.264','','The Pirate Bay','1.4 GB · 22 seeders',['EN','KO'],'Lower resolution than your current file','Parasite.2019.720p.WEB-DL.H.264-PiA.mkv')}
+{rel_card('cur','1080p WEB-DL H.265',pill('b-muted','dots','Current'),'YTS','2.8 GB · 36 seeders',['EN'],'','Parasite.2019.1080p.WEB-DL.H.265-YIFY.mkv',disabled=True)}
+</div>
+<div class="relfoot"><span class="relsum">The normal Download would take 1080p WEB-DL H.264.</span><span class="btns"><button class="btn btn--ghost" type="button">Cancel</button><button class="btn btn--primary" type="button">{ic('download',15)} Replace with this release</button></span></div></section>'''
+
+    list_items = ''.join(
+        f'<li><button class="ddopt{(" active") if active else ""}" type="button" role="menuitemcheckbox" aria-checked="{"true" if active else "false"}"><span class="ck{("" if active else " empty")}" aria-hidden="true">{ic("check",17)}</span><span>{E(label)}</span></button></li>'
+        for label, active in [('Korean thrillers (2)', True), ('Cult classics (1)', False), ('Watch later (0)', False)])
+    option_items = ''
+    for label, checkbox in [('Watched', True), ('Look for a better version', False), ('Choose a release…', False), ('Search subtitles again', False)]:
+        role = 'menuitemcheckbox' if checkbox else 'menuitem'
+        aria = ' aria-checked="false"' if checkbox else ''
+        option_items += f'<li><button class="ddopt" type="button" role="{role}"{aria}><span class="ck empty" aria-hidden="true">{ic("check",17)}</span><span>{E(label)}</span></button></li>'
+
+    menus = f'''<section class="panel actpanel" aria-labelledby="mn-h">
+<div class="mhead"><div><h2 id="mn-h">Menus <span class="proposal">proposal</span></h2>
+<p class="pnote">Dropdown triggers share the detail-action shape; the chevron rotates open and panels use theme tokens.</p></div>
+<div class="act-row" aria-label="Other detail actions"><button class="btn btn--primary" type="button">{ic('play',14)} Play</button><button class="btn" type="button" aria-pressed="true">{ic('check',14)} In library</button><button class="btn btn--ghost" type="button">{ic('play',14)} Trailer</button><button class="btn btn--ghost" type="button">{ic('back',14)} Back</button></div></div>
+<div class="mcols">
+<div class="ddwrap"><button class="btn btn--ghost ddbtn open" type="button" aria-expanded="true" aria-haspopup="menu">In 2 lists <span class="chev">{ic('chevron',15)}</span></button>
+<ul class="ddpanel" role="menu" aria-label="Lists">{list_items}</ul>
+<p class="ddhint">Creates lists in Settings</p></div>
+<div class="ddwrap"><button class="btn btn--ghost ddbtn open" type="button" aria-expanded="true" aria-haspopup="menu">+ Options <span class="chev">{ic('chevron',15)}</span></button>
+<ul class="ddpanel" role="menu" aria-label="Options">{option_items}</ul></div>
+</div></section>'''
+
+    body = f'''<main class="page act08"><div class="head"><div><h1 class="title">Detail — statuses, release buttons and dropdowns</h1><p class="sub">Proposal for S4, shown in the active theme: statuses, release buttons and dropdowns in one family.</p></div></div>
+<div class="actgrid">{statuses}{rels}</div>
+{menus}</main>'''
+    return page('Detail — statuses, release buttons and dropdowns (proposal)', theme, body, 'Browse')
+
 files = [
- ('01-library-biomech.html','Library — Biomech', library('biomech','Library — Biomech'), 'Posters, separate badges, progress bar; dense organic frame — strongest mood, busiest background'),
+ ('01-library-classic.html','Library — Classic', library('classic','Library — Classic'), 'New default palette: blue accent with cyan and violet highlights; poster cards, separate badges and progress bar'),
  ('02-library-videoclub.html','Library — Videoclub', library('videoclub','Library — Videoclub'), 'Playful neon and paper filter panel; narrower content column because of the shelves'),
  ('03-browse.html','Browse — filters and + toggle', browse('videoclub'), 'Year range, actor and director filters with removable chips; page lives in the URL'),
- ('04-detail.html','Movie detail', detail('biomech'), 'Original title, runtime, director, collapsible synopsis, main cast; no Browse button'),
+ ('04-detail.html','Movie detail', detail('classic'), 'Original title, runtime, director, collapsible synopsis, main cast; no Browse button'),
  ('05-remove-dialog.html','Remove from library dialog', remove_dialog('classic'), 'Explicit per-kind deletion; AI subtitles kept by default (one more decision for the user)'),
  ('06-settings-appearance.html','Settings — Appearance', settings('classic'), 'Theme picker with live previews; server-wide (one setting for every device)'),
- ('07-player.html','Player — back to movie', player('biomech'), 'Back goes to the movie; Library button removed'),
+ ('07-player.html','Player — back to movie', player('classic'), 'Back goes to the movie; Library button removed'),
+ ('08-detail-actions.html','Detail — statuses, release buttons and dropdowns (proposal)', detail_actions('classic'), 'Replaces the loose hint + pill mix with one pill family and card-style release rows; previews Classic and Videoclub'),
 ]
 for f,_,h,_ in files:
     open(os.path.join(OUT,f),'w',encoding='utf-8').write(h)
-manifest = {"title":"Cinema themes and UX round 2","brief":"Selectable themes (Classic, Biomech, Videoclub) in Settings, plus Library/Browse/Detail/Player UX changes, to validate before implementation","feature":"odd/tasks/cinema-themes-ux.md",
+manifest = {"title":"Cinema themes and UX round 2","brief":"Selectable themes (Classic, Videoclub) in Settings, plus Library/Browse/Detail/Player UX changes and the Detail actions proposal (S4), to validate before implementation","feature":"odd/tasks/design-consistency.md",
  "artboards":[{"file":f,"title":t,"tradeoff":tr,"width":1440,"height":900} for f,t,_,tr in files]}
 json.dump(manifest, open(os.path.join(OUT,'design.json'),'w',encoding='utf-8'), indent=2, ensure_ascii=False)
 print("ok", [f for f,*_ in files])

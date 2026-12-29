@@ -87,12 +87,15 @@ export function VhsShelf({
       track.scrollWidth,
     );
     if (Math.abs(target - track.scrollLeft) > 1) {
-      track.scrollLeft = target;
+      // An edge-aligned target may snap backwards and clip the selection.
+      // Center only when a reveal is needed; the browser clamps both ends.
+      track.scrollLeft =
+        cassette.offsetLeft + (cassette.offsetWidth - track.clientWidth) / 2;
     }
   }, [activeListId]);
 
-  // Mounting the arrows narrows the track. Measure again with both in place,
-  // but never force the selection back into view during manual scrolling.
+  // Overlay arrows do not change the track width. Reveal the selection on
+  // layout changes, never during manual scrolling.
   useLayoutEffect(() => {
     function layout() {
       reveal();
@@ -123,12 +126,26 @@ export function VhsShelf({
       {carousel && (
         <button
           type="button"
-          className="btn btn--ghost vhs-shelf__arrow vhs-shelf__arrow--prev"
+          className="scroll-arrow vhs-shelf__arrow vhs-shelf__arrow--prev"
           onClick={() => scrollByWindow(-1)}
           disabled={!arrows.canPrev}
           aria-label="Scroll lists left"
         >
-          ‹
+          <svg
+            className="scroll-arrow__icon"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M15 5 8 12l7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
       )}
       <div
@@ -154,12 +171,26 @@ export function VhsShelf({
       {carousel && (
         <button
           type="button"
-          className="btn btn--ghost vhs-shelf__arrow vhs-shelf__arrow--next"
+          className="scroll-arrow vhs-shelf__arrow vhs-shelf__arrow--next"
           onClick={() => scrollByWindow(1)}
           disabled={!arrows.canNext}
           aria-label="Scroll lists right"
         >
-          ›
+          <svg
+            className="scroll-arrow__icon scroll-arrow__icon--forward"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M15 5 8 12l7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
       )}
       {glitchRun > 0 && (

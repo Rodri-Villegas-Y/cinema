@@ -12,6 +12,7 @@ import { navigate } from '../lib/use-route';
 import { DownloadProgressBar } from './DownloadProgress';
 import { StatePill } from './StatePill';
 import { WatchedPill } from './WatchedPill';
+import '../library-grid.css';
 
 interface LibraryCardProps {
   item: LibraryItem;

@@ -10,10 +10,7 @@ import { posterUrl } from '../lib/images';
 import {
   canRetrySubtitles,
   findLibraryItem,
-  errorLabel,
-  mediaBadge,
   readyLibraryItem,
-  subtitleBadge,
   upgradeLabel,
 } from '../lib/library';
 import {
@@ -29,12 +26,15 @@ import { goBack, navigate } from '../lib/use-route';
 import { useAsync, type AsyncState } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { ActivityLog } from '../components/ActivityLog';
-import { DownloadProgressBar } from '../components/DownloadProgress';
-import { LibraryToggle } from '../components/LibraryToggle';
+import {
+  BackLink,
+  BookmarkToggle,
+  DetailActions,
+} from '../components/DetailActions';
+import { MovieStatus } from '../components/MovieStatus';
 import { ListsMenu } from '../components/ListsMenu';
 import { OptionsMenu, type OptionItem } from '../components/OptionsMenu';
 import { MainCast } from '../components/MainCast';
-import { StatePill } from '../components/StatePill';
 import { RemoveDialog } from '../components/RemoveDialog';
 import { ReleasePicker } from '../components/ReleasePicker';
 import { Synopsis } from '../components/Synopsis';
@@ -42,6 +42,7 @@ import { TrailerDialog } from '../components/TrailerDialog';
 import { WatchedPill } from '../components/WatchedPill';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
 import { TmdbAttribution } from '../components/TmdbAttribution';
+import '../detail.css';
 
 type RequestState =
   | { state: 'idle' }
@@ -58,30 +59,6 @@ type UpgradeState =
   | { state: 'busy' }
   | { state: 'none' }
   | { state: 'failed'; error: unknown };
-
-interface AvailabilityHint {
-  text: string;
-  tone: 'hint--ok' | 'hint--warn' | 'hint--muted';
-}
-
-/** The "Available" / "Not found" hint from the on-demand indexer check. */
-function availabilityHint(state: AsyncState<Availability>): AvailabilityHint {
-  if (state.status === 'loading') {
-    return { text: 'Checking availability…', tone: 'hint--muted' };
-  }
-  if (state.status === 'error') {
-    return { text: 'Availability check failed', tone: 'hint--warn' };
-  }
-  const { available, candidates } = state.data;
-  if (!available) return { text: 'Not found', tone: 'hint--warn' };
-  return {
-    text:
-      candidates.length === 1
-        ? 'Available · 1 release'
-        : `Available · ${candidates.length} releases`,
-    tone: 'hint--ok',
-  };
-}
 
 interface MovieDetailProps {
   movie: MovieDetails;
@@ -157,7 +134,6 @@ function MovieDetail({
   // S20: the trailer opens in a modal; no key, no button.
   const [trailerOpen, setTrailerOpen] = useState(false);
   const trailerUrl = trailerEmbedUrl(movie.trailerKey);
-  const hint = availabilityHint(availability);
   const busy = request.state === 'busy';
   const retrying = retry.state === 'busy';
   // S8: a better version runs next to the playable file, never instead of it.
@@ -165,9 +141,11 @@ function MovieDetail({
   const upgradeBusy = upgrade.state === 'busy' || Boolean(tracked?.upgrade);
 
   // Everything that is not Play/Download, library, lists, Trailer or Back lives in the
-  // "+ Options" menu; lib/detail-options.ts decides which entries exist.
+  // "Options" menu; lib/detail-options.ts decides which entries exist.
   const watchedState = watchedToggle(watched, movie.title);
-  const optionFor = (id: ReturnType<typeof detailOptionIds>[number]): OptionItem => {
+  const optionFor = (
+    id: ReturnType<typeof detailOptionIds>[number],
+  ): OptionItem => {
     switch (id) {
       case 'watched':
         return {
@@ -230,86 +208,53 @@ function MovieDetail({
         {watched && <WatchedPill className="detail__watched" />}
       </div>
       <div className="detail__info">
+        <BackLink onBack={goBack} />
         <h1 className="detail__title">{movie.title}</h1>
         {originalTitle && <p className="detail__original">{originalTitle}</p>}
-        <dl className="facts">
-          <div className="facts__item">
-            <dt>Year</dt>
-            <dd>{movie.year ?? '—'}</dd>
-          </div>
-          {runtime && (
-            <div className="facts__item">
-              <dt>Runtime</dt>
-              <dd>{runtime}</dd>
-            </div>
+        <ul className="detail__meta">
+          {(
+            [
+              ['Year', movie.year ?? '—'],
+              ['Runtime', runtime],
+              ['Release date', movie.releaseDate ?? '—'],
+              ['Rating', `★ ${movie.voteAverage.toFixed(1)} / 10`],
+              ['Original language', movie.originalLanguage || '—'],
+              ['Quality', tracked?.selectedQuality],
+            ] as const
+          ).map(
+            ([name, value]) =>
+              value && (
+                <li key={name} title={name}>
+                  <span className="detail__sr">{name}: </span>
+                  {value}
+                </li>
+              ),
           )}
-          <div className="facts__item">
-            <dt>Release date</dt>
-            <dd>{movie.releaseDate ?? '—'}</dd>
-          </div>
-          <div className="facts__item">
-            <dt>Rating</dt>
-            <dd>{movie.voteAverage.toFixed(1)} / 10</dd>
-          </div>
-          <div className="facts__item">
-            <dt>Original language</dt>
-            <dd>{movie.originalLanguage || '—'}</dd>
-          </div>
-          {tracked?.selectedQuality && (
-            <div className="facts__item">
-              <dt>Quality</dt>
-              <dd>{tracked.selectedQuality}</dd>
-            </div>
+        </ul>
+        <p className="detail__credit">
+          <span className="detail__sr">Genres: </span>
+          {genres}
+          {directors.length > 0 && (
+            <>
+              {' · '}
+              {directors.length > 1 ? 'Directors' : 'Director'}:{' '}
+              {directors.map((person, index) => (
+                <span key={person.id}>
+                  {index > 0 && ', '}
+                  <button
+                    type="button"
+                    className="linkbtn"
+                    onClick={() => navigate(movieDirectorHref(person))}
+                  >
+                    {person.name}
+                  </button>
+                </span>
+              ))}
+            </>
           )}
-          <div className="facts__item facts__item--wide">
-            <dt>Genres</dt>
-            <dd>{genres}</dd>
-          </div>
-        </dl>
-        {directors.length > 0 && (
-          <p className="detail__credit">
-            {directors.length > 1 ? 'Directors' : 'Director'}:{' '}
-            {directors.map((person, index) => (
-              <span key={person.id}>
-                {index > 0 && ', '}
-                <button
-                  type="button"
-                  className="linkbtn"
-                  onClick={() => navigate(movieDirectorHref(person))}
-                >
-                  {person.name}
-                </button>
-              </span>
-            ))}
-          </p>
-        )}
+        </p>
         <Synopsis text={movie.overview || 'No overview available.'} />
 
-        <p className={`hint ${hint.tone}`} role="status">
-          {hint.text}
-        </p>
-        {tracked && (
-          <div className="detail__tracked" role="status">
-            <div className="badges">
-              <StatePill badge={mediaBadge(tracked.mediaState)} />
-              <StatePill badge={subtitleBadge(tracked.subtitleState)} />
-            </div>
-            {tracked.error && (
-              <p className="hint hint--muted">{errorLabel(tracked.error)}</p>
-            )}
-            {tracked.progress && (
-              <DownloadProgressBar progress={tracked.progress} />
-            )}
-            {upgrading && (
-              <>
-                <p className="hint hint--muted">{upgrading}</p>
-                {tracked.upgrade?.progress && (
-                  <DownloadProgressBar progress={tracked.upgrade.progress} />
-                )}
-              </>
-            )}
-          </div>
-        )}
         {upgrade.state === 'none' && (
           <p className="hint hint--muted" role="status">
             No better version found — the file you have is the best release the
@@ -317,18 +262,14 @@ function MovieDetail({
           </p>
         )}
 
-        <div className="detail__actions">
-          {playable && (
-            <button
-              type="button"
-              className="btn btn--primary btn--xl"
-              onClick={() => navigate(watchHref(playable.id))}
-            >
-              ▶ Play
-            </button>
-          )}
-          <LibraryToggle
-            variant="button"
+        <DetailActions
+          playable={Boolean(playable)}
+          requesting={busy}
+          onPlay={() => playable && navigate(watchHref(playable.id))}
+          onDownload={onDownload}
+          onTrailer={trailerUrl ? () => setTrailerOpen(true) : null}
+        >
+          <BookmarkToggle
             inLibrary={inLibrary}
             title={movie.title}
             onToggle={onToggleLibrary}
@@ -344,36 +285,16 @@ function MovieDetail({
               onToggle={onToggleList}
             />
           )}
-          {!playable && (
-            <button
-              type="button"
-              className="btn btn--xl btn--primary"
-              disabled={busy}
-              onClick={onDownload}
-              title="Search indexers and start the download"
-            >
-              {busy ? 'Requesting…' : 'Download'}
-            </button>
-          )}
-          {trailerUrl && (
-            <button
-              type="button"
-              className="btn btn--ghost btn--xl"
-              onClick={() => setTrailerOpen(true)}
-            >
-              ▶ Trailer
-            </button>
-          )}
           <OptionsMenu items={optionItems} />
-          <button type="button" className="btn btn--ghost" onClick={goBack}>
-            ‹ Back
-          </button>
-        </div>
+        </DetailActions>
 
         {request.state === 'failed' && <ErrorNotice error={request.error} />}
         {retry.state === 'failed' && <ErrorNotice error={retry.error} />}
         {upgrade.state === 'failed' && <ErrorNotice error={upgrade.error} />}
       </div>
+      <aside className="detail__status">
+        <MovieStatus availability={availability} tracked={tracked} />
+      </aside>
 
       {trailerOpen && trailerUrl && (
         <TrailerDialog

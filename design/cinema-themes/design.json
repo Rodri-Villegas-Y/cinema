@@ -1,12 +1,12 @@
 {
   "title": "Cinema themes and UX round 2",
-  "brief": "Selectable themes (Classic, Biomech, Videoclub) in Settings, plus Library/Browse/Detail/Player UX changes, to validate before implementation",
-  "feature": "odd/tasks/cinema-themes-ux.md",
+  "brief": "Selectable themes (Classic, Videoclub) in Settings, plus Library/Browse/Detail/Player UX changes and the Detail actions proposal (S4), to validate before implementation",
+  "feature": "odd/tasks/design-consistency.md",
   "artboards": [
     {
-      "file": "01-library-biomech.html",
-      "title": "Library — Biomech",
-      "tradeoff": "Posters, separate badges, progress bar; dense organic frame — strongest mood, busiest background",
+      "file": "01-library-classic.html",
+      "title": "Library — Classic",
+      "tradeoff": "New default palette: blue accent with cyan and violet highlights; poster cards, separate badges and progress bar",
       "width": 1440,
       "height": 900
     },
@@ -49,6 +49,13 @@
       "file": "07-player.html",
       "title": "Player — back to movie",
       "tradeoff": "Back goes to the movie; Library button removed",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "08-detail-actions.html",
+      "title": "Detail — statuses, release buttons and dropdowns (proposal)",
+      "tradeoff": "Replaces the loose hint + pill mix with one pill family and card-style release rows; previews Classic and Videoclub",
       "width": 1440,
       "height": 900
     }
