@@ -69,8 +69,14 @@
   --glow: none;
   --brand-color: var(--accent);
   --brand-spacing: 0.24em;
-  --backdrop-image: none;
-  --backdrop-tint: none;
+  --classic-art: url('./assets/themes/default.png');
+  --backdrop-image: var(--classic-art);
+  --backdrop-tint: linear-gradient(
+    180deg,
+    rgba(7, 10, 23, 0.58),
+    rgba(7, 10, 23, 0.32) 45%,
+    rgba(7, 10, 23, 0.68)
+  );
 }
 
 /* --- Classic brand mark: film frame + play, before the wordmark --------- */
@@ -111,6 +117,7 @@ body::before {
  * The artwork replaces the classic radial glows, so the body itself stops
  * painting a background: the layer above sits over `html`'s `--bg`.
  */
+[data-theme='classic'] body,
 [data-theme='videoclub'] body {
   background: none;
 }
@@ -746,22 +753,8 @@ body::before {
 
 .tcard__mini--classic {
   background-image:
-    radial-gradient(
-      8rem 4.5rem at 15% 0,
-      rgba(59, 111, 224, 0.55),
-      transparent 70%
-    ),
-    radial-gradient(
-      7rem 4rem at 100% 0,
-      rgba(34, 211, 238, 0.32),
-      transparent 65%
-    ),
-    radial-gradient(
-      6rem 3.5rem at 60% 100%,
-      rgba(139, 92, 246, 0.32),
-      transparent 70%
-    ),
-    linear-gradient(#070a17, #070a17);
+    linear-gradient(180deg, rgba(7, 10, 23, 0.15), rgba(7, 10, 23, 0.55)),
+    var(--classic-art);
 }
 
 .tcard__mini--videoclub {
