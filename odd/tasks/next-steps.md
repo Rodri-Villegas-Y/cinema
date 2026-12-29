@@ -4,7 +4,7 @@ Where to pick up. Written 2026-12-29. Delete an entry once it is done.
 
 ## State
 
-- Branch `feat/orphan-torrent-cleanup`, not pushed or merged: `ed4e054` (leftover
+- Released in `v2.1` (merged into `main`): `ed4e054` (leftover
   cleanup in Settings) and `c2b553b` (switch release while downloading). Specs and
   decisions: [orphan-torrent-cleanup.md](orphan-torrent-cleanup.md),
   [download-switch.md](download-switch.md).
