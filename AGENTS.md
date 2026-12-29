@@ -5,7 +5,8 @@ project is and how it is laid out: [README.md](README.md). Design:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan, specs and decision log:
 [odd/tasks/cinema-phase1.md](odd/tasks/cinema-phase1.md) — read the relevant
 task row and `## Log` entries before changing behaviour; append a Log entry
-for decisions and live findings.
+for decisions and live findings. Open work and where to resume:
+[odd/tasks/next-steps.md](odd/tasks/next-steps.md).
 
 ## Commands
 
