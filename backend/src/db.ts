@@ -260,6 +260,15 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN kept_entries TEXT;
     `,
   },
+  {
+    version: 19,
+    name: 'previous_releases',
+    sql: `
+      -- JSON array of the releases a download was switched away from: hash,
+      -- title, quality and fraction, never a magnet or a url.
+      ALTER TABLE items ADD COLUMN previous_releases TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

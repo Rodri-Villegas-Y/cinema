@@ -1570,7 +1570,9 @@ describe('a release the user chose (advanced download)', () => {
       'ccc',
       'aaa',
     ]);
-    expect(torrent.deleted).toEqual([{ hashes: ['ccc'], deleteFiles: true }]);
+    // It had a file list: it stays, stopped, until the movie is ready.
+    expect(torrent.deleted).toEqual([]);
+    expect(torrent.stopped).toContain('ccc');
     expect(library.get(item.id)).toMatchObject({
       mediaState: 'downloading',
       selectedInfoHash: 'aaa',
@@ -1757,7 +1759,8 @@ describe('progress that survives a lost connection', () => {
     torrent.setInfos('aaa', at(1, 'uploading'));
 
     await downloads.pollDownloads();
-    expect(library.get(item.id)?.keptEntries).toBeNull();
+    // The cleanup reads them once the item is ready.
+    expect(library.get(item.id)?.keptEntries).toBe('["Old"]');
 
     expect(library.get(item.id)?.mediaState).toBe('importing');
     expect(saved(item.id)).toEqual({

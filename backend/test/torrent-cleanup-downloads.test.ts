@@ -296,7 +296,7 @@ describe('kept partial data (S2.3)', () => {
     expect((await cleanup().preview()).unresolvedPartials).toEqual(['Film']);
   });
 
-  it('forgets the kept entries once a download completes', async () => {
+  it('keeps the kept entries until the movie is ready', async () => {
     release('aaa', 'Folder.A', ['movie.mkv']);
     release('bbb', 'Folder.B', ['movie.mkv']);
     results = [candidate(TITLE_A, 'aaa'), candidate(TITLE_B, 'bbb')];
@@ -312,8 +312,11 @@ describe('kept partial data (S2.3)', () => {
 
     expect(library.get(id)).toMatchObject({
       mediaState: 'importing',
-      keptEntries: null,
+      keptEntries: '["Folder.A"]',
     });
+    expect(await orphans()).toEqual([]);
+
+    library.update(id, { mediaState: 'ready' });
     expect(await orphans()).toEqual(['Folder.A']);
   });
 

@@ -834,3 +834,109 @@ describe('importUpgrade (S8)', () => {
     for (const message of messages) expect(message).not.toContain(tmp);
   });
 });
+
+// A finished torrent without a root folder: `downloadPath` is `torrents/`
+// itself, shared with every other download.
+describe('a download without a root folder', () => {
+  let names: string[] | Error;
+
+  const withFiles = () =>
+    createImports({
+      library,
+      libraryDir: tmp,
+      events: itemEvents,
+      torrent: {
+        files: async () => {
+          if (names instanceof Error) throw names;
+          return names.map((name) => ({ name, size: 1 }));
+        },
+        delete: async () => {
+          throw new Error('must not delete');
+        },
+      } as unknown as TorrentClient,
+      onError: (error) => errors.push(error),
+      onWarning: (message) => warnings.push(message),
+    });
+
+  /** Its own small video beside a bigger partial of another release. */
+  function shared(): { root: string; own: string } {
+    const root = path.join(tmp, 'torrents');
+    const own = writeFile(root, 'mine.mkv', Buffer.alloc(64, 1));
+    writeFile(root, 'mine.srt', Buffer.from('subs'));
+    writeFile(root, 'Other.Release/other.mkv', Buffer.alloc(4096, 2));
+    names = ['mine.mkv', 'mine.srt'];
+    return { root, own };
+  }
+
+  it('imports only the files of its own torrent', async () => {
+    const { root, own } = shared();
+    const item = importingItem(root, { selectedInfoHash: 'aaa' });
+
+    await withFiles().importDownload(item.id);
+
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      filePath: expectedPath(),
+    });
+    expect(fs.readFileSync(expectedPath())).toEqual(fs.readFileSync(own));
+  });
+
+  it.each([
+    ['qBittorrent fails', new Error('down')],
+    ['the torrent is gone', [] as string[]],
+    ['a name points outside', ['../media/x.mkv']],
+  ])('fails instead of guessing when %s', async (_name, answer) => {
+    const { root } = shared();
+    names = answer;
+    const item = importingItem(root, { selectedInfoHash: 'aaa' });
+
+    await withFiles().importDownload(item.id);
+
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'failed',
+      error: 'files_unknown',
+      filePath: null,
+    });
+    expect(fs.existsSync(path.join(tmp, 'media'))).toBe(false);
+    expect(itemEvents.list(item.id).map((e) => e.message)).toContain(
+      'Import failed: files_unknown',
+    );
+  });
+
+  it('does the same for a better version, keeping its download', async () => {
+    const { item, video } = playedItem();
+    const { root } = shared();
+    names = new Error('down');
+    library.update(item.id, { upgradeDownloadPath: root });
+
+    await withFiles().importUpgrade(item.id);
+
+    expect(library.get(item.id)).toMatchObject({
+      mediaState: 'ready',
+      filePath: video,
+      upgradeState: null,
+    });
+    expect(fs.readFileSync(video)).toEqual(Buffer.alloc(2048, 5));
+    expect(itemEvents.list(item.id).map((e) => e.message)).toContain(
+      'Upgrade failed: files_unknown',
+    );
+  });
+
+  it('upgrades with the files of the new torrent only', async () => {
+    const { item, video } = playedItem();
+    const { root, own } = shared();
+    library.update(item.id, { upgradeDownloadPath: root });
+
+    await createImports({
+      library,
+      libraryDir: tmp,
+      torrent: {
+        files: async () => [{ name: 'mine.mkv', size: 1 }],
+        delete: async () => {},
+      } as unknown as TorrentClient,
+    }).importUpgrade(item.id);
+
+    expect(library.get(item.id)?.selectedInfoHash).toBe('new-hash');
+    expect(fs.readFileSync(video)).toEqual(fs.readFileSync(own));
+  });
+});

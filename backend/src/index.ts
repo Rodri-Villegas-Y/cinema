@@ -124,19 +124,6 @@ const downloads = createDownloads({
     console.error('download error:', error);
   },
 });
-const imports = createImports({
-  library,
-  libraryDir,
-  events,
-  // S8: the swap removes the torrent of the version it replaced.
-  torrent,
-  // Without an API key Jellyfin stays unmanaged: the media library still
-  // exists, Jellyfin just finds the files on its own next scan.
-  jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
-  onWarning: (message) => console.warn('import warning:', message),
-  onError: (error) => console.error('import error:', error),
-  owner: { uid: config.PUID, gid: config.PGID },
-});
 // Torrent retention (T15a): purge the torrent once the media is imported, so
 // qBittorrent stops sharing (and the user's IP leaves the swarm). Purging
 // removes only the torrent and its `torrents/` name; `media/` keeps the data.
@@ -159,6 +146,21 @@ const torrentCleanup = createTorrentCleanup({
   savePath: config.QBITTORRENT_DOWNLOAD_PATH,
   storage,
   onWarning: (message) => console.warn('cleanup warning:', message),
+});
+const imports = createImports({
+  library,
+  libraryDir,
+  events,
+  // S8: the swap removes the torrent of the version it replaced.
+  torrent,
+  // What a switched or stalled download left goes once the item is ready.
+  afterReady: (itemId) => torrentCleanup.cleanKept(itemId),
+  // Without an API key Jellyfin stays unmanaged: the media library still
+  // exists, Jellyfin just finds the files on its own next scan.
+  jellyfin: config.JELLYFIN_API_KEY ? jellyfin : undefined,
+  onWarning: (message) => console.warn('import warning:', message),
+  onError: (error) => console.error('import error:', error),
+  owner: { uid: config.PUID, gid: config.PGID },
 });
 const app = buildApp({
   auth,

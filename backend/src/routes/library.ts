@@ -1,9 +1,9 @@
 /**
  * Library routes — "is this movie downloadable, and which release?".
  *
- * Nothing here contacts qBittorrent: T7 picks the selected release up and
- * advances the item to `downloading`. The seam is documented in the request
- * handler below.
+ * Only `switchRelease` contacts qBittorrent from a request: T7 picks the
+ * selected release up and advances the item to `downloading`. The seam is
+ * documented in the request handler below.
  */
 
 import { z } from 'zod';
@@ -23,11 +23,17 @@ import {
   qualityLabel,
   type QualityProfile,
 } from '../quality.js';
-import { buildReleaseOptions, findReleaseById } from '../releases.js';
+import {
+  buildReleaseOptions,
+  findReleaseById,
+  previousCandidate,
+  withPrevious,
+} from '../releases.js';
 import {
   MEDIA_STATES,
   SUBTITLE_STATES,
   UPGRADE_STATES,
+  previousReleasesOf,
   type LibraryItem,
   type LibraryStore,
 } from '../library.js';
@@ -52,7 +58,7 @@ const MAX_CANDIDATES = 20;
 /** The better-version run of an item as the UI shows it (S8). */
 export interface ItemUpgrade {
   state: 'searching' | 'downloading' | 'importing';
-  /** Stored quality label of the release being downloaded, e.g. `1080p WEB-DL H.264`. */
+  /** Stored quality of the downloading release, e.g. `1080p WEB-DL H.264`. */
   quality: string | null;
   /** The same measurement the media bar uses, while it downloads. */
   progress: ItemProgress | null;
@@ -136,6 +142,13 @@ const RemoveBody = z.object({
   deleteAiSubtitles: z.boolean().optional(),
 });
 
+/** A movie in one of these states is never restarted by a request. */
+const BUSY_STATES: ReadonlySet<string> = new Set([
+  'ready',
+  'downloading',
+  'importing',
+]);
+
 /** A query/param/body value the route rejects as unprocessable input. */
 class InvalidRequest extends Error {}
 
@@ -177,7 +190,10 @@ function itemDto(
   upgrade: ItemUpgrade | null = null,
 ): Omit<
   LibraryItem,
-  'selectedMagnetUrl' | 'upgradeMagnetUrl' | 'upgradeDownloadPath'
+  | 'selectedMagnetUrl'
+  | 'upgradeMagnetUrl'
+  | 'upgradeDownloadPath'
+  | 'previousReleases'
 > & {
   progress: ShownProgress | null;
   upgrade: ItemUpgrade | null;
@@ -189,6 +205,7 @@ function itemDto(
     selectedMagnetUrl: _selectedMagnetUrl,
     upgradeMagnetUrl: _upgradeMagnetUrl,
     upgradeDownloadPath: _upgradeDownloadPath,
+    previousReleases: _previousReleases,
     ...rest
   } = item;
   return {
@@ -339,23 +356,33 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
    */
   app.get('/releases', async (req) => {
     const { tmdbId } = parse(AvailabilityQuery, req.query);
-    const movie = await tmdb.movieDetails(tmdbId);
-    const candidates = await indexer.search(
-      await searchQueryFor(tmdb, tmdbId, movie),
-      { includeRejected: true },
-    );
-    // T2: the picker of a playable movie marks the release it already has. A
-    // movie without a file has no "current" release: its stored hash is the
-    // one a failed attempt used, and that row must stay chooseable.
+    // T2: the picker marks the release a playable movie already has, or the
+    // one downloading (S3). Otherwise there is no "current" release: its
+    // stored hash is the one a failed attempt used, and that row must stay
+    // chooseable.
     const stored = library.findByTmdb(tmdbId);
-    return {
-      releases: buildReleaseOptions(
-        candidates,
-        profileFor(tmdbId),
-        { preferH264: capabilities ? capabilities.preferH264() : preferH264 },
-        stored?.filePath ? stored.selectedInfoHash : null,
-      ),
-    };
+    const previous = stored ? previousReleasesOf(stored) : [];
+    let candidates: IndexerCandidate[] = [];
+    try {
+      const movie = await tmdb.movieDetails(tmdbId);
+      candidates = await indexer.search(
+        await searchQueryFor(tmdb, tmdbId, movie),
+        { includeRejected: true },
+      );
+    } catch (err) {
+      // Previous releases are offered whatever the indexers answer.
+      if (previous.length === 0) throw err;
+    }
+    const profile = profileFor(tmdbId);
+    const releases = buildReleaseOptions(
+      candidates,
+      profile,
+      { preferH264: capabilities ? capabilities.preferH264() : preferH264 },
+      stored?.filePath || stored?.mediaState === 'downloading'
+        ? stored.selectedInfoHash
+        : null,
+    );
+    return { releases: withPrevious(releases, previous, profile) };
   });
 
   app.get('/items', async () => {
@@ -409,6 +436,68 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     return { item: present(item) };
   });
 
+  /**
+   * Fire-and-forget: adding the torrent and checking its file list takes
+   * seconds, the HTTP response must not wait for it. Progress arrives over
+   * the WebSocket channel while the item advances to `downloading`.
+   */
+  function start(itemId: number): void {
+    void downloads?.startDownload(itemId).catch((error) => {
+      console.error(`download start failed for item ${itemId}`, error);
+    });
+  }
+
+  /** S3: replace the release of a running download with the chosen one. */
+  async function switchTo(
+    item: LibraryItem,
+    chosen: IndexerCandidate,
+    qualityProfile: QualityProfile | undefined,
+    reply: FastifyReply,
+  ) {
+    const quality = qualityLabel(chosen.release);
+    let result;
+    try {
+      result = await (downloads as Downloads).switchRelease(item.id, {
+        title: chosen.title,
+        infoHash: chosen.infoHash as string,
+        magnetUrl: chosen.magnetUrl,
+        quality,
+      });
+    } catch {
+      events?.add(
+        item.id,
+        'request',
+        'Release not switched: the current download could not be paused',
+        'warn',
+      );
+      return reply.status(502).send({ error: 'torrent_pause_failed' });
+    }
+    if (result === 'busy') {
+      return reply.status(409).send({ error: 'download_busy' });
+    }
+    if (result === 'switched') {
+      if (qualityProfile) library.update(item.id, { qualityProfile });
+      events?.add(
+        item.id,
+        'request',
+        `Release switched: ${chosen.title} (${quality})`,
+      );
+      start(item.id);
+    } else {
+      events?.add(
+        item.id,
+        'request',
+        result === 'complete'
+          ? 'Request ignored: the download already finished'
+          : 'Request ignored: nothing to switch',
+      );
+    }
+    const updated = library.get(item.id) ?? item;
+    return result === 'switched'
+      ? { item: present(updated), selected: candidateDto(chosen) }
+      : { item: present(updated) };
+  }
+
   app.post('/request', async (req, reply) => {
     const body = parse(RequestBody, req.body ?? {});
     // T15: the saved profile is the default for a request that omits one.
@@ -426,29 +515,43 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         ? (library.update(found.id, { archivedAt: null }) ?? found)
         : found;
 
+    const ignored = (item: LibraryItem, why: string) => {
+      events?.add(item.id, 'request', `Request ignored: ${why}`);
+      return { item: present(item) };
+    };
+
+    /** S3: another release chosen while this one downloads. */
+    const switches = (item: LibraryItem, releaseId: string): boolean =>
+      item.mediaState === 'downloading' &&
+      downloads !== undefined &&
+      !sameInfoHash(releaseId, item.selectedInfoHash);
+
     // A movie that is already downloading, importing or ready must not be
     // restarted: re-requesting a READY movie used to reset it to `searching`
     // and a failed retry then marked a playable movie `stalled` (L53). Only
-    // failed/stalled/rejected/not-found items re-run.
+    // failed/stalled/rejected/not-found items re-run; a download can be
+    // switched to another release.
     if (
       existing &&
-      (existing.mediaState === 'ready' ||
-        existing.mediaState === 'downloading' ||
-        existing.mediaState === 'importing')
+      BUSY_STATES.has(existing.mediaState) &&
+      !(body.releaseId && switches(existing, body.releaseId))
     ) {
-      events?.add(
-        existing.id,
-        'request',
-        `Request ignored: already ${existing.mediaState}`,
-      );
-      return { item: present(existing) };
+      return ignored(existing, `already ${existing.mediaState}`);
     }
+
+    const back = existing
+      ? previousReleasesOf(existing).find((r) =>
+          sameInfoHash(r.hash, body.releaseId ?? null),
+        )
+      : undefined;
 
     // T15: refuse a new download when the library volume is below the
     // minimum free space (checked before the indexer search and before any
     // upstream call). The event only exists for an item the user already has:
     // a first request never becomes an item at all.
-    if (storage && !(await storage.hasFreeSpace())) {
+    // Returning to a release that is mostly on disk needs little space.
+    const onDisk = back !== undefined && back.fraction >= 0.5;
+    if (!onDisk && storage && !(await storage.hasFreeSpace())) {
       if (existing) {
         events?.add(existing.id, 'request', 'Not enough free space', 'warn');
       }
@@ -463,18 +566,38 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
     // backend. An id the indexer no longer knows changes nothing.
     let chosen: IndexerCandidate | null = null;
     if (body.releaseId) {
-      const candidates = await indexer.search(
-        await searchQueryFor(tmdb, body.tmdbId, movie),
-        { includeRejected: true },
-      );
-      chosen = findReleaseById(candidates, body.releaseId);
+      let candidates: IndexerCandidate[] = [];
+      try {
+        candidates = await indexer.search(
+          await searchQueryFor(tmdb, body.tmdbId, movie),
+          { includeRejected: true },
+        );
+      } catch (err) {
+        if (!back) throw err;
+      }
+      chosen =
+        findReleaseById(candidates, body.releaseId) ??
+        (back ? previousCandidate(back) : null);
       if (!chosen) {
         return reply.status(404).send({ error: 'release_not_found' });
       }
     }
 
-    const item = existing
-      ? (library.update(existing.id, {
+    // The awaits above took a while: the download may have completed, or
+    // another request may have started one.
+    const current = library.findByTmdb(body.tmdbId);
+    if (existing && (!current || current.archivedAt !== null)) {
+      return reply.status(404).send({ error: 'not_found' });
+    }
+    if (current && BUSY_STATES.has(current.mediaState)) {
+      if (!chosen?.infoHash || !switches(current, chosen.infoHash)) {
+        return ignored(current, `already ${current.mediaState}`);
+      }
+      return switchTo(current, chosen, body.qualityProfile, reply);
+    }
+
+    const item = current
+      ? (library.update(current.id, {
           imdbId: movie.imdbId,
           originalLanguage: movie.originalLanguage || null,
           posterPath: movie.posterPath,
@@ -487,7 +610,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           // A manual retry starts a fresh automatic-retry window (S7).
           mediaRetryAt: null,
           mediaRetrySince: null,
-        }) ?? existing)
+        }) ?? current)
       : library.create({
           tmdbId: body.tmdbId,
           imdbId: movie.imdbId,
@@ -498,7 +621,20 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
           qualityProfile: profile,
         });
 
-    events?.add(item.id, 'request', existing ? 'Requested again' : 'Requested');
+    events?.add(item.id, 'request', current ? 'Requested again' : 'Requested');
+
+    /**
+     * Another request took the item over while the indexer was searched: it
+     * is downloading, or the user chose a release. A run that only gave up
+     * meanwhile does not count.
+     */
+    const overtaken = (): LibraryItem | null => {
+      const now = library.get(item.id);
+      if (!now) return null;
+      return BUSY_STATES.has(now.mediaState) || now.selectedManual
+        ? now
+        : null;
+    };
 
     let selected: IndexerCandidate | null = chosen;
     if (!selected) {
@@ -511,15 +647,19 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         );
       } catch (err) {
         // Keep the persisted item honest about why it never got a release.
-        library.update(item.id, {
-          mediaState: 'failed',
-          error: 'indexer_unavailable',
-        });
+        if (!overtaken()) {
+          library.update(item.id, {
+            mediaState: 'failed',
+            error: 'indexer_unavailable',
+          });
+        }
         throw err;
       }
       selected = pickAutoRelease(candidates, profile, {
         preferH264: capabilities ? capabilities.preferH264() : preferH264,
       });
+      const taken = overtaken();
+      if (taken) return ignored(taken, 'another request took over');
     }
 
     if (!selected) {
@@ -554,14 +694,7 @@ export const libraryRoutes: FastifyPluginAsync<LibraryOptions> = async (
         error: null,
       }) ?? item;
 
-    // Fire-and-forget: adding the torrent and checking its file list takes
-    // seconds, the HTTP response must not wait for it. Progress arrives over
-    // the WebSocket channel while the item advances to `downloading`.
-    if (options.downloads) {
-      void options.downloads.startDownload(updated.id).catch((error) => {
-        console.error(`download start failed for item ${updated.id}`, error);
-      });
-    }
+    start(updated.id);
 
     return { item: present(updated), selected: candidateDto(selected) };
   });

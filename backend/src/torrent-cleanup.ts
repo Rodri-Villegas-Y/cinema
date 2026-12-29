@@ -15,7 +15,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CATEGORY, toBackendPath, topEntry } from './downloads.js';
 import {
+  itemHashes,
   parseKeptEntries,
+  parsePreviousReleases,
   UNKNOWN_ENTRY,
   type LibraryItem,
   type LibraryStore,
@@ -53,7 +55,7 @@ export class CleanupUnavailableError extends Error {
 }
 
 export interface TorrentCleanupOptions {
-  library: Pick<LibraryStore, 'list'>;
+  library: Pick<LibraryStore, 'list' | 'get' | 'update'>;
   torrent: Pick<TorrentClient, 'info' | 'files' | 'delete'>;
   /** Hashes of the live download sessions (`Downloads.sessionHashes`). */
   sessionHashes: () => string[];
@@ -68,6 +70,11 @@ export interface TorrentCleanupOptions {
 export interface TorrentCleanup {
   preview(): Promise<OrphanReport>;
   clean(names: string[]): Promise<CleanResult>;
+  /**
+   * Delete what a `ready` item's `kept_entries` name and nothing needs, then
+   * clear the column. What cannot be deleted stays an ordinary orphan.
+   */
+  cleanKept(itemId: number): Promise<void>;
 }
 
 interface Inspection {
@@ -182,9 +189,7 @@ export function createTorrentCleanup(
     };
     for (const hash of options.sessionHashes()) need(hash);
     for (const item of items) {
-      need(item.selectedInfoHash);
-      need(item.upgradeInfoHash);
-      if (item.mediaState !== 'ready') need(item.partialInfoHash);
+      for (const hash of itemHashes(item)) need(hash);
     }
     return needed;
   }
@@ -433,5 +438,54 @@ export function createTorrentCleanup(
     return result;
   }
 
-  return { preview, clean };
+  /**
+   * Remove the paused torrents of releases a `ready` movie was switched from,
+   * without files: their entries go through `clean`.
+   */
+  async function removePrevious(hashes: string[]): Promise<void> {
+    for (const hash of hashes) {
+      try {
+        const [info] = await torrent.info(hash);
+        if (info?.category !== CATEGORY) continue;
+        // Read after the await: somebody may need it by now.
+        const items = library.list({ includeArchived: true });
+        if (neededHashes(items).has(hash.toLowerCase())) continue;
+        await torrent.delete(hash, false);
+      } catch (error) {
+        onWarning(`cannot remove a previous torrent: ${causeOf(error)}`);
+      }
+    }
+  }
+
+  async function cleanKept(itemId: number): Promise<void> {
+    const item = library.get(itemId);
+    if (item?.mediaState !== 'ready') return;
+    if (item.keptEntries === null && item.previousReleases === null) return;
+    // An unreadable column throws here and is left as it is.
+    const previous = parsePreviousReleases(item.previousReleases);
+    const kept = new Set(
+      parseKeptEntries(item.keptEntries)
+        .filter((entry) => entry !== UNKNOWN_ENTRY)
+        .map(useKeyOf),
+    );
+    try {
+      // Nothing at all is removed when a lookup fails.
+      await lookup();
+      await removePrevious(previous.map((release) => release.hash));
+      if (kept.size === 0) return;
+      const { orphans } = await lookup();
+      const names = [...orphans.keys()].filter((n) => kept.has(useKeyOf(n)));
+      if (names.length === 0) return;
+      const { failed } = await clean(names);
+      if (failed.length > 0) {
+        onWarning(`cleanup of item ${itemId} left ${failed.length} entries`);
+      }
+    } finally {
+      if (library.get(itemId)?.mediaState === 'ready') {
+        library.update(itemId, { keptEntries: null, previousReleases: null });
+      }
+    }
+  }
+
+  return { preview, clean, cleanKept };
 }

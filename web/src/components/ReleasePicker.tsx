@@ -11,6 +11,7 @@ import {
   releaseQualityLabel,
   releaseRows,
   replacementRows,
+  switchRows,
 } from '../lib/releases';
 import { ErrorNotice } from './Status';
 
@@ -30,6 +31,8 @@ interface ReleasePickerProps {
    * choice starts an upgrade instead of a first download.
    */
   replaceItemId?: number;
+  /** S3: a release of this movie is downloading and the choice replaces it. */
+  switching?: boolean;
   onCancel: () => void;
   /** Called with the item once the backend started the download/upgrade. */
   onStarted: (item: LibraryItem) => void;
@@ -58,6 +61,7 @@ export function ReleasePicker({
   tmdbId,
   title,
   replaceItemId,
+  switching = false,
   onCancel,
   onStarted,
 }: ReleasePickerProps) {
@@ -110,7 +114,11 @@ export function ReleasePicker({
   const releases = list.status === 'ready' ? list.releases : [];
   // The replace mode also marks the current row and warns about a lower
   // resolution; the download mode has neither.
-  const rows = replacing ? replacementRows(releases) : releaseRows(releases);
+  const rows = replacing
+    ? replacementRows(releases)
+    : switching
+      ? switchRows(releases)
+      : releaseRows(releases);
   const recommended =
     list.status === 'ready' ? recommendedRelease(releases) : null;
 
@@ -131,7 +139,9 @@ export function ReleasePicker({
         <p className="dialog__text" id="releases-desc">
           {replacing
             ? 'The current file stays playable until the new one is downloaded; subtitles are kept and re-synced. Picking a lower resolution is allowed — that is how a release with the original audio is chosen.'
-            : 'These are the releases the indexers found. “Recommended” is the one the normal Download takes; picking another one downloads that release instead.'}
+            : switching
+              ? 'The current download is paused and the release you pick starts instead. You can choose it again until the new one is ready; its files are deleted then.'
+              : 'These are the releases the indexers found. “Recommended” is the one the normal Download takes; picking another one downloads that release instead.'}
         </p>
 
         {list.status === 'loading' && (
@@ -190,6 +200,9 @@ export function ReleasePicker({
                             Current
                           </span>
                         )}
+                        {row.previous !== null && (
+                          <span className="relpill">{row.previous}</span>
+                        )}
                         {row.recommended && (
                           <span className="relpill">Recommended</span>
                         )}
@@ -199,9 +212,11 @@ export function ReleasePicker({
                           </span>
                         )}
                       </span>
-                      <span className="rmopt__detail">
-                        {row.size} · {row.seeders}
-                      </span>
+                      {row.size !== '' && (
+                        <span className="rmopt__detail">
+                          {row.size} · {row.seeders}
+                        </span>
+                      )}
                       {row.languages.length > 0 && (
                         <span className="reltags">
                           {row.languages.map((language) => (
@@ -223,7 +238,7 @@ export function ReleasePicker({
           </fieldset>
         )}
 
-        {!replacing && recommended !== null && (
+        {!replacing && !switching && recommended !== null && (
           <p className="relsummary" aria-live="polite">
             The normal Download would take {releaseQualityLabel(recommended)}.
           </p>
@@ -250,7 +265,9 @@ export function ReleasePicker({
               ? 'Starting…'
               : replacing
                 ? 'Replace with this release'
-                : 'Download this release'}
+                : switching
+                  ? 'Switch to this release'
+                  : 'Download this release'}
           </button>
         </div>
       </div>

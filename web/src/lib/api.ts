@@ -140,6 +140,8 @@ export interface DownloadProgress {
    * data this measurement describes.
    */
   savedFrom?: string;
+  /** Why a download is not moving: no peer sends data, or it is queued. */
+  waiting?: 'peers' | 'queued';
 }
 
 /**
@@ -171,6 +173,8 @@ export interface LibraryItem {
   selectedTitle: string | null;
   selectedInfoHash: string | null;
   selectedQuality: string | null;
+  /** The better version's release name, `null` when there is none. */
+  upgradeTitle?: string | null;
   downloadPath: string | null;
   filePath: string | null;
   mediaReadyAt: number | null;
@@ -291,6 +295,10 @@ export interface ReleaseOption {
   eligible: boolean;
   /** Why it is not eligible, or `null`. */
   rejectedReason: string | null;
+  /** A release this movie was switched away from. */
+  previous?: boolean;
+  /** 0..1, how much of a previous release was downloaded. */
+  fraction?: number;
 }
 
 /** `GET /api/library/releases?tmdbId=` (S1), best first. */

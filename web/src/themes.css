@@ -433,6 +433,15 @@ body::before {
   box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55);
 }
 
+/* The dark themes' pale pink is unreadable on the paper. */
+[data-theme='videoclub'] .filters .notice--error,
+[data-theme='videoclub'] .settings__section .notice--error,
+[data-theme='videoclub'] .settings__form .notice--error,
+[data-theme='videoclub'] .activity .notice--error,
+[data-theme='videoclub'] .dialog .notice--error {
+  color: #8f0b14;
+}
+
 [data-theme='videoclub'] .filters {
   background-image: linear-gradient(
     180deg,

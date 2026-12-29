@@ -26,6 +26,8 @@ import {
   type LibraryStore,
   type SubtitleTrack,
   type TrackSource,
+  itemHashes,
+  previousReleasesOf,
 } from './library.js';
 import { isPathInside, resolveLibraryPath } from './subtitles.js';
 import { createMovieFolderGuard, type MovieFolder } from './media-folder.js';
@@ -196,6 +198,37 @@ export function createRemoval(options: RemovalOptions): Removal {
     }
   }
 
+  /**
+   * The paused torrents of releases the movie was switched from go like the
+   * selected one, unless another movie needs one.
+   */
+  async function dropPreviousTorrents(item: LibraryItem): Promise<void> {
+    const releases = previousReleasesOf(item);
+    if (releases.length === 0) return;
+    try {
+      const needed = new Set(
+        library
+          .list({ includeArchived: true })
+          .filter((other) => other.id !== item.id)
+          .flatMap(itemHashes)
+          .map((hash) => hash.toLowerCase()),
+      );
+      for (const { hash } of releases) {
+        const key = hash.toLowerCase();
+        if (needed.has(key)) continue;
+        if (key === item.selectedInfoHash?.toLowerCase()) continue;
+        await torrent.delete(hash, true);
+      }
+    } catch (error) {
+      onWarning(
+        `cannot delete torrent for item ${item.id}: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+      throw new RemovalError(502, 'torrent_delete_failed');
+    }
+  }
+
   /** The upgrade fields, cleared when the item stops being upgraded (S8). */
   function idleUpgradeFields() {
     return {
@@ -231,6 +264,7 @@ export function createRemoval(options: RemovalOptions): Removal {
         throw new RemovalError(502, 'torrent_delete_failed');
       }
     }
+    await dropPreviousTorrents(item);
     await dropUpgradeTorrent(item);
 
     // Delete the media folder (the video plus its sidecar subtitles). The row
@@ -334,6 +368,8 @@ export function createRemoval(options: RemovalOptions): Removal {
       }
     }
 
+    if (dropsMedia) await dropPreviousTorrents(item);
+
     const unlink = (file: string, what: string): void => {
       try {
         fs.rmSync(file, { force: true });
@@ -382,6 +418,7 @@ export function createRemoval(options: RemovalOptions): Removal {
             partialInfoHash: null,
             partialTitle: null,
             keptEntries: null,
+            previousReleases: null,
             partialFraction: null,
             partialDownloadedBytes: null,
             partialTotalBytes: null,

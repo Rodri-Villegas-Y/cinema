@@ -2,7 +2,7 @@ import type { LibraryItem } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
   isPlayable,
-  mediaBadge,
+  itemBadge,
   needsDownload,
   subtitleBadge,
   upgradeLabel,
@@ -70,7 +70,7 @@ export function LibraryCard({
         </button>
 
         <div className="libcard__states">
-          <StatePill badge={mediaBadge(item.mediaState)} />
+          <StatePill badge={itemBadge(item)} />
           <StatePill badge={subtitleBadge(item.subtitleState)} />
         </div>
 

@@ -194,6 +194,17 @@ Screens:
       nothing — for an id it no longer knows. Free-space guard and the no-op on
       `ready`/`downloading`/`importing` items are unchanged, and a request
       without `releaseId` behaves exactly as before.
+    - **Switching while downloading:** a `releaseId` other than the current
+      one on a `downloading` item stops the torrent in qBittorrent (files
+      recorded in `kept_entries`), remembers it in `previous_releases` (hash,
+      title, quality, fraction) and starts the chosen release. Nothing changes
+      on an unknown id, low space, an indexer failure, a torrent that cannot be
+      stopped (`502 torrent_pause_failed`), another change of the same download
+      in flight (`409 download_busy`) or a download that completed meanwhile.
+    - **Previous releases:** `GET /api/library/releases` lists them first
+      (`previous: true`, `fraction`), merged by hash with the indexers' rows
+      and offered when no indexer lists them or the search fails. Choosing one
+      resumes its torrent, without peers, or adds it again if it is gone.
   - **Replace the current version** (S1, T2): on a movie that is already
     playable a regular *Choose another version* button sits next to *Look for a
     better version* and opens the same picker, in replace mode: the copy says
@@ -461,11 +472,18 @@ The orchestrator and the **only** component the client talks to.
     `Automatic retry` line plus its outcome instead of the per-attempt
     chatter, and `startDownload` ignores a second start while a run is live.
   - progress is broadcast to the frontend over the WebSocket channel and
-    kept as the latest per-item snapshot the library API serves (S2).
+    kept as the latest per-item snapshot the library API serves (S2). The
+    snapshot of a media download may carry `waiting`: `peers` (`stalledDL`
+    without new data for 60 s) or `queued` (`queuedDL`). The UI shows it
+    instead of "Downloading"; it is never stored. The release name appears
+    under the bar on the detail page only, not on library cards.
 - **Import service** — on completion: pick the main video (largest video
   file, ignore `sample`, extras), **hardlink** it into
   `media/movies/<Title> (<Year>) [tmdbid-<id>]/<Title> (<Year>).<ext>`
-  (the `tmdbid` tag forces a correct Jellyfin match; the hardlink lets the
+  (a torrent without a root folder reports `torrents/` itself, so only its own
+  file list is considered, and the import fails with `files_unknown` when that
+  cannot be read; the `tmdbid` tag forces a correct Jellyfin match; the
+  hardlink lets the
   torrent keep seeding without duplicating disk space), then trigger a
   Jellyfin library scan via API and **poll** until the item appears.
   Media state becomes `ready`; the subtitle job is enqueued.
@@ -525,12 +543,18 @@ The orchestrator and the **only** component the client talks to.
   auto-cleanup of watched items in a later phase.
 - **Orphan torrent cleanup** (`torrent-cleanup.ts`) — Settings lists the
   top-level entries of `torrents/` that nothing needs and deletes the ones the
-  user confirms; there is no automatic sweep. `GET /api/storage/orphans` →
+  user confirms; there is no periodic sweep. The one automatic use: once an
+  import makes a movie `ready`, the torrents of its `previous_releases` are
+  removed and the entries in its `kept_entries` (releases it was switched from
+  or stalled on) that nothing needs are deleted, and both columns cleared; what
+  cannot be deleted stays an ordinary leftover.
+  `GET /api/storage/orphans` →
   `{ orphans: [{ name, bytes, active }], reclaimableBytes,
   unresolvedPartials }`; `POST /api/storage/orphans/clean` with `{ names }` →
   `{ deleted, failed, freedBytes }` (session required). An entry is kept when
   it holds a torrent that is needed (an item's selected or upgrade hash, the
-  partial hash of an unfinished item, a live download session, or a category
+  partial or previous-release hash of an unfinished item, a live download
+  session, or a category
   other than `movies`), when it is an item's download path, or when it is the
   kept partial data of an unfinished item (`kept_entries`, one entry per
   release that left data; also matched by release title, and reported in
