@@ -1,0 +1,116 @@
+/*
+ * The movie detail status panel. Each theme gives it its own surface: deep
+ * blue with a cyan edge in Classic, cream paper with dark ink in Videoclub
+ * (like the filter panels and cards).
+ */
+
+.mstat {
+  --mstat-bg: linear-gradient(160deg, #122c60, #081833);
+  --mstat-sep: color-mix(in srgb, var(--accent-cyan) 28%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  color: var(--text);
+  text-align: left;
+  background: var(--mstat-bg);
+  border: 1px solid color-mix(in srgb, var(--accent-cyan) 60%, transparent);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='videoclub'] .mstat {
+  --mstat-bg: var(--panel);
+  --mstat-sep: #b9a682;
+  --text: #2a2018;
+  --muted: #5b4a36;
+  --line: #b9a682;
+  border: 3px solid #0b0716;
+  border-radius: 0.25rem;
+  box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55);
+}
+
+.mstat__head {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+[data-theme='videoclub'] .mstat__head {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.04em;
+}
+
+.mstat__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mstat__row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 7px;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 0;
+  border-top: 1px solid var(--mstat-sep);
+  font-size: 0.8rem;
+}
+
+.mstat__icon {
+  flex: none;
+  color: var(--muted);
+}
+
+/*
+ * The themed pill sits at the right, on one line. Three classes outrank the
+ * Videoclub sticker size.
+ */
+.mstat .mstat__row .badge {
+  position: relative;
+  justify-self: end;
+  gap: 0.25rem;
+  padding-inline: 0.4rem;
+  overflow: visible;
+  font-size: 0.66rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* The full state name, for assistive technology only. */
+.mstat .badge__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Download context and progress: the whole width under the row. */
+.mstat__detail {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mstat__detail .prog__meta {
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+}
+
+:where(.mstat) .prog__fill {
+  background: var(--accent-cyan);
+}
+
+.mstat__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
