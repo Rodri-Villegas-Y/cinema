@@ -189,51 +189,74 @@ body::before {
   box-shadow: 0 0 14px rgba(255, 60, 120, 0.5);
 }
 
-/* Chunky print buttons with a hard shadow. */
+/*
+ * Standard buttons, everywhere (S14): the movie detail look. Variants only set
+ * the --btn-* tokens, which detail.css reads for its secondary actions. Sizes
+ * belong to each screen. A plain or ghost button is the secondary one.
+ */
 [data-theme='videoclub'] .btn {
-  border: 2px solid #0b0716;
-  border-radius: 0.25rem;
-  background: #fbf3e4;
-  color: #1d1530;
+  --btn-bg: #130c22;
+  --btn-text: #fbf3e4;
+  --btn-line: #fbf3e4;
+  /* The dark outer ring keeps the cream edge visible on paper. */
+  --btn-shadow: 0 0 0 1px #0b0716, 3px 3px 0 1px #0b0716;
+  --btn-hover-bg: #ffd23f;
+  --btn-hover-text: #201600;
+  border: 2px solid var(--btn-line);
+  border-radius: 10px;
+  background: var(--btn-bg);
+  color: var(--btn-text);
   font-family: var(--font-display);
-  font-size: 1.0625rem;
+  font-size: 16px;
   font-weight: 400;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  box-shadow: 3px 3px 0 #0b0716;
+  box-shadow: var(--btn-shadow);
+  cursor: pointer;
 }
 
-[data-theme='videoclub'] .btn:hover:not(:disabled),
+[data-theme='videoclub'] .btn--primary {
+  --btn-bg: var(--accent);
+  --btn-text: #fff;
+  --btn-line: #0b0716;
+  --btn-shadow: 3px 3px 0 #0b0716;
+  --btn-hover-bg: var(--accent-hover);
+  --btn-hover-text: #fff;
+}
+
+[data-theme='videoclub'] .btn--watched[aria-pressed='true'] {
+  --btn-bg: #2f9e5a;
+  --btn-text: #fff;
+}
+
+[data-theme='videoclub'] .btn:hover:not(:disabled) {
+  background: var(--btn-hover-bg);
+  color: var(--btn-hover-text);
+}
+
+/* The dark halo sets the yellow focus outline apart from paper. */
 [data-theme='videoclub'] .btn:focus-visible:not(:disabled) {
-  background: #ffd23f;
-  color: #201600;
+  background: var(--btn-hover-bg);
+  color: var(--btn-hover-text);
+  box-shadow: 0 0 0 8px #0b0716;
 }
 
 [data-theme='videoclub'] .btn:active:not(:disabled) {
   transform: translate(2px, 2px);
-  box-shadow: 1px 1px 0 #0b0716;
+  box-shadow: 0 0 0 1px #0b0716, 1px 1px 0 1px #0b0716;
 }
 
-[data-theme='videoclub'] .btn--primary {
-  background: var(--accent);
-  color: #fff;
+[data-theme='videoclub'] .btn:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.5);
 }
 
-[data-theme='videoclub'] .btn--primary:hover:not(:disabled),
-[data-theme='videoclub'] .btn--primary:focus-visible:not(:disabled) {
-  background: var(--accent-hover);
+[data-theme='videoclub'] .btn--xl {
+  font-size: 1.0625rem;
 }
 
-[data-theme='videoclub'] .btn--ghost {
-  background: #1d1530;
-  color: #fbf3e4;
-  border-color: #fbf3e4;
-  box-shadow: 3px 3px 0 #000;
-}
-
-[data-theme='videoclub'] .btn--watched[aria-pressed='true'] {
-  background: #2f9e5a;
-  color: #fff;
+[data-theme='videoclub'] :where(.btn:not(.btn--xl)) {
+  padding-inline: 16px;
 }
 
 [data-theme='videoclub'] .topbar__user .btn {
