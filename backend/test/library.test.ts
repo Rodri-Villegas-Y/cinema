@@ -238,6 +238,7 @@ async function buildTestApp(): Promise<void> {
       startDownload: async (itemId: number) => {
         downloadsStarted.push(itemId);
       },
+      switchRelease: async () => 'unchanged' as const,
       pollDownloads: async () => {},
       progressFor: (itemId: number) => itemProgress.get(itemId) ?? null,
       startUpgrade: async (itemId: number) => {
@@ -366,7 +367,7 @@ describe('items migration', () => {
       .prepare('SELECT version FROM schema_migrations ORDER BY version')
       .all() as { version: number }[];
     expect(versions.map((row) => row.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
     ]);
 
     fresh
@@ -1697,6 +1698,7 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
   it('keeps the saved progress in every unfinished state, never once ready', async () => {
     const { item } = readyItem720();
     library.update(item.id, {
+      selectedInfoHash: 'AAA111',
       partialInfoHash: 'aaa111',
       partialTitle: 'Release A',
       partialFraction: 0.99,
@@ -1726,6 +1728,30 @@ describe('POST /api/library/:itemId/upgrade (S8)', () => {
       const listed = await authedGet('/api/library/items');
       expect(items(listed)[0].progress, mediaState).toBeNull();
     }
+  });
+
+  it('hides the saved progress while another release is being fetched', async () => {
+    const { item } = readyItem720();
+    library.update(item.id, {
+      selectedInfoHash: 'bbb222',
+      partialInfoHash: 'aaa111',
+      partialTitle: 'Release A',
+      partialFraction: 0.99,
+      partialDownloadedBytes: 99,
+      partialTotalBytes: 100,
+    });
+    for (const mediaState of ['searching', 'downloading'] as const) {
+      library.update(item.id, { mediaState });
+      const listed = await authedGet('/api/library/items');
+      expect(items(listed)[0].progress, mediaState).toBeNull();
+    }
+    // Once it gave up, what is on disk is worth showing again.
+    library.update(item.id, { mediaState: 'stalled' });
+    const listed = await authedGet('/api/library/items');
+    expect(items(listed)[0].progress).toMatchObject({
+      fraction: 0.99,
+      savedFrom: 'Release A',
+    });
   });
 
   it('sends upgrade: null for an item that is not upgrading', async () => {

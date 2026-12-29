@@ -31,6 +31,8 @@ export interface ReleaseRow {
   recommended: boolean;
   /** T2: the release the item's file on disk came from. */
   current: boolean;
+  /** `Previous release · 98%`, `null` for any other. */
+  previous: string | null;
   /** False when the profile would reject it. */
   eligible: boolean;
   /** The muted note under the row, `null` when there is none. */
@@ -72,14 +74,18 @@ export function releaseNote(release: ReleaseOption): string | null {
 
 /** One release as the dialog shows it. */
 export function releaseRow(release: ReleaseOption): ReleaseRow {
+  // A previous release no indexer lists any more has no size or swarm.
+  const unlisted = Boolean(release.previous) && release.sizeBytes === 0;
+  const percent = Math.round((release.fraction ?? 0) * 100);
   return {
     id: release.id,
     name: release.name,
     // Older payloads (before T1) simply have no indexer name.
     indexer: release.indexer ?? null,
     quality: releaseQualityLabel(release),
-    size: formatSize(release.sizeBytes),
-    seeders: releaseSeedersLabel(release.seeders),
+    size: unlisted ? '' : formatSize(release.sizeBytes),
+    seeders: unlisted ? '' : releaseSeedersLabel(release.seeders),
+    previous: release.previous ? `Previous release · ${percent}%` : null,
     languages: [...release.languages],
     recommended: release.recommended,
     // Older payloads (before T2) simply have no flag.
@@ -145,6 +151,16 @@ export function replacementRows(
       (note): note is string => note !== null,
     );
     return { ...row, note: notes.length > 0 ? notes.join(' · ') : null };
+  });
+}
+
+/** S3: the rows while a release downloads; that one is marked as current. */
+export function switchRows(releases: readonly ReleaseOption[]): ReleaseRow[] {
+  return releases.map((release) => {
+    const row = releaseRow(release);
+    return row.current
+      ? { ...row, note: 'This is the release downloading now' }
+      : row;
   });
 }
 

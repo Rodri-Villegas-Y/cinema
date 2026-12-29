@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import type { Availability, LibraryItem } from '../lib/api';
 import {
   errorLabel,
-  mediaBadge,
+  itemBadge,
+  releaseLine,
   subtitleBadge,
   upgradeLabel,
   type BadgeTone,
@@ -66,7 +67,7 @@ export function MovieStatus({
     releasesRow(availability),
     {
       name: 'Download',
-      badge: mediaBadge(tracked?.mediaState ?? 'not-downloaded'),
+      badge: itemBadge(tracked),
     },
     {
       name: 'Subtitles',
@@ -104,7 +105,10 @@ export function MovieStatus({
                   <p className="mstat__note">{errorLabel(tracked.error)}</p>
                 )}
                 {tracked?.progress && (
-                  <DownloadProgressBar progress={tracked.progress} />
+                  <DownloadProgressBar
+                    progress={tracked.progress}
+                    release={releaseLine(tracked)}
+                  />
                 )}
                 {upgrading && (
                   <>
@@ -112,6 +116,7 @@ export function MovieStatus({
                     {tracked?.upgrade?.progress && (
                       <DownloadProgressBar
                         progress={tracked.upgrade.progress}
+                        release={tracked.upgradeTitle}
                       />
                     )}
                   </>

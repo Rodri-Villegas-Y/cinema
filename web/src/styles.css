@@ -2277,12 +2277,23 @@ button {
   white-space: nowrap;
 }
 
+/* The leftover cleanup: release names are long and have no spaces. */
+.cleanup__name {
+  overflow-wrap: anywhere;
+}
+
+.cleanup__select {
+  justify-content: flex-start;
+  margin: 0 0 0.6rem;
+}
+
 .rmsummary {
   margin: 0.9rem 0 0;
   padding: 0.6rem 0.8rem;
   color: var(--text);
   font-size: 0.9rem;
   line-height: 1.4;
+  overflow-wrap: anywhere;
   background: rgba(0, 0, 0, 0.3);
   border-radius: 10px;
 }

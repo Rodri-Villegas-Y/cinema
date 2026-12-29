@@ -188,6 +188,18 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
     return res;
   }
 
+  /**
+   * A list endpoint's answer. Anything else is a failure, never "nothing":
+   * the orphan cleanup deletes what no torrent uses.
+   */
+  async function listBody(res: Response): Promise<Record<string, unknown>[]> {
+    const body = (await res.json()) as unknown;
+    if (!Array.isArray(body)) {
+      throw new QbtError('qBittorrent did not answer with a list', 0);
+    }
+    return body as Record<string, unknown>[];
+  }
+
   async function addTorrent(input: AddTorrentInput): Promise<string> {
     if (!input.source && !input.file) {
       throw new QbtError('addTorrent needs a source or a file', 0);
@@ -258,8 +270,7 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
         query = `?hashes=${encodeURIComponent(joinHashes(list))}`;
       }
       const res = await request(`/api/v2/torrents/info${query}`);
-      const body = (await res.json()) as unknown;
-      if (!Array.isArray(body)) return [];
+      const body = await listBody(res);
       return body.map((raw: Record<string, unknown>) => ({
         hash: asText(raw.hash),
         name: asText(raw.name),
@@ -281,8 +292,7 @@ export function createTorrentClient(options: TorrentOptions): TorrentClient {
       const res = await request(
         `/api/v2/torrents/files?hash=${encodeURIComponent(hash)}`,
       );
-      const body = (await res.json()) as unknown;
-      if (!Array.isArray(body)) return [];
+      const body = await listBody(res);
       return body.map((raw: Record<string, unknown>) => ({
         name: asText(raw.name),
         size: asNumber(raw.size),

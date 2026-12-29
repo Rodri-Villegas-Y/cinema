@@ -170,6 +170,13 @@ export interface LibraryItem {
   partialFraction: number | null;
   partialDownloadedBytes: number | null;
   partialTotalBytes: number | null;
+  /**
+   * JSON array of the `torrents/` entries holding kept partial data, read
+   * with `parseKeptEntries`; `null` when nothing was recorded.
+   */
+  keptEntries: string | null;
+  /** JSON array of `PreviousRelease`, read with `parsePreviousReleases`. */
+  previousReleases: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -221,6 +228,8 @@ export interface UpdateItemInput {
   partialFraction?: number | null;
   partialDownloadedBytes?: number | null;
   partialTotalBytes?: number | null;
+  keptEntries?: string | null;
+  previousReleases?: string | null;
 }
 
 export interface LibraryStore {
@@ -321,6 +330,8 @@ interface ItemRow {
   partial_fraction: number | null;
   partial_downloaded_bytes: number | null;
   partial_total_bytes: number | null;
+  kept_entries: string | null;
+  previous_releases: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -359,6 +370,8 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   partialFraction: 'partial_fraction',
   partialDownloadedBytes: 'partial_downloaded_bytes',
   partialTotalBytes: 'partial_total_bytes',
+  keptEntries: 'kept_entries',
+  previousReleases: 'previous_releases',
 };
 
 function mapRow(row: ItemRow): LibraryItem {
@@ -400,9 +413,95 @@ function mapRow(row: ItemRow): LibraryItem {
     partialFraction: row.partial_fraction,
     partialDownloadedBytes: row.partial_downloaded_bytes,
     partialTotalBytes: row.partial_total_bytes,
+    keptEntries: row.kept_entries,
+    previousReleases: row.previous_releases,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** Marks kept data whose entry could not be determined. */
+export const UNKNOWN_ENTRY = '';
+
+/**
+ * The stored `keptEntries`. Throws on anything malformed: whoever deletes
+ * files must not read it as "nothing is kept".
+ */
+export function parseKeptEntries(stored: string | null): string[] {
+  if (stored === null) return [];
+  const value: unknown = JSON.parse(stored);
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
+    throw new SyntaxError('kept_entries is not a list of names');
+  }
+  return value;
+}
+
+/** A release a download was switched away from. No magnet, no url. */
+export interface PreviousRelease {
+  hash: string;
+  title: string;
+  quality: string | null;
+  /** 0..1, how much of it was downloaded. */
+  fraction: number;
+}
+
+/** The stored `previousReleases`; throws on anything malformed. */
+export function parsePreviousReleases(
+  stored: string | null,
+): PreviousRelease[] {
+  if (stored === null) return [];
+  const value = JSON.parse(stored) as PreviousRelease[];
+  const valid = (r: PreviousRelease): boolean =>
+    typeof r?.hash === 'string' &&
+    typeof r.title === 'string' &&
+    typeof r.fraction === 'number';
+  if (!Array.isArray(value) || !value.every(valid)) {
+    throw new SyntaxError('previous_releases is not a list of releases');
+  }
+  return value;
+}
+
+/**
+ * The releases the user can go back to: the remembered ones and the one the
+ * saved progress belongs to. The one being fetched is not "previous". An
+ * unreadable column offers none.
+ */
+export function previousReleasesOf(item: LibraryItem): PreviousRelease[] {
+  let releases: PreviousRelease[] = [];
+  try {
+    releases = parsePreviousReleases(item.previousReleases);
+  } catch {
+    /* the cleanup reports it: it refuses to delete while unreadable */
+  }
+  const same = (a: string, b: string | null): boolean =>
+    a.toLowerCase() === b?.toLowerCase();
+  const partial = item.partialInfoHash;
+  if (partial && !releases.some((r) => same(r.hash, partial))) {
+    releases.push({
+      hash: partial,
+      title: item.partialTitle ?? item.title,
+      quality: null,
+      fraction: item.partialFraction ?? 0,
+    });
+  }
+  const fetching = ['searching', 'downloading', 'importing'].includes(
+    item.mediaState,
+  );
+  return releases.filter(
+    (r) => !(fetching && same(r.hash, item.selectedInfoHash)),
+  );
+}
+
+/** The torrents an item still needs, by hash. Throws like the parser. */
+export function itemHashes(item: LibraryItem): string[] {
+  const hashes = [item.selectedInfoHash, item.upgradeInfoHash];
+  if (item.mediaState !== 'ready') {
+    hashes.push(item.partialInfoHash);
+    for (const r of parsePreviousReleases(item.previousReleases)) {
+      hashes.push(r.hash);
+    }
+  }
+  return hashes.filter((hash): hash is string => Boolean(hash));
 }
 
 /** A `subtitles` row as the store exposes it. */

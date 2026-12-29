@@ -102,3 +102,15 @@ describe('hasFreeSpace', () => {
     expect(await storage(blocks).hasFreeSpace()).toBe(true);
   });
 });
+
+describe('invalidate', () => {
+  it('drops the cached directory sizes', async () => {
+    const store = storage(900_000);
+    expect((await store.diskUsage()).torrentsBytes).toBe(1024);
+    fs.rmSync(path.join(tmp, 'torrents'), { recursive: true, force: true });
+    expect((await store.diskUsage()).torrentsBytes).toBe(1024);
+
+    store.invalidate();
+    expect((await store.diskUsage()).torrentsBytes).toBe(0);
+  });
+});

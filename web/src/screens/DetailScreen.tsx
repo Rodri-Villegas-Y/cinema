@@ -541,10 +541,12 @@ export function DetailScreen({ tmdbId }: { tmdbId: number }) {
         <ReleasePicker
           tmdbId={tmdbId}
           title={movieState.data.title}
+          switching={tracked?.mediaState === 'downloading'}
           onCancel={() => setPickingRelease(false)}
           onStarted={(item) => {
             setPickingRelease(false);
             setRequest({ state: 'done', item });
+            setLibraryVersion((version) => version + 1);
           }}
         />
       )}

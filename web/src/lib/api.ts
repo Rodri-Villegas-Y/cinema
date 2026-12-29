@@ -140,6 +140,8 @@ export interface DownloadProgress {
    * data this measurement describes.
    */
   savedFrom?: string;
+  /** Why a download is not moving: no peer sends data, or it is queued. */
+  waiting?: 'peers' | 'queued';
 }
 
 /**
@@ -171,6 +173,8 @@ export interface LibraryItem {
   selectedTitle: string | null;
   selectedInfoHash: string | null;
   selectedQuality: string | null;
+  /** The better version's release name, `null` when there is none. */
+  upgradeTitle?: string | null;
   downloadPath: string | null;
   filePath: string | null;
   mediaReadyAt: number | null;
@@ -291,6 +295,10 @@ export interface ReleaseOption {
   eligible: boolean;
   /** Why it is not eligible, or `null`. */
   rejectedReason: string | null;
+  /** A release this movie was switched away from. */
+  previous?: boolean;
+  /** 0..1, how much of a previous release was downloaded. */
+  fraction?: number;
 }
 
 /** `GET /api/library/releases?tmdbId=` (S1), best first. */
@@ -431,6 +439,8 @@ export const watchedPath = '/api/library/watched';
 export const subtitlesBasePath = '/api/subtitles';
 export const settingsPath = '/api/settings';
 export const storagePath = '/api/storage';
+export const orphansPath = '/api/storage/orphans';
+export const orphansCleanPath = '/api/storage/orphans/clean';
 export const capabilitiesPath = '/api/capabilities';
 
 const moviesPath = '/api/catalog/movies';
@@ -580,6 +590,28 @@ export interface StorageInfo {
   torrentsBytes: number;
   minFreeGb: number;
   belowGuard: boolean;
+}
+
+/** A leftover under torrents/ that nothing needs. */
+export interface OrphanEntry {
+  name: string;
+  bytes: number;
+  /** A torrent nothing needs is still in qBittorrent with it. */
+  active: boolean;
+}
+
+/** What `GET /api/storage/orphans` sends. */
+export interface OrphanReport {
+  orphans: OrphanEntry[];
+  reclaimableBytes: number;
+  /** Titles whose kept partial data could not be located. */
+  unresolvedPartials: string[];
+}
+
+export interface CleanResult {
+  deleted: string[];
+  failed: string[];
+  freedBytes: number;
 }
 
 export interface CapabilitiesInfo {
@@ -744,6 +776,13 @@ export const api = {
   updateSettings: (body: UpdateSettings) =>
     request<void>(settingsPath, { method: 'PUT', body: JSON.stringify(body) }),
   storage: () => request<StorageInfo>(storagePath),
+  // `no-store`: the user confirms a deletion from this list.
+  orphans: () => request<OrphanReport>(orphansPath, { cache: 'no-store' }),
+  cleanOrphans: (names: string[]) =>
+    request<CleanResult>(orphansCleanPath, {
+      method: 'POST',
+      body: JSON.stringify({ names }),
+    }),
   capabilities: () => request<CapabilitiesInfo>(capabilitiesPath),
   /** S6: add a movie to the library without searching or downloading. */
   addToLibrary: (tmdbId: number) =>

@@ -1,26 +1,22 @@
 import type { DownloadProgress } from '../lib/api';
-import {
-  etaLabel,
-  progressLabel,
-  progressPercent,
-  savedLabel,
-} from '../lib/library';
+import { etaLabel, progressLabel, progressPercent } from '../lib/library';
 
 /**
  * Download bar (S2): percent, downloaded/total size and, when qBittorrent has
  * an estimate, the time left. The bar carries `role="progressbar"` and
- * `aria-valuenow`, so the state is readable without seeing the fill. When the
- * download lost its peers the bar stays, naming the release it belongs to.
+ * `aria-valuenow`, so the state is readable without seeing the fill. `release`
+ * is the line naming the release, which only the detail page shows.
  */
 export function DownloadProgressBar({
   progress,
+  release = null,
 }: {
   progress: DownloadProgress;
+  release?: string | null;
 }) {
   const percent = progressPercent(progress);
   const text = progressLabel(progress);
   const eta = etaLabel(progress.etaSeconds);
-  const saved = savedLabel(progress);
 
   return (
     <div className="prog">
@@ -39,7 +35,7 @@ export function DownloadProgressBar({
         <span>{text}</span>
         {eta && <span>{eta}</span>}
       </div>
-      {saved && <p className="prog__saved">{saved}</p>}
+      {release && <p className="prog__saved">{release}</p>}
     </div>
   );
 }

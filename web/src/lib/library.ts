@@ -122,6 +122,25 @@ export function mediaBadge(state: MediaState): StateBadge {
   };
 }
 
+/**
+ * The media pill of a library item: a download that gets nothing says why
+ * instead of "Downloading". The stored state does not change.
+ */
+export function itemBadge(
+  item: LibraryItem | null | undefined,
+): StateBadge {
+  const badge = mediaBadge(item?.mediaState ?? 'not-downloaded');
+  if (item?.mediaState !== 'downloading') return badge;
+  switch (item.progress?.waiting) {
+    case 'peers':
+      return { ...badge, label: 'Waiting for peers', icon: '…', tone: 'warn' };
+    case 'queued':
+      return { ...badge, label: 'Queued', icon: '…' };
+    default:
+      return badge;
+  }
+}
+
 /** Subtitle pill of an item: the second, independent pill of the card (S3). */
 export function subtitleBadge(state: SubtitleState): StateBadge {
   return {
@@ -189,6 +208,16 @@ export function savedLabel(progress: DownloadProgress): string | null {
   return progress.savedFrom
     ? `Downloaded so far from ${progress.savedFrom}`
     : null;
+}
+
+/**
+ * The release named under the detail page's bar: the one the saved data came
+ * from, otherwise the one downloading now.
+ */
+export function releaseLine(item: LibraryItem): string | null {
+  const saved = item.progress ? savedLabel(item.progress) : null;
+  if (saved) return saved;
+  return item.mediaState === 'downloading' ? item.selectedTitle : null;
 }
 
 /** `~6 min left`; `null` when qBittorrent has no estimate (S2). */
@@ -340,6 +369,8 @@ const ERROR_LABELS: Record<string, string> = {
     'No peers answered for this release (dead or tiny swarm). Try again later or pick another release.',
   stalled: 'The download stopped receiving data.',
   'no-video': 'The release has no video file.',
+  files_unknown:
+    'The files of this download could not be identified, so nothing was imported.',
   qbt_unavailable: 'qBittorrent is not reachable.',
   indexer_unavailable: 'The indexer is not reachable.',
 };

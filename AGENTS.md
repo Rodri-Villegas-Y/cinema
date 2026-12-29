@@ -5,7 +5,8 @@ project is and how it is laid out: [README.md](README.md). Design:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Plan, specs and decision log:
 [odd/tasks/cinema-phase1.md](odd/tasks/cinema-phase1.md) — read the relevant
 task row and `## Log` entries before changing behaviour; append a Log entry
-for decisions and live findings.
+for decisions and live findings. Open work and where to resume:
+[odd/tasks/next-steps.md](odd/tasks/next-steps.md).
 
 ## Commands
 
@@ -42,8 +43,20 @@ Run the full suites of every package you touch before finishing.
 - Subtitles never gate media: media and subtitle states are independent.
 - Any path the backend serves or deletes must pass `resolveLibraryPath`
   (inside `LIBRARY_DIR`); deletes are confined to `media/movies/<folder>/`.
+  One exception: the orphan cleanup (`backend/src/torrent-cleanup.ts`)
+  removes a top-level entry of `torrents/<entry>` that nothing needs — never
+  `media/`, never through a symlink, and nothing at all when a lookup fails.
+  It runs when the user confirms names in Settings and, on its own, only for
+  the `kept_entries` and `previous_releases` of a movie that just became
+  `ready`.
 - Re-requesting a movie that is `ready` / `downloading` / `importing` is a
-  no-op.
+  no-op, except that a `releaseId` naming another release switches a
+  `downloading` one: its torrent is stopped, not removed, and the download
+  keeps running if the switch cannot be completed.
+- The torrents and entries of an item's `previous_releases` are kept until the
+  item is `ready` or removed; the app never starts one the user did not choose.
+- A torrent without a root folder has `torrents/` as its path: an import reads
+  only that torrent's file list, never the whole directory.
 - The SPA shell (`index.html`) is served with `Cache-Control: no-store`; hashed
   `assets/*` are `immutable` (TV browsers cache aggressively).
 

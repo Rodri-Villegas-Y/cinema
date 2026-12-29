@@ -374,6 +374,17 @@ describe('qBittorrent client torrents', () => {
     expect(call?.url.searchParams.get('hash')).toBe('aaa111');
   });
 
+  it('rejects a list answer that is not a list', async () => {
+    const { fetchImpl } = createFetch((call) => {
+      if (call.url.pathname === '/api/v2/auth/login') return loginOk();
+      return json({ error: 'nope' });
+    });
+    const torrent = client(fetchImpl);
+
+    await expect(torrent.info()).rejects.toBeInstanceOf(QbtError);
+    await expect(torrent.files('aaa111')).rejects.toBeInstanceOf(QbtError);
+  });
+
   it('starts, stops and deletes torrents with form bodies', async () => {
     const { calls, fetchImpl } = createFetch((call) => {
       if (call.url.pathname === '/api/v2/auth/login') return loginOk();

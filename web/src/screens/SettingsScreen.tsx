@@ -9,6 +9,7 @@ import {
 } from '../lib/api';
 import { describeError, ErrorNotice, LoadingNotice } from '../components/Status';
 import { ThemeCards } from '../components/ThemeCards';
+import { CleanupDialog } from '../components/CleanupDialog';
 import {
   DEFAULT_THEME,
   activateTheme,
@@ -36,6 +37,7 @@ export function SettingsScreen() {
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [capabilities, setCapabilities] = useState<CapabilitiesInfo | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [cleaning, setCleaning] = useState(false);
 
   const [qualityProfile, setQualityProfile] = useState('auto');
   const [subtitleLanguages, setSubtitleLanguages] = useState('es');
@@ -81,6 +83,11 @@ export function SettingsScreen() {
         setError(null);
       })
       .catch(setError);
+  }
+
+  /** Only the disk numbers: reloading the form would drop unsaved edits. */
+  function refreshStorage(): void {
+    api.storage().then(setStorage, setError);
   }
 
   useEffect(() => {
@@ -362,6 +369,15 @@ export function SettingsScreen() {
               media {formatBytes(storage.mediaBytes)} · torrents{' '}
               {formatBytes(storage.torrentsBytes)}
             </p>
+            <div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setCleaning(true)}
+              >
+                Clean up leftover downloads
+              </button>
+            </div>
           </section>
         )}
 
@@ -449,6 +465,13 @@ export function SettingsScreen() {
           )}
         </form>
       </div>
+
+      {cleaning && (
+        <CleanupDialog
+          onClose={() => setCleaning(false)}
+          onCleaned={refreshStorage}
+        />
+      )}
     </div>
   );
 }

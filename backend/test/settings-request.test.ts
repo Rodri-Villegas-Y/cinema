@@ -70,7 +70,7 @@ beforeEach(async () => {
     indexer: createIndexer({ baseUrl: 'https://prowlarr.test', apiKey: 'k', fetch: fetchImpl, preferH264: true }),
     defaultProfile: 'auto',
     subtitleLanguages: ['es'],
-    downloads: { startDownload: async () => {}, pollDownloads: async () => {} } satisfies Downloads,
+    downloads: { startDownload: async () => {}, pollDownloads: async () => {} } satisfies Partial<Downloads> as unknown as Downloads,
   });
   await app.ready();
 });

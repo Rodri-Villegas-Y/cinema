@@ -77,6 +77,11 @@ export interface ImportsOptions {
   realpath?: (file: string) => string;
   /** Per-item activity log (T17); absent → nothing is recorded. */
   events?: Events;
+  /**
+   * Called once a download is imported: deletes what a switch or a stall left
+   * behind (`TorrentCleanup.cleanKept`). A failure never affects the item.
+   */
+  afterReady?: (itemId: number) => Promise<unknown>;
 }
 
 export interface Imports {
@@ -131,6 +136,12 @@ function listFiles(root: string): FileEntry[] {
   return files;
 }
 
+/** `target` is `parent` or lies inside it. */
+function isInside(parent: string, target: string): boolean {
+  const relative = path.relative(parent, target);
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
 /** Largest file with a video extension — the main feature. */
 function pickMainVideo(files: readonly FileEntry[]): FileEntry | null {
   let main: FileEntry | null = null;
@@ -175,6 +186,35 @@ export function createImports(options: ImportsOptions): Imports {
 
   function warn(message: string): void {
     onWarning?.(message);
+  }
+
+  /**
+   * The files of one download. A torrent without a root folder reports
+   * `torrents/` itself, which also holds every other download, so only its
+   * own file list counts there; `null` when that cannot be determined.
+   */
+  async function downloadedFiles(
+    root: string,
+    hash: string | null,
+  ): Promise<FileEntry[] | null> {
+    const torrentsDir = path.resolve(options.libraryDir, 'torrents');
+    if (!isInside(path.resolve(root), torrentsDir)) return listFiles(root);
+    if (!torrent || !hash) return null;
+    let names: string[];
+    try {
+      names = (await torrent.files(hash)).map((file) => file.name);
+    } catch {
+      return null;
+    }
+    const files = names.map((name) => path.resolve(root, name));
+    if (files.length === 0 || !files.every((f) => isInside(torrentsDir, f))) {
+      return null;
+    }
+    // A deselected file is listed but not on disk.
+    return files.flatMap((file) => {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      return stat?.isFile() ? [{ path: file, size: stat.size }] : [];
+    });
   }
 
   /**
@@ -250,7 +290,19 @@ export function createImports(options: ImportsOptions): Imports {
 
     let dest: string;
     try {
-      const main = pickMainVideo(listFiles(item.downloadPath));
+      const files = await downloadedFiles(
+        item.downloadPath,
+        item.selectedInfoHash,
+      );
+      if (!files) {
+        events?.add(itemId, 'import', 'Import failed: files_unknown', 'error');
+        library.update(itemId, {
+          mediaState: 'failed',
+          error: 'files_unknown',
+        });
+        return;
+      }
+      const main = pickMainVideo(files);
       if (!main) {
         events?.add(itemId, 'import', 'Import failed: no-video', 'error');
         library.update(itemId, { mediaState: 'failed', error: 'no-video' });
@@ -283,6 +335,12 @@ export function createImports(options: ImportsOptions): Imports {
     });
     events?.add(itemId, 'import', 'Ready to play');
     await announce(ready ?? item);
+    try {
+      await options.afterReady?.(itemId);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'unknown error';
+      warn(`cleanup of old downloads of item ${itemId} failed: ${reason}`);
+    }
   }
 
   async function pollImports(): Promise<void> {
@@ -324,10 +382,11 @@ export function createImports(options: ImportsOptions): Imports {
     item: LibraryItem,
     code: string,
     warning: string,
+    keepDownload = false,
   ): Promise<void> {
     // The downloaded copy is useless now (and nothing references it): drop
     // it so it cannot linger in qBittorrent forever.
-    if (torrent && item.upgradeInfoHash) {
+    if (!keepDownload && torrent && item.upgradeInfoHash) {
       try {
         await torrent.delete(item.upgradeInfoHash, true);
       } catch (error) {
@@ -385,7 +444,21 @@ export function createImports(options: ImportsOptions): Imports {
     /** The file this attempt created, so a failure can clean it up again. */
     let created: string | null = null;
     try {
-      const main = pickMainVideo(listFiles(item.upgradeDownloadPath));
+      const files = await downloadedFiles(
+        item.upgradeDownloadPath,
+        item.upgradeInfoHash,
+      );
+      if (!files) {
+        // Which files are whose is unknown: delete none of them.
+        await giveUpUpgrade(
+          item,
+          'files_unknown',
+          `cannot upgrade item ${itemId}: its files are unknown`,
+          true,
+        );
+        return;
+      }
+      const main = pickMainVideo(files);
       if (!main) {
         await giveUpUpgrade(
           item,

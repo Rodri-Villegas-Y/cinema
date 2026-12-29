@@ -13,6 +13,8 @@
  */
 
 import { pickAutoRelease, type IndexerCandidate } from './indexer.js';
+import type { PreviousRelease } from './library.js';
+import { parseRelease } from './release.js';
 import {
   score,
   type QualityOptions,
@@ -58,6 +60,10 @@ export interface ReleaseOption {
   eligible: boolean;
   /** Why it is not eligible, or `null`. */
   rejectedReason: string | null;
+  /** Set on a release this movie was switched away from. */
+  previous?: boolean;
+  /** 0..1, how much of a previous release was downloaded. */
+  fraction?: number;
 }
 
 /** Score of a candidate for the profile the user is looking at. */
@@ -125,6 +131,57 @@ export function buildReleaseOptions(
     });
   }
   return releases;
+}
+
+/** A remembered release as a candidate, for one no indexer lists. */
+export function previousCandidate(
+  previous: PreviousRelease,
+): IndexerCandidate {
+  return {
+    title: previous.title,
+    found: 'id',
+    size: 0,
+    seeders: 0,
+    leechers: 0,
+    protocol: 'torrent',
+    downloadUrl: null,
+    magnetUrl: null,
+    infoHash: previous.hash,
+    indexer: null,
+    release: parseRelease(previous.title),
+    score: 0,
+    rejectedReason: null,
+  };
+}
+
+/**
+ * The listing with the previous releases first, merged by hash with the rows
+ * the indexers returned and added when none did.
+ */
+export function withPrevious(
+  releases: ReleaseOption[],
+  previous: readonly PreviousRelease[],
+  profile: QualityProfile,
+): ReleaseOption[] {
+  const first = previous.map((known) => {
+    const listed = releases.find((r) => sameInfoHash(r.id, known.hash));
+    const row =
+      listed ?? buildReleaseOptions([previousCandidate(known)], profile)[0];
+    return {
+      ...row,
+      recommended: listed?.recommended ?? false,
+      eligible: listed?.eligible ?? true,
+      rejectedReason: listed?.rejectedReason ?? null,
+      previous: true,
+      fraction: known.fraction,
+    };
+  });
+  return [
+    ...first,
+    ...releases.filter(
+      (r) => !previous.some((known) => sameInfoHash(r.id, known.hash)),
+    ),
+  ];
 }
 
 /**

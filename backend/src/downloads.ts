@@ -18,6 +18,11 @@
  * the run would block the next one. Nothing here starts a timer: `index.ts`
  * calls `startPoller`, tests call `startDownload` / `pollDownloads` directly.
  *
+ * While a media item downloads the user may switch to another release
+ * (`switchRelease`): the current torrent is stopped, not removed, and the item
+ * remembers it (`previous_releases`), so returning to it needs no peers. Its
+ * data stays until the new release is ready.
+ *
  * S8 adds a second **run** on top of the same machinery: "look for a better
  * version" downloads a strictly better release into the item's `upgrade_*`
  * fields while the media fields keep pointing at the playable file, and falls
@@ -26,6 +31,7 @@
  * the attempt/stall/safety code below and never touch each other's state.
  */
 
+import path from 'node:path';
 import {
   IndexerError,
   pickAutoRelease,
@@ -34,7 +40,15 @@ import {
   type IndexerCandidate,
   type IndexerQuery,
 } from './indexer.js';
-import type { LibraryItem, LibraryStore, MediaState } from './library.js';
+import {
+  parseKeptEntries,
+  parsePreviousReleases,
+  UNKNOWN_ENTRY,
+  type LibraryItem,
+  type LibraryStore,
+  type MediaState,
+  type PreviousRelease,
+} from './library.js';
 import {
   isQualityProfile,
   qualityLabel,
@@ -47,7 +61,8 @@ import type { Tmdb } from './tmdb.js';
 import { pickUpgrade, sameInfoHash } from './upgrade.js';
 import type { Events } from './events.js';
 
-const CATEGORY = 'movies';
+/** qBittorrent category of every torrent this app adds. */
+export const CATEGORY = 'movies';
 const DEFAULT_MAX_ATTEMPTS = 3;
 /** Metadata should arrive quickly; a magnet stuck in metaDL is dead. */
 const DEFAULT_METADATA_TIMEOUT_MS = 180_000;
@@ -123,7 +138,31 @@ export interface ItemProgress {
   totalBytes: number;
   /** Seconds; `null` while qBittorrent has no estimate. */
   etaSeconds: number | null;
+  /**
+   * Why a media download is not moving: nobody has sent data for a minute, or
+   * the torrent waits in qBittorrent's queue. Display only, never stored.
+   */
+  waiting?: 'peers' | 'queued';
 }
+
+/** How long without data before the UI says it is waiting for peers. */
+const WAITING_AFTER_MS = 60_000;
+
+/** The release the user switches a running download to. */
+export interface SwitchTarget {
+  title: string;
+  infoHash: string;
+  magnetUrl: string | null;
+  quality: string | null;
+}
+
+/**
+ * `switched`: the item is `searching` the new release, call `startDownload`.
+ * `unchanged`: nothing to switch (same release, or the item moved on).
+ * `complete`: the current download has all its data.
+ * `busy`: another change of this download is in flight.
+ */
+export type SwitchResult = 'switched' | 'unchanged' | 'complete' | 'busy';
 
 /** qBittorrent reports "infinite" eta as this many seconds. */
 const QBT_INFINITE_ETA = 8_640_000;
@@ -148,6 +187,12 @@ const UNFINISHED: ReadonlySet<MediaState> = new Set([
 /** The stored measurement of an item without a live one, if it has any. */
 export function savedProgress(item: LibraryItem): ShownProgress | null {
   if (!UNFINISHED.has(item.mediaState) || item.partialFraction === null) {
+    return null;
+  }
+  // Beside "Searching" the bar of another release reads as the new one's.
+  const fetching =
+    item.mediaState === 'searching' || item.mediaState === 'downloading';
+  if (fetching && !sameInfoHash(item.partialInfoHash, item.selectedInfoHash)) {
     return null;
   }
   return {
@@ -228,6 +273,12 @@ export interface Downloads {
    * release changed: then the new run replaces the live one.
    */
   startDownload(itemId: number, options?: StartDownloadOptions): Promise<void>;
+  /**
+   * Replace the release of a `downloading` item: its torrent is stopped (one
+   * without metadata or data is removed). Throws, leaving the download
+   * running, when qBittorrent cannot be asked or does not stop it.
+   */
+  switchRelease(itemId: number, target: SwitchTarget): Promise<SwitchResult>;
   pollDownloads(): Promise<void>;
   /** Latest measurement of a downloading item, `null` when there is none. */
   progressFor(itemId: number): ItemProgress | null;
@@ -244,6 +295,11 @@ export interface Downloads {
   pollUpgrades(): Promise<void>;
   /** Latest measurement of an upgrading item, `null` when there is none. */
   upgradeProgressFor(itemId: number): ItemProgress | null;
+  /**
+   * Hashes of every live session, media and upgrade, tried releases
+   * included: the orphan cleanup must not touch their data.
+   */
+  sessionHashes(): string[];
 }
 
 type Failure = 'unsafe' | 'metadata_timeout' | 'stalled';
@@ -276,6 +332,13 @@ interface Session {
   lastFraction: number;
   /** Fraction already stored on the item, so a poll does not rewrite it. */
   savedFraction: number | null;
+  /** The release of the torrent this run added last. */
+  release: CandidateRef | null;
+  /** The stalled torrent is being removed: it cannot be switched right now. */
+  leaving: boolean;
+  /** Since when nobody sends data (`waiting: 'peers'`), and the last amount. */
+  drySince: number | null;
+  dryFraction: number;
 }
 
 /**
@@ -310,6 +373,14 @@ export function toBackendPath(
     return `${downloadDir}/${qbtPath.slice(root.length + 1)}`;
   }
   return qbtPath;
+}
+
+/** First segment of a backend path below `root`, `null` when not below it. */
+export function topEntry(root: string, target: string): string | null {
+  const relative = path.relative(root, target);
+  if (!relative || path.isAbsolute(relative)) return null;
+  const first = relative.split(/[\\/]/)[0];
+  return first === '..' ? null : first;
 }
 
 function magnetFor(infoHash: string, title: string): string {
@@ -407,6 +478,12 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     upgrade: new Map(),
   };
 
+  /** Media switches in flight: item id → the release being switched to. */
+  const switching = new Map<number, string>();
+
+  /** Hashes a failed switch stopped and could not start again yet. */
+  const restart = new Set<string>();
+
   function runKey(kind: RunKind, itemId: number): string {
     return `${kind}:${itemId}`;
   }
@@ -472,6 +549,116 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     onError?.(error);
   }
 
+  /** The `torrents/` entries holding a torrent's data; none when unknown. */
+  async function entriesOf(
+    hash: string,
+    contentPath: string,
+  ): Promise<string[]> {
+    const entry = topEntry(
+      options.downloadDir,
+      toBackendPath(
+        contentPath.replace(/\/+$/, ''),
+        options.savePath,
+        options.downloadDir,
+      ),
+    );
+    if (entry) return [entry];
+    // No root folder: the files lie next to everything else.
+    try {
+      const files = await torrent.files(hash);
+      return files.map((file) => file.name.split('/')[0]).filter(Boolean);
+    } catch (error) {
+      report(error);
+      return [];
+    }
+  }
+
+  /**
+   * Remember where the partial data of an unfinished item stays on disk, for
+   * every release that left some, so the orphan cleanup keeps it (S2.3).
+   * With `leaving`, the torrent is about to be removed: data that cannot be
+   * located is marked, so the cleanup warns instead of staying silent.
+   */
+  async function keepEntries(
+    itemId: number,
+    hash: string,
+    contentPath: string,
+    leaving = false,
+  ): Promise<void> {
+    const entries = await entriesOf(hash, contentPath);
+    recordEntries(itemId, hash, entries, leaving);
+  }
+
+  function recordEntries(
+    itemId: number,
+    hash: string,
+    entries: string[],
+    leaving: boolean,
+  ): void {
+    const item = library.get(itemId);
+    if (!item) return;
+    let kept: string[];
+    try {
+      kept = parseKeptEntries(item.keptEntries);
+    } catch (error) {
+      // Left as it is: the cleanup refuses to delete while it is unreadable.
+      report(error);
+      return;
+    }
+    const next = new Set([...kept, ...entries]);
+    // Partial data of another release that was never recorded here.
+    if (
+      item.keptEntries === null &&
+      item.partialInfoHash &&
+      !sameInfoHash(item.partialInfoHash, hash)
+    ) {
+      next.add(UNKNOWN_ENTRY);
+    }
+    if (leaving && entries.length === 0) next.add(UNKNOWN_ENTRY);
+    if (next.size > kept.length) {
+      library.update(itemId, { keptEntries: JSON.stringify([...next]) });
+    }
+  }
+
+  /** The remembered releases of an item; none when unreadable. */
+  function rememberedBy(itemId: number): PreviousRelease[] {
+    const item = library.get(itemId);
+    if (!item) return [];
+    try {
+      return parsePreviousReleases(item.previousReleases);
+    } catch (error) {
+      report(error);
+      return [];
+    }
+  }
+
+  /** Remember a release left behind; `fraction` `null` keeps the known one. */
+  function rememberRelease(
+    itemId: number,
+    release: Omit<PreviousRelease, 'fraction'>,
+    fraction: number | null,
+  ): void {
+    const item = library.get(itemId);
+    if (!item) return;
+    let releases: PreviousRelease[];
+    try {
+      releases = parsePreviousReleases(item.previousReleases);
+    } catch (error) {
+      report(error);
+      return;
+    }
+    const known = releases.find((r) => sameInfoHash(r.hash, release.hash));
+    const next = releases.filter((r) => r !== known);
+    next.push({ ...release, fraction: fraction ?? known?.fraction ?? 0 });
+    library.update(itemId, { previousReleases: JSON.stringify(next) });
+  }
+
+  /** How much of a torrent's data is real; `null` while it is being checked. */
+  function fractionOf(info: QbtTorrentInfo | undefined): number | null {
+    if (!info || CHECKING_STATES.has(info.state)) return null;
+    return Math.max(0, Math.min(1, info.progress));
+  }
+
   function profileOf(item: LibraryItem): QualityProfile {
     return isQualityProfile(item.qualityProfile) ? item.qualityProfile : 'auto';
   }
@@ -532,6 +719,10 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       checking: false,
       lastFraction: 0,
       savedFraction: null,
+      release: null,
+      leaving: false,
+      drySince: null,
+      dryFraction: 0,
       ...fields,
     };
   }
@@ -572,16 +763,61 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     if (!hash) return;
     // The torrent may belong to somebody else by now: the run that replaced
     // this one, or the item itself (a download that finished or restarted).
+    const inUse = (): boolean => {
+      const next = sessionsOf(kind).get(key);
+      const item = library.get(itemId);
+      return [
+        next?.hash,
+        next?.chosen,
+        item && item.archivedAt === null ? item.selectedInfoHash : null,
+      ].some((used) => sameInfoHash(used ?? null, hash));
+    };
+    if (inUse()) return;
+    // A movie that stays in the library keeps the torrent and its data until
+    // it is ready: the user may switch back to this release.
     const item = library.get(itemId);
-    const inUse = [
-      successor?.hash,
-      successor?.chosen,
-      item && item.archivedAt === null ? item.selectedInfoHash : null,
-    ];
-    if (inUse.some((used) => sameInfoHash(used ?? null, hash))) return;
+    if (kind === 'media' && item && item.archivedAt === null) {
+      const data = await dataOf(hash);
+      if (inUse()) return;
+      if (data) {
+        recordEntries(itemId, hash, data.entries, true);
+        const release = session.release;
+        if (release && sameInfoHash(release.infoHash ?? session.hash, hash)) {
+          const { title, quality } = release;
+          rememberRelease(itemId, { hash, title, quality }, data.fraction);
+        }
+        try {
+          await torrent.stop(hash);
+        } catch (error) {
+          report(error);
+        }
+        return;
+      }
+    }
     // Data worth showing is worth keeping on disk.
-    const partial = sameInfoHash(item?.partialInfoHash ?? null, hash);
+    const partial = sameInfoHash(
+      library.get(itemId)?.partialInfoHash ?? null,
+      hash,
+    );
     await removeTorrent(hash, !partial);
+  }
+
+  /**
+   * What a torrent may have on disk: `null` when it has no metadata, so no
+   * file of its own; no entries when they cannot be determined.
+   */
+  async function dataOf(
+    hash: string,
+  ): Promise<{ entries: string[]; fraction: number | null } | null> {
+    try {
+      if ((await torrent.files(hash)).length === 0) return null;
+      const [info] = await torrent.info(hash);
+      const entries = await entriesOf(hash, info?.content_path ?? '');
+      return { entries, fraction: fractionOf(info) };
+    } catch (error) {
+      report(error);
+      return { entries: [], fraction: null };
+    }
   }
 
   /** Items this run is responsible for right now. */
@@ -679,6 +915,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       error: null,
       partialInfoHash: null,
       partialTitle: null,
+      // `keptEntries` stays: the cleanup needs it once the item is ready.
       partialFraction: null,
       partialDownloadedBytes: null,
       partialTotalBytes: null,
@@ -817,8 +1054,12 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
 
     const candidates = await indexer.search(await retryQuery(item));
+    // A release the user switched away from is only started by the user.
+    const left = kind === 'media' ? rememberedBy(item.id) : [];
     const fresh = candidates.filter(
-      (candidate) => !session.tried.has(candidateKey(candidate)),
+      (candidate) =>
+        !session.tried.has(candidateKey(candidate)) &&
+        !left.some((r) => sameInfoHash(r.hash, candidate.infoHash)),
     );
     const profile = profileOf(item);
     // An upgrade fallback must still be strictly better than the file the
@@ -969,6 +1210,25 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
+  /**
+   * The torrent of a remembered release, still in qBittorrent with its
+   * metadata; `null` when it has to be added.
+   */
+  async function pausedTorrent(
+    itemId: number,
+    candidate: CandidateRef,
+  ): Promise<{ hash: string; files: TorrentFile[] } | null> {
+    const hash = candidate.infoHash;
+    if (!hash) return null;
+    if (!rememberedBy(itemId).some((r) => sameInfoHash(r.hash, hash))) {
+      return null;
+    }
+    const [info] = await torrent.info(hash);
+    if (!info) return null;
+    const files = await torrent.files(info.hash);
+    return files.length > 0 ? { hash: info.hash, files } : null;
+  }
+
   async function runAttempts(
     kind: RunKind,
     itemId: number,
@@ -1012,67 +1272,85 @@ export function createDownloads(options: DownloadsOptions): Downloads {
           ? 'Torrent added (chosen release)'
           : `Torrent added (attempt ${session.attempts} of ${maxAttempts})`,
       );
-      const resolved = await resolveSource(candidate);
+      session.release = candidate;
+      let hash: string;
+      let files: TorrentFile[];
+      const paused =
+        kind === 'media' ? await pausedTorrent(itemId, candidate) : null;
       if (isAbandoned()) {
-        await abandon(kind, itemId, session, null);
+        await abandon(kind, itemId, session, paused?.hash ?? null);
         return;
       }
-      if (!resolved) {
-        // Nothing downloadable (no magnet, no hash, no url): next candidate.
-        failure = 'unsafe';
-        reason = 'no-video';
-        events?.add(itemId, 'download', 'Release rejected: no-video', 'warn');
-        continue;
+      if (paused) {
+        // Already in qBittorrent with its metadata: no add, no peers needed.
+        ({ hash, files } = paused);
+        session.hash = hash;
+        chatter('Resuming the torrent already in qBittorrent');
+      } else {
+        const resolved = await resolveSource(candidate);
+        if (isAbandoned()) {
+          await abandon(kind, itemId, session, null);
+          return;
+        }
+        if (!resolved) {
+          // Nothing downloadable (no magnet, no hash, no url): next one.
+          failure = 'unsafe';
+          reason = 'no-video';
+          events?.add(itemId, 'download', 'Release rejected: no-video', 'warn');
+          continue;
+        }
+
+        hash = await torrent.addTorrent({
+          source: resolved.source,
+          file: resolved.file,
+          infoHash: candidate.infoHash ?? undefined,
+          paused: false,
+          savePath: options.savePath,
+          category: CATEGORY,
+        });
+        session.hash = hash;
+
+        // qBittorrent queues torrents beyond `max_active_downloads` (3 by
+        // default) and a queued magnet never fetches its metadata, so without
+        // this the wait below times out for no reason (T18, L48).
+        await torrent.forceStart(hash, true);
+
+        chatter('Waiting for metadata');
+        const patient = kind === 'media' && session.chosen !== null;
+        const metadata = await waitForMetadata(hash, {
+          patient,
+          isAbandoned,
+          onTimeout: () => {
+            // A chosen upgrade just ends: its terminal line says why.
+            if (session.chosen && !patient) return;
+            const seconds = Math.round(metadataTimeoutMs / 1000);
+            chatter(
+              `No peers answered in ${seconds} s, ` +
+                (patient
+                  ? 'still waiting for the chosen release'
+                  : 'trying the next release'),
+              'warn',
+            );
+          },
+        });
+        if (isAbandoned()) {
+          await abandon(kind, itemId, session, hash);
+          return;
+        }
+        if (!metadata) {
+          failure = 'metadata_timeout';
+          await removeTorrent(hash, true);
+          continue;
+        }
+        files = metadata.files;
+        chatter(`Metadata received: ${files.length} files`);
+
+        // Pause before inspecting: the file list is now known and no file data
+        // should download before the safety check has passed.
+        await torrent.stop(hash);
       }
 
-      const hash = await torrent.addTorrent({
-        source: resolved.source,
-        file: resolved.file,
-        infoHash: candidate.infoHash ?? undefined,
-        paused: false,
-        savePath: options.savePath,
-        category: CATEGORY,
-      });
-      session.hash = hash;
-
-      // qBittorrent queues torrents beyond `max_active_downloads` (3 by
-      // default) and a queued magnet never fetches its metadata, so without
-      // this the wait below times out for no reason (T18, L48).
-      await torrent.forceStart(hash, true);
-
-      chatter('Waiting for metadata');
-      const patient = kind === 'media' && session.chosen !== null;
-      const metadata = await waitForMetadata(hash, {
-        patient,
-        isAbandoned,
-        onTimeout: () => {
-          // A chosen upgrade just ends: its terminal line says why.
-          if (session.chosen && !patient) return;
-          chatter(
-            `No peers answered in ${Math.round(metadataTimeoutMs / 1000)} s, ` +
-              (patient
-                ? 'still waiting for the chosen release'
-                : 'trying the next release'),
-            'warn',
-          );
-        },
-      });
-      if (isAbandoned()) {
-        await abandon(kind, itemId, session, hash);
-        return;
-      }
-      if (!metadata) {
-        failure = 'metadata_timeout';
-        await removeTorrent(hash, true);
-        continue;
-      }
-      chatter(`Metadata received: ${metadata.files.length} files`);
-
-      // Pause before inspecting: the file list is now known and no file data
-      // should download before the safety check has passed.
-      await torrent.stop(hash);
-
-      const verdict = classifyFiles(metadata.files);
+      const verdict = classifyFiles(files);
       if (!verdict.ok) {
         failure = 'unsafe';
         reason = verdict.reason;
@@ -1116,9 +1394,27 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     session: Session,
     fraction: number,
     reason: string,
+    contentPath: string,
   ): Promise<void> {
     const hash = session.hash ?? hashOf(kind, item);
-    if (hash) await removeTorrent(hash, fraction <= 0);
+    session.leaving = true;
+    // Upgrades are never retried, so their leftovers are not kept.
+    if (hash && kind === 'media' && fraction > 0) {
+      await keepEntries(item.id, hash, contentPath, true);
+      if (!owns(kind, item.id, session)) return;
+    }
+    const remembered =
+      kind === 'media' &&
+      rememberedBy(item.id).some((r) => sameInfoHash(r.hash, hash));
+    if (hash && remembered) {
+      // The user may still go back to it, and without peers a removed torrent
+      // could never get its metadata again (S3).
+      await torrent.stop(hash).catch(report);
+    } else if (hash) {
+      await removeTorrent(hash, fraction <= 0);
+    }
+    session.leaving = false;
+    if (!owns(kind, item.id, session)) return;
     session.hash = null;
     session.failure = 'stalled';
     session.zeroSince = null;
@@ -1198,6 +1494,110 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         error: errorCode(error),
       });
       throw error;
+    }
+  }
+
+  /** The download finished and only the poller has not noticed yet. */
+  function isComplete(info: QbtTorrentInfo): boolean {
+    if (CHECKING_STATES.has(info.state)) return false;
+    return info.progress >= 1 || COMPLETE_STATES.has(info.state);
+  }
+
+  /** Undo a pause; the poller tries again if qBittorrent does not answer. */
+  async function unpause(hash: string): Promise<void> {
+    try {
+      await torrent.start(hash);
+    } catch (error) {
+      report(error);
+      restart.add(hash);
+    }
+  }
+
+  /**
+   * S3: nothing is written until the current torrent is stopped, so any
+   * failure before that leaves the download running. While it runs the poller
+   * leaves the item alone (`switching`).
+   */
+  async function switchRelease(
+    itemId: number,
+    target: SwitchTarget,
+  ): Promise<SwitchResult> {
+    const running = (): LibraryItem | null => {
+      const item = library.get(itemId);
+      return item &&
+        item.archivedAt === null &&
+        item.mediaState === 'downloading'
+        ? item
+        : null;
+    };
+    const item = running();
+    if (!item || sameInfoHash(item.selectedInfoHash, target.infoHash)) {
+      return 'unchanged';
+    }
+    const other = switching.get(itemId);
+    if (other !== undefined) {
+      return sameInfoHash(other, target.infoHash) ? 'unchanged' : 'busy';
+    }
+    if (sessionsOf('media').get(runKey('media', itemId))?.leaving) {
+      return 'busy';
+    }
+
+    switching.set(itemId, target.infoHash);
+    try {
+      const hash = item.selectedInfoHash;
+      let info: QbtTorrentInfo | undefined;
+      let entries: string[] = [];
+      /** The torrent stays in qBittorrent, stopped, with its data. */
+      let keep = false;
+      if (hash) {
+        [info] = await torrent.info(hash);
+        if (info && isComplete(info)) return 'complete';
+        if (info) {
+          keep =
+            info.completed > 0 ||
+            info.progress > 0 ||
+            (await torrent.files(hash)).length > 0;
+          if (keep) {
+            entries = await entriesOf(hash, info.content_path);
+            try {
+              await torrent.stop(hash);
+            } catch (error) {
+              await unpause(hash);
+              throw error;
+            }
+          } else {
+            await torrent.delete(hash, false);
+          }
+        }
+      }
+      if (!running()) return 'unchanged';
+      // A torrent that is gone may still have left data somewhere.
+      if (hash && (keep || !info)) {
+        recordEntries(itemId, hash, entries, true);
+        const fraction = fractionOf(info);
+        const title = item.selectedTitle ?? item.title;
+        const quality = item.selectedQuality;
+        rememberRelease(itemId, { hash, title, quality }, fraction);
+        if (info && fraction !== null) {
+          savePartial(itemId, hash, measure(fraction, info));
+        }
+      }
+      library.update(itemId, {
+        mediaState: 'searching',
+        selectedTitle: target.title,
+        selectedInfoHash: target.infoHash,
+        selectedMagnetUrl: target.magnetUrl,
+        selectedQuality: target.quality,
+        selectedManual: true,
+        error: null,
+        mediaRetryAt: null,
+        mediaRetrySince: null,
+      });
+      sessionsOf('media').delete(runKey('media', itemId));
+      clearProgress('media', itemId);
+      return 'switched';
+    } finally {
+      switching.delete(itemId);
     }
   }
 
@@ -1286,6 +1686,27 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     }
   }
 
+  /** S2: say on the measurement why no data arrives. */
+  function markWaiting(
+    session: Session,
+    state: string,
+    measured: ItemProgress,
+  ): void {
+    const grew = measured.fraction > session.dryFraction;
+    session.dryFraction = measured.fraction;
+    if (state !== 'stalledDL') session.drySince = null;
+    else if (session.drySince === null || grew) session.drySince = now();
+
+    if (state === 'queuedDL') measured.waiting = 'queued';
+    else if (
+      session.drySince !== null &&
+      now() - session.drySince >= WAITING_AFTER_MS
+    ) {
+      measured.waiting = 'peers';
+    } else return;
+    measured.etaSeconds = null;
+  }
+
   /** The poll loop of one run; media and upgrade share it completely. */
   async function pollRun(kind: RunKind): Promise<void> {
     const items = runningItems(kind);
@@ -1301,15 +1722,37 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       infos.map((info) => [info.hash.toLowerCase(), info]),
     );
 
-    for (const item of items) {
-      const hash = hashOf(kind, item);
+    for (const listed of items) {
+      const hash = hashOf(kind, listed);
       if (!hash) continue;
       const info = byHash.get(hash.toLowerCase());
       if (!info) continue;
+      // Read again: a switch may have started or ended while this waited.
+      const item = library.get(listed.id);
+      if (!item || hashOf(kind, item) !== hash) continue;
+      if (kind === 'media' && switching.has(item.id)) continue;
+      const state = kind === 'upgrade' ? item.upgradeState : item.mediaState;
+      if (state !== 'downloading') continue;
+
+      if (kind === 'media' && restart.has(hash)) {
+        if (info.state === 'stoppedDL' || info.state === 'pausedDL') {
+          try {
+            await torrent.start(hash);
+            restart.delete(hash);
+          } catch (error) {
+            report(error);
+          }
+          continue;
+        }
+        restart.delete(hash);
+      }
 
       if (CHECKING_STATES.has(info.state)) {
         const session = ensureSession(kind, item);
         session.zeroSince = null;
+        session.drySince = null;
+        const shown = runProgress(kind).get(item.id);
+        if (shown) delete shown.waiting;
         if (!session.checking) {
           session.checking = true;
           events?.add(
@@ -1353,6 +1796,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       }
 
       const session = ensureSession(kind, item);
+      if (kind === 'media') markWaiting(session, info.state, measured);
 
       // T17: a milestone is logged once per session, so a long download
       // reads as steady progress instead of five seconds of silence. A
@@ -1369,6 +1813,11 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         session.savedFraction !== fraction &&
         (milestone !== undefined || info.state === 'stalledDL')
       ) {
+        // Before `savePartial`, which may keep another release's numbers.
+        if (fraction > 0) {
+          await keepEntries(item.id, hash, info.content_path);
+          if (!owns(kind, item.id, session) || switching.has(item.id)) continue;
+        }
         session.savedFraction = fraction;
         savePartial(item.id, hash, measured);
       }
@@ -1427,6 +1876,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
           noPeers
             ? 'no peers sending data'
             : `no data received in ${Math.round(stallTimeoutMs / 1000)} s`,
+          info.content_path,
         );
       }
     }
@@ -1434,6 +1884,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
   return {
     startDownload,
+    switchRelease,
     pollDownloads: async () => {
       resumeChosenDownloads();
       await pollRun('media');
@@ -1446,5 +1897,16 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     },
     upgradeProgressFor: (itemId) =>
       runProgress('upgrade').get(itemId) ?? null,
+    sessionHashes: () => {
+      const hashes = new Set<string>();
+      for (const sessions of Object.values(sessionsByRun)) {
+        for (const session of sessions.values()) {
+          for (const hash of [session.hash, session.chosen, ...session.tried]) {
+            if (hash) hashes.add(hash);
+          }
+        }
+      }
+      return [...hashes];
+    },
   };
 }

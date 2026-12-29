@@ -251,6 +251,24 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN partial_total_bytes INTEGER;
     `,
   },
+  {
+    version: 18,
+    name: 'kept_entries',
+    sql: `
+      -- JSON array of the torrents/ entries holding kept partial data, so the
+      -- orphan torrent cleanup never deletes what a retry would resume.
+      ALTER TABLE items ADD COLUMN kept_entries TEXT;
+    `,
+  },
+  {
+    version: 19,
+    name: 'previous_releases',
+    sql: `
+      -- JSON array of the releases a download was switched away from: hash,
+      -- title, quality and fraction, never a magnet or a url.
+      ALTER TABLE items ADD COLUMN previous_releases TEXT;
+    `,
+  },
 ];
 
 export type Db = Database.Database;
