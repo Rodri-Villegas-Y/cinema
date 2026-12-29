@@ -36,12 +36,12 @@ export function VhsCollection({
         </div>
         <button
           type="button"
-          className="vhs-collection__close"
+          className="btn btn--ghost vhs-collection__close"
           onClick={onClose}
           aria-label="Close collection"
           title="Close collection"
         >
-          ×
+          ✕ Close
         </button>
       </div>
 

@@ -93,7 +93,9 @@ export function LibraryScreen() {
   // L12: kept in the URL (`?list=`), so a detail's Back returns to the list.
   const route = useRoute();
   const openListId =
-    route.name === 'library' && route.listId !== undefined ? route.listId : null;
+    route.name === 'library' && route.listId !== undefined
+      ? route.listId
+      : null;
   const setOpenListId = (listId: number | null) =>
     navigate(libraryHref(listId), { replace: true });
   const openList = userLists.find((list) => list.id === openListId) ?? null;
@@ -148,9 +150,7 @@ export function LibraryScreen() {
       setShelfGlitchRun(0);
       return;
     }
-    setShelfGlitchRun((run) =>
-      vhsShelfGlitch(run, currentListId, nextListId),
-    );
+    setShelfGlitchRun((run) => vhsShelfGlitch(run, currentListId, nextListId));
     glitchTimer.current = window.setTimeout(() => {
       glitchTimer.current = null;
       setShelfGlitchRun(0);
@@ -277,7 +277,11 @@ export function LibraryScreen() {
       {listsFailed && (
         <div className="notice notice--error" role="alert">
           Could not load lists.{' '}
-          <button type="button" className="btn btn--ghost" onClick={refreshLists}>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={refreshLists}
+          >
             Retry lists
           </button>
         </div>

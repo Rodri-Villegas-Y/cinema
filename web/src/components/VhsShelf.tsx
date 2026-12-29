@@ -87,12 +87,15 @@ export function VhsShelf({
       track.scrollWidth,
     );
     if (Math.abs(target - track.scrollLeft) > 1) {
-      track.scrollLeft = target;
+      // An edge-aligned target may snap backwards and clip the selection.
+      // Center only when a reveal is needed; the browser clamps both ends.
+      track.scrollLeft =
+        cassette.offsetLeft + (cassette.offsetWidth - track.clientWidth) / 2;
     }
   }, [activeListId]);
 
-  // Mounting the arrows narrows the track. Measure again with both in place,
-  // but never force the selection back into view during manual scrolling.
+  // Overlay arrows do not change the track width. Reveal the selection on
+  // layout changes, never during manual scrolling.
   useLayoutEffect(() => {
     function layout() {
       reveal();

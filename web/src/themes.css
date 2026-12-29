@@ -73,6 +73,25 @@
   --backdrop-tint: none;
 }
 
+/* --- Classic brand mark: film frame + play, before the wordmark --------- */
+
+.topbar__brand-mark {
+  display: none;
+}
+
+[data-theme='classic'] .topbar__brand {
+  display: inline-flex;
+  gap: 0.45em;
+  align-items: center;
+}
+
+[data-theme='classic'] .topbar__brand-mark {
+  display: block;
+  flex: 0 0 auto;
+  width: 1.5em;
+  height: 1.5em;
+}
+
 /* --- the fixed background layer ----------------------------------------- */
 
 body::before {
