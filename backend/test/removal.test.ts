@@ -324,6 +324,19 @@ describe('partial removal (S7)', () => {
     ]);
   });
 
+  it('forgets where the partial data was when the media is dropped', async () => {
+    const { library, removal, item } = readyItem();
+    library.update(item.id, { keptEntries: '["Old"]' });
+
+    await removal.remove(item.id, {
+      deleteVideo: true,
+      deleteDownloadedSubtitles: true,
+      deleteAiSubtitles: false,
+    });
+
+    expect(library.get(item.id)?.keptEntries).toBeNull();
+  });
+
   it('stops an in-flight download when archiving an item that has no video yet', async () => {
     const { library, removal, item, ids, files } = readyItem();
     // A re-added item that is downloading again: kept AI track, no video yet.

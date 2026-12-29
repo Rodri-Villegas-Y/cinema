@@ -40,6 +40,8 @@ export interface StorageOptions {
 
 export interface Storage {
   diskUsage(): Promise<DiskUsage>;
+  /** Forget the cached directory sizes, after files were deleted. */
+  invalidate(): void;
   /** Effective minimum free space, in GiB (settings override the env). */
   minFreeGb(): number;
   /** True when the volume has at least `minFreeGb` free. */
@@ -86,15 +88,19 @@ export function createStorage(options: StorageOptions): Storage {
 
   let cached: { at: number; mediaBytes: number; torrentsBytes: number } | null =
     null;
+  /** Bumped by `invalidate`: a walk that started before is not cached. */
+  let generation = 0;
 
   async function sizes(): Promise<{ mediaBytes: number; torrentsBytes: number }> {
     if (cached && now() - cached.at < DIR_SIZE_TTL_MS) return cached;
+    const started = generation;
     const [mediaBytes, torrentsBytes] = await Promise.all([
       directorySize(path.join(libraryDir, 'media')),
       directorySize(path.join(libraryDir, 'torrents')),
     ]);
-    cached = { at: now(), mediaBytes, torrentsBytes };
-    return cached;
+    const measured = { at: now(), mediaBytes, torrentsBytes };
+    if (started === generation) cached = measured;
+    return measured;
   }
 
   function minFreeGb(): number {
@@ -125,5 +131,10 @@ export function createStorage(options: StorageOptions): Storage {
     return usage.freeBytes >= minFreeGb() * GIB;
   }
 
-  return { diskUsage, minFreeGb, hasFreeSpace };
+  function invalidate(): void {
+    generation += 1;
+    cached = null;
+  }
+
+  return { diskUsage, invalidate, minFreeGb, hasFreeSpace };
 }

@@ -17,6 +17,7 @@ import { createSettings } from './settings.js';
 import { createStorage } from './storage.js';
 import { createCapabilities } from './capabilities.js';
 import { createRemoval } from './removal.js';
+import { createTorrentCleanup } from './torrent-cleanup.js';
 import { createWsHub } from './ws.js';
 import { parseLanguages } from './subtitle-jobs.js';
 import { resolveWorkerToken } from './worker-token.js';
@@ -149,6 +150,16 @@ const retention = createRetention({
   onPurge: (event) => logPurge(event),
   onWarning: (message) => console.warn('retention warning:', message),
 });
+// Manual cleanup of what nothing in torrents/ needs any more.
+const torrentCleanup = createTorrentCleanup({
+  library,
+  torrent,
+  sessionHashes: () => downloads.sessionHashes(),
+  libraryDir,
+  savePath: config.QBITTORRENT_DOWNLOAD_PATH,
+  storage,
+  onWarning: (message) => console.warn('cleanup warning:', message),
+});
 const app = buildApp({
   auth,
   db,
@@ -169,6 +180,7 @@ const app = buildApp({
   capabilities,
   removal,
   events,
+  torrentCleanup,
   webDistDir: config.WEB_DIST_DIR,
   jellyfinTranscodePath: config.JELLYFIN_TRANSCODE_PATH || undefined,
 });

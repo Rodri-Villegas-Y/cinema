@@ -18,6 +18,8 @@ import { listsRoutes } from './routes/lists.js';
 import { registerWebApp } from './web.js';
 import { createWsHub, type WsHub } from './ws.js';
 import { settingsRoutes } from './routes/settings.js';
+import { storageCleanupRoutes } from './routes/storage-cleanup.js';
+import type { TorrentCleanup } from './torrent-cleanup.js';
 import { createRequireWorkerToken } from './worker-auth.js';
 import type { Capabilities } from './capabilities.js';
 import type { Removal } from './removal.js';
@@ -75,6 +77,8 @@ export interface AppOptions {
   storage?: Storage;
   /** Capability service (T15); present → /api/capabilities + dynamic tier. */
   capabilities?: Capabilities;
+  /** Orphan torrent cleanup; present → /api/storage/orphans exists. */
+  torrentCleanup?: TorrentCleanup;
   /** Item removal (T15); present → DELETE /api/library/:itemId. */
   removal?: Removal;
   /** Per-item activity log (T17); absent → nothing is recorded (no-op). */
@@ -101,6 +105,7 @@ export function buildApp({
   capabilities,
   removal,
   events,
+  torrentCleanup,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
@@ -212,6 +217,15 @@ export function buildApp({
       requireAuth: createRequireAuth(auth),
       defaultQualityProfile: defaultProfile ?? 'auto',
       defaultSubtitleLanguages: subtitleLanguages ?? [],
+    });
+  }
+
+  // --- orphan torrent cleanup (private) -----------------------------------
+  if (torrentCleanup) {
+    app.register(storageCleanupRoutes, {
+      prefix: '/api/storage',
+      cleanup: torrentCleanup,
+      requireAuth: createRequireAuth(auth),
     });
   }
 

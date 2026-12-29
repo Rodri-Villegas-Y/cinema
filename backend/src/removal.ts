@@ -381,6 +381,7 @@ export function createRemoval(options: RemovalOptions): Removal {
             error: null,
             partialInfoHash: null,
             partialTitle: null,
+            keptEntries: null,
             partialFraction: null,
             partialDownloadedBytes: null,
             partialTotalBytes: null,

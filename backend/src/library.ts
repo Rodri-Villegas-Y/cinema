@@ -170,6 +170,11 @@ export interface LibraryItem {
   partialFraction: number | null;
   partialDownloadedBytes: number | null;
   partialTotalBytes: number | null;
+  /**
+   * JSON array of the `torrents/` entries holding kept partial data, read
+   * with `parseKeptEntries`; `null` when nothing was recorded.
+   */
+  keptEntries: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -221,6 +226,7 @@ export interface UpdateItemInput {
   partialFraction?: number | null;
   partialDownloadedBytes?: number | null;
   partialTotalBytes?: number | null;
+  keptEntries?: string | null;
 }
 
 export interface LibraryStore {
@@ -321,6 +327,7 @@ interface ItemRow {
   partial_fraction: number | null;
   partial_downloaded_bytes: number | null;
   partial_total_bytes: number | null;
+  kept_entries: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -359,6 +366,7 @@ const UPDATE_COLUMNS: Record<keyof UpdateItemInput, string> = {
   partialFraction: 'partial_fraction',
   partialDownloadedBytes: 'partial_downloaded_bytes',
   partialTotalBytes: 'partial_total_bytes',
+  keptEntries: 'kept_entries',
 };
 
 function mapRow(row: ItemRow): LibraryItem {
@@ -400,9 +408,26 @@ function mapRow(row: ItemRow): LibraryItem {
     partialFraction: row.partial_fraction,
     partialDownloadedBytes: row.partial_downloaded_bytes,
     partialTotalBytes: row.partial_total_bytes,
+    keptEntries: row.kept_entries,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+/** Marks kept data whose entry could not be determined. */
+export const UNKNOWN_ENTRY = '';
+
+/**
+ * The stored `keptEntries`. Throws on anything malformed: whoever deletes
+ * files must not read it as "nothing is kept".
+ */
+export function parseKeptEntries(stored: string | null): string[] {
+  if (stored === null) return [];
+  const value: unknown = JSON.parse(stored);
+  if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
+    throw new SyntaxError('kept_entries is not a list of names');
+  }
+  return value;
 }
 
 /** A `subtitles` row as the store exposes it. */

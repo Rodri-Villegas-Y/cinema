@@ -26,6 +26,7 @@
  * the attempt/stall/safety code below and never touch each other's state.
  */
 
+import path from 'node:path';
 import {
   IndexerError,
   pickAutoRelease,
@@ -34,7 +35,13 @@ import {
   type IndexerCandidate,
   type IndexerQuery,
 } from './indexer.js';
-import type { LibraryItem, LibraryStore, MediaState } from './library.js';
+import {
+  parseKeptEntries,
+  UNKNOWN_ENTRY,
+  type LibraryItem,
+  type LibraryStore,
+  type MediaState,
+} from './library.js';
 import {
   isQualityProfile,
   qualityLabel,
@@ -47,7 +54,8 @@ import type { Tmdb } from './tmdb.js';
 import { pickUpgrade, sameInfoHash } from './upgrade.js';
 import type { Events } from './events.js';
 
-const CATEGORY = 'movies';
+/** qBittorrent category of every torrent this app adds. */
+export const CATEGORY = 'movies';
 const DEFAULT_MAX_ATTEMPTS = 3;
 /** Metadata should arrive quickly; a magnet stuck in metaDL is dead. */
 const DEFAULT_METADATA_TIMEOUT_MS = 180_000;
@@ -244,6 +252,11 @@ export interface Downloads {
   pollUpgrades(): Promise<void>;
   /** Latest measurement of an upgrading item, `null` when there is none. */
   upgradeProgressFor(itemId: number): ItemProgress | null;
+  /**
+   * Hashes of every live session, media and upgrade, tried releases
+   * included: the orphan cleanup must not touch their data.
+   */
+  sessionHashes(): string[];
 }
 
 type Failure = 'unsafe' | 'metadata_timeout' | 'stalled';
@@ -310,6 +323,14 @@ export function toBackendPath(
     return `${downloadDir}/${qbtPath.slice(root.length + 1)}`;
   }
   return qbtPath;
+}
+
+/** First segment of a backend path below `root`, `null` when not below it. */
+export function topEntry(root: string, target: string): string | null {
+  const relative = path.relative(root, target);
+  if (!relative || path.isAbsolute(relative)) return null;
+  const first = relative.split(/[\\/]/)[0];
+  return first === '..' ? null : first;
 }
 
 function magnetFor(infoHash: string, title: string): string {
@@ -470,6 +491,68 @@ export function createDownloads(options: DownloadsOptions): Downloads {
 
   function report(error: unknown): void {
     onError?.(error);
+  }
+
+  /** The `torrents/` entries holding a torrent's data; none when unknown. */
+  async function entriesOf(
+    hash: string,
+    contentPath: string,
+  ): Promise<string[]> {
+    const entry = topEntry(
+      options.downloadDir,
+      toBackendPath(
+        contentPath.replace(/\/+$/, ''),
+        options.savePath,
+        options.downloadDir,
+      ),
+    );
+    if (entry) return [entry];
+    // No root folder: the files lie next to everything else.
+    try {
+      const files = await torrent.files(hash);
+      return files.map((file) => file.name.split('/')[0]).filter(Boolean);
+    } catch (error) {
+      report(error);
+      return [];
+    }
+  }
+
+  /**
+   * Remember where the partial data of an unfinished item stays on disk, for
+   * every release that left some, so the orphan cleanup keeps it (S2.3).
+   * With `leaving`, the torrent is about to be removed: data that cannot be
+   * located is marked, so the cleanup warns instead of staying silent.
+   */
+  async function keepEntries(
+    itemId: number,
+    hash: string,
+    contentPath: string,
+    leaving = false,
+  ): Promise<void> {
+    const entries = await entriesOf(hash, contentPath);
+    const item = library.get(itemId);
+    if (!item) return;
+    let kept: string[];
+    try {
+      kept = parseKeptEntries(item.keptEntries);
+    } catch (error) {
+      // Left as it is: the cleanup refuses to delete while it is unreadable.
+      report(error);
+      return;
+    }
+    const next = new Set([...kept, ...entries]);
+    // Partial data of another release that was never recorded here.
+    if (
+      item.keptEntries === null &&
+      item.partialInfoHash &&
+      !sameInfoHash(item.partialInfoHash, hash)
+    ) {
+      next.add(UNKNOWN_ENTRY);
+    }
+    if (leaving && entries.length === 0) next.add(UNKNOWN_ENTRY);
+    if (next.size > kept.length) {
+      library.update(itemId, { keptEntries: JSON.stringify([...next]) });
+    }
   }
 
   function profileOf(item: LibraryItem): QualityProfile {
@@ -679,6 +762,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
       error: null,
       partialInfoHash: null,
       partialTitle: null,
+      keptEntries: null,
       partialFraction: null,
       partialDownloadedBytes: null,
       partialTotalBytes: null,
@@ -1116,8 +1200,14 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     session: Session,
     fraction: number,
     reason: string,
+    contentPath: string,
   ): Promise<void> {
     const hash = session.hash ?? hashOf(kind, item);
+    // Upgrades are never retried, so their leftovers are not kept.
+    if (hash && kind === 'media' && fraction > 0) {
+      await keepEntries(item.id, hash, contentPath, true);
+      if (!owns(kind, item.id, session)) return;
+    }
     if (hash) await removeTorrent(hash, fraction <= 0);
     session.hash = null;
     session.failure = 'stalled';
@@ -1369,6 +1459,11 @@ export function createDownloads(options: DownloadsOptions): Downloads {
         session.savedFraction !== fraction &&
         (milestone !== undefined || info.state === 'stalledDL')
       ) {
+        // Before `savePartial`, which may keep another release's numbers.
+        if (fraction > 0) {
+          await keepEntries(item.id, hash, info.content_path);
+          if (!owns(kind, item.id, session)) continue;
+        }
         session.savedFraction = fraction;
         savePartial(item.id, hash, measured);
       }
@@ -1427,6 +1522,7 @@ export function createDownloads(options: DownloadsOptions): Downloads {
           noPeers
             ? 'no peers sending data'
             : `no data received in ${Math.round(stallTimeoutMs / 1000)} s`,
+          info.content_path,
         );
       }
     }
@@ -1446,5 +1542,16 @@ export function createDownloads(options: DownloadsOptions): Downloads {
     },
     upgradeProgressFor: (itemId) =>
       runProgress('upgrade').get(itemId) ?? null,
+    sessionHashes: () => {
+      const hashes = new Set<string>();
+      for (const sessions of Object.values(sessionsByRun)) {
+        for (const session of sessions.values()) {
+          for (const hash of [session.hash, session.chosen, ...session.tried]) {
+            if (hash) hashes.add(hash);
+          }
+        }
+      }
+      return [...hashes];
+    },
   };
 }

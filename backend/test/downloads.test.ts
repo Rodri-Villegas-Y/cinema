@@ -1706,15 +1706,58 @@ describe('progress that survives a lost connection', () => {
     expect(saved(item.id)).toMatchObject({ hash: 'zzz', fraction: 0.9 });
   });
 
+  it('records the entry of the kept partial data', async () => {
+    const item = searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', {
+      ...at(0.5, 'stalledDL'),
+      content_path: `${SAVE_PATH}/Folder.X`,
+    });
+
+    await downloads.pollDownloads();
+
+    expect(library.get(item.id)?.keptEntries).toBe('["Folder.X"]');
+  });
+
+  it.each(['', SAVE_PATH, '/elsewhere/Folder.X'])(
+    'records the file entries for content_path "%s"',
+    async (contentPath) => {
+      const item = searchingItem({ mediaState: 'downloading' });
+      torrent.setInfos('aaa', {
+        ...at(0.5, 'stalledDL'),
+        content_path: contentPath,
+      });
+      torrent.setFiles('aaa', [MOVIE_FILE]);
+
+      await downloads.pollDownloads();
+
+      expect(library.get(item.id)?.partialFraction).toBe(0.5);
+      expect(library.get(item.id)?.keptEntries).toBe(
+        JSON.stringify([MOVIE_FILE.name]),
+      );
+    },
+  );
+
+  it('reports the hashes of live sessions until they end', async () => {
+    searchingItem({ mediaState: 'downloading' });
+    torrent.setInfos('aaa', at(0.5), at(1, 'uploading'));
+
+    await downloads.pollDownloads();
+    expect(downloads.sessionHashes()).toContain('aaa');
+    await downloads.pollDownloads();
+    expect(downloads.sessionHashes()).toEqual([]);
+  });
+
   it('forgets the partial download once one completes', async () => {
     const item = searchingItem({
       mediaState: 'downloading',
       partialInfoHash: 'aaa',
       partialFraction: 0.9,
+      keptEntries: '["Old"]',
     });
     torrent.setInfos('aaa', at(1, 'uploading'));
 
     await downloads.pollDownloads();
+    expect(library.get(item.id)?.keptEntries).toBeNull();
 
     expect(library.get(item.id)?.mediaState).toBe('importing');
     expect(saved(item.id)).toEqual({

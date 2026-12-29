@@ -42,6 +42,10 @@ Run the full suites of every package you touch before finishing.
 - Subtitles never gate media: media and subtitle states are independent.
 - Any path the backend serves or deletes must pass `resolveLibraryPath`
   (inside `LIBRARY_DIR`); deletes are confined to `media/movies/<folder>/`.
+  One exception: the user-confirmed orphan cleanup
+  (`backend/src/torrent-cleanup.ts`) removes a top-level entry of
+  `torrents/<entry>` that nothing needs — never `media/`, never through a
+  symlink, and nothing at all when a lookup fails.
 - Re-requesting a movie that is `ready` / `downloading` / `importing` is a
   no-op.
 - The SPA shell (`index.html`) is served with `Cache-Control: no-store`; hashed

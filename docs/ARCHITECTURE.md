@@ -523,6 +523,24 @@ The orchestrator and the **only** component the client talks to.
   everything (media, subtitles, torrent, row) or only what the user picked,
   in which case the item is archived and the kept files stay (S7). Optional
   auto-cleanup of watched items in a later phase.
+- **Orphan torrent cleanup** (`torrent-cleanup.ts`) — Settings lists the
+  top-level entries of `torrents/` that nothing needs and deletes the ones the
+  user confirms; there is no automatic sweep. `GET /api/storage/orphans` →
+  `{ orphans: [{ name, bytes, active }], reclaimableBytes,
+  unresolvedPartials }`; `POST /api/storage/orphans/clean` with `{ names }` →
+  `{ deleted, failed, freedBytes }` (session required). An entry is kept when
+  it holds a torrent that is needed (an item's selected or upgrade hash, the
+  partial hash of an unfinished item, a live download session, or a category
+  other than `movies`), when it is an item's download path, or when it is the
+  kept partial data of an unfinished item (`kept_entries`, one entry per
+  release that left data; also matched by release title, and reported in
+  `unresolvedPartials` when it cannot be located). Each entry is checked again
+  after it is measured; unneeded torrents leave qBittorrent without their
+  files, then the entry is renamed and deleted, so a download starting
+  meanwhile creates a fresh one. Nothing outside `torrents/<entry>` is removed
+  and symlinks are never listed or followed. If qBittorrent or the library
+  cannot be read, nothing is deleted (`503
+  unavailable`). Files with other hard links do not count as freed space.
 - **Settings store** — the `settings` key/value table behind
   `GET/PUT /api/settings`: `quality_profile`, `subtitle_languages`,
   `capability_tier`, `min_free_gb` and `ui_theme` (S1). Every value is
