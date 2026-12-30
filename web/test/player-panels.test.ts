@@ -132,12 +132,18 @@ describe('subtitle panel', () => {
     expect(english).toContain('aria-checked="false"');
   });
 
-  it('offers ±0.5 s without Reset when not shifted', () => {
+  it('keeps Reset in place, disabled, when not shifted', () => {
     const html = renderSubtitles();
     expect(byLabel(html, 'Subtitles 0.5 seconds earlier')).toContain('−0.5 s');
     expect(byLabel(html, 'Subtitles 0.5 seconds later')).toContain('+0.5 s');
     expect(html).toContain('class="player__ccvalue"');
-    expect(byLabel(html, 'Reset the subtitle offset to zero')).toBe('');
+    // Always there: the buttons must not move under the pointer.
+    expect(byLabel(html, 'Reset the subtitle offset to zero')).toContain(
+      'disabled=""',
+    );
+    expect(byLabel(html, 'Subtitles 0.5 seconds later')).not.toContain(
+      'disabled',
+    );
   });
 
   it('highlights a shifted value, offers Reset and waits while busy', () => {
@@ -154,6 +160,18 @@ describe('subtitle panel', () => {
     ]) {
       expect(byLabel(html, label), label).toContain('disabled=""');
     }
+  });
+
+  it('orders the sync controls −0.5, +0.5, value, Reset', () => {
+    const html = renderSubtitles({
+      tracks: [subtitle(1, 'es', 'Español', 2500)],
+    });
+    const sync = html.slice(html.indexOf('player__ccoffset'));
+    const order = ['−0.5 s', '+0.5 s', '+2.5 s', 'Reset<'].map((text) =>
+      sync.indexOf(text),
+    );
+    expect(order).not.toContain(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   it('has no sync row when Off', () => {

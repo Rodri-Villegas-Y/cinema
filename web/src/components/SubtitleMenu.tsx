@@ -123,6 +123,15 @@ export function SubtitleMenu({
               >
                 −0.5 s
               </button>
+              <button
+                type="button"
+                className="player__ccstep"
+                onClick={() => onShiftOffset(OFFSET_STEP_MS)}
+                disabled={offsetBusy}
+                aria-label="Subtitles 0.5 seconds later"
+              >
+                +0.5 s
+              </button>
               <span
                 className={
                   selected.offsetMs === 0
@@ -133,28 +142,18 @@ export function SubtitleMenu({
               >
                 {formatOffset(selected.offsetMs)}
               </span>
+              {/* A stored offset persists silently across plays: one click to get
+                  back to the file's own timing (L28). Always rendered, so the
+                  buttons never move under the pointer. */}
               <button
                 type="button"
-                className="player__ccstep"
-                onClick={() => onShiftOffset(OFFSET_STEP_MS)}
-                disabled={offsetBusy}
-                aria-label="Subtitles 0.5 seconds later"
+                className="player__ccstep player__ccreset"
+                onClick={() => onShiftOffset(-selected.offsetMs)}
+                disabled={offsetBusy || selected.offsetMs === 0}
+                aria-label="Reset the subtitle offset to zero"
               >
-                +0.5 s
+                Reset
               </button>
-              {selected.offsetMs !== 0 && (
-                // A stored offset persists silently across plays: one click to
-                // get back to the file's own timing (L28).
-                <button
-                  type="button"
-                  className="player__ccstep player__ccreset"
-                  onClick={() => onShiftOffset(-selected.offsetMs)}
-                  disabled={offsetBusy}
-                  aria-label="Reset the subtitle offset to zero"
-                >
-                  Reset
-                </button>
-              )}
             </div>
           )}
         </PlayerPanel>

@@ -1772,7 +1772,13 @@ button {
 
 .player__panel--subtitles {
   right: 0.9rem;
-  width: 20rem;
+  width: max-content;
+}
+
+/* One row: the tracks, then the sync controls on their right. */
+.player__panel--subtitles .player__panel-body {
+  flex-direction: row;
+  align-items: center;
 }
 
 .player__panel-head {
@@ -1863,11 +1869,15 @@ button {
   scrollbar-width: none;
 }
 
-.player__options {
+/* Many tracks scroll sideways; the sync controls keep their place. */
+.player__panel-body > .player__options {
   display: flex;
-  flex-wrap: wrap;
+  flex: 0 1 auto;
   gap: 0.4rem;
+  min-width: 0;
   padding: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .player__choice {
@@ -1946,10 +1956,9 @@ button {
   display: flex;
   gap: 0.35rem;
   align-items: center;
-  justify-content: space-between;
-  margin-top: 0.35rem;
-  padding: 0.4rem 5px 5px;
-  border-top: 1px solid var(--line);
+  margin-left: 0.4rem;
+  padding: 5px 5px 5px 0.7rem;
+  border-left: 1px solid var(--line);
 }
 
 .player__ccstep {
@@ -1979,6 +1988,8 @@ button {
   font-variant-numeric: tabular-nums;
   color: rgba(255, 255, 255, 0.88);
   white-space: nowrap;
+  min-width: 3.4rem;
+  text-align: center;
 }
 
 /* A non-zero offset is easy to forget; make it stand out. */
@@ -2863,6 +2874,25 @@ button {
     margin: 0;
     border-radius: 14px 14px 0 0;
     padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
+  }
+
+  /* Too narrow for one row: the sync controls go under the tracks. */
+  .player__panel--subtitles .player__panel-body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .player__panel-body > .player__options {
+    flex: none;
+    flex-wrap: wrap;
+  }
+
+  .player__ccoffset {
+    justify-content: space-between;
+    margin: 0.35rem 0 0;
+    padding: 0.4rem 5px 5px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
   }
 
   /* Audio choices stack: the sheet scrolls, the cards keep their height. */

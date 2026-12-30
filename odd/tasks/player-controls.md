@@ -15,14 +15,16 @@ plays the chosen track. Branch: `feat/player-controls`.
   cambia o no logra seleccionar el correcto tambien". The track played is the track
   chosen.
 - **S4 — Subtitles panel.** Mockup: same panel, right aligned: "Off" and the tracks
-  as buttons, then a sync row with −0.5 s, the value and +0.5 s. Reduced sizes.
+  in a single row, and on their right the sync controls in this order: `-0.5` `+0.5`
+  `value` `reset` (L7). Reduced sizes. A phone puts the sync controls underneath.
 - UI text stays in English, like the rest of the app; phones keep the bottom sheet.
 
 ## Tasks
 
 - [x] T1 (S3) Backend: negotiate the chosen audio track — inline, 6957f9c
 - [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker, 90f85e6
-- [x] T3 (S3) Web: remember the track by identity, not only by index — inline
+- [x] T3 (S3) Web: remember the track by identity, not only by index — inline, e79709b
+- [x] T4 (S4) Web: subtitles panel in one row, new sync order — inline
 
 ### T2 design
 
@@ -83,3 +85,8 @@ plays the chosen track. Branch: `feat/player-controls`.
 - **L6 (live finding, T3).** Jellyfin numbers a sidecar subtitle first (index 0), so its
   audio indexes move when a subtitle file is added or removed, and a remembered index
   could then start the neighbouring track.
+- **L7 (user, after trying T1/T2).** "lo acabo de probar y funciona, haria un cambio con
+  el CC [Image #1] es un solo fila los subtitutlos disponibles y luego a la derecha las
+  opciones de adelantar oa atrasar los subs. [Image #2] y aca un cambio btns orden seria
+  `-0.5` `+0.5` `value` `reset`". Reset is now always shown, disabled at 0, so the
+  buttons do not move while they are being clicked.
