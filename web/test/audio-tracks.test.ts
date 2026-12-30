@@ -5,9 +5,9 @@ import {
   channelLabel,
   defaultAudioIndex,
   languageName,
+  nextAudioRequest,
   readAudioIndex,
   readAudioKey,
-  rememberedAudioIndex,
   resolveAudioIndex,
   saveAudioIndex,
   trackKey,
@@ -242,18 +242,41 @@ describe('the remembered track after the indexes moved', () => {
     expect(readAudioKey(store, 7)).toBeNull();
   });
 
-  it('follows the track to its new index', () => {
-    expect(rememberedAudioIndex(shifted, 2, trackKey(SPANISH))).toBe(3);
-  });
+  const wanted = trackKey(SPANISH);
 
-  it('keeps the index while the track there is the remembered one', () => {
+  it('plays the answer while the track there is the wanted one', () => {
     expect(
-      rememberedAudioIndex([ENGLISH, SPANISH], 2, trackKey(SPANISH)),
-    ).toBe(2);
+      nextAudioRequest([ENGLISH, SPANISH], 2, { index: 2, key: wanted }),
+    ).toBeNull();
   });
 
-  it('answers null (the default) when the file no longer has the track', () => {
-    expect(rememberedAudioIndex([ENGLISH], 1, trackKey(SPANISH))).toBeNull();
+  it('follows the track to its new index', () => {
+    expect(nextAudioRequest(shifted, 2, { index: 2, key: wanted })).toEqual({
+      index: 3,
+      key: wanted,
+    });
+  });
+
+  it('finds it from the default answer, asked when the old index is gone', () => {
+    // A removed sidecar: the last track was 3 and the file now ends at 2.
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, { index: null, key: wanted }),
+    ).toEqual({ index: 2, key: wanted });
+  });
+
+  it('plays the default when the default is the wanted track', () => {
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, {
+        index: null,
+        key: trackKey(ENGLISH),
+      }),
+    ).toBeNull();
+  });
+
+  it('asks for the default, once, when the file no longer has the track', () => {
+    const next = nextAudioRequest([ENGLISH], 1, { index: 1, key: wanted });
+    expect(next).toEqual({ index: null, key: wanted });
+    expect(nextAudioRequest([ENGLISH], 1, next!)).toBeNull();
   });
 
   it('trusts the index of a choice stored without identity', () => {
@@ -262,6 +285,7 @@ describe('the remembered track after the indexes moved', () => {
 
     expect(readAudioIndex(store, 7)).toBe(2);
     expect(readAudioKey(store, 7)).toBeNull();
-    expect(rememberedAudioIndex(shifted, 2, null)).toBe(2);
+    expect(nextAudioRequest(shifted, 2, { index: 2, key: null })).toBeNull();
+    expect(nextAudioRequest(shifted, 2, { index: null, key: null })).toBeNull();
   });
 });

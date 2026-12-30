@@ -25,6 +25,7 @@ plays the chosen track. Branch: `feat/player-controls`.
 - [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker, 90f85e6
 - [x] T3 (S3) Web: remember the track by identity, not only by index — inline, e79709b
 - [x] T4 (S4) Web: subtitles panel in one row, new sync order — inline, 7460907
+- [x] T5 (S3) Web: find the chosen track after its index is refused or moves — inline
 
 ### T2 design
 
@@ -90,3 +91,8 @@ plays the chosen track. Branch: `feat/player-controls`.
   opciones de adelantar oa atrasar los subs. [Image #2] y aca un cambio btns orden seria
   `-0.5` `+0.5` `value` `reset`". Reset is now always shown, disabled at 0, so the
   buttons do not move while they are being clicked.
+- **L8 (independent verification of T1-T4).** All specs met but S3 in part: with a
+  subtitle file *removed*, the last audio track's old index answered 400 and the choice
+  was forgotten; and with the film open, a card could send a stale index. T5 makes the
+  track's identity decide in both cases, keeps the choice after a temporary failure and
+  the position after a failed switch, and gives the phone panel 40 px targets.

@@ -248,20 +248,34 @@ export function trackKey(track: AudioTrack): string {
   );
 }
 
+/** What to negotiate: the track wanted (`key`) and where it is believed to be. */
+export interface AudioRequest {
+  /** Jellyfin stream index; `null` asks for the file's default track. */
+  index: number | null;
+  /** `trackKey` of the wanted track; `null` when unknown or none. */
+  key: string | null;
+}
+
 /**
- * Where the remembered track is in this file: its own index, the index it
- * moved to, or `null` (play the default) when the file no longer has it.
- * A choice without a key can only be trusted by its index.
+ * What to ask next now that the file's real tracks are known; `null` plays the
+ * answer. An index can go stale (see `trackKey`), so the key decides: ask again
+ * where the track is now, or for the default when the file no longer has it.
+ * An index without a key can only be trusted.
  */
-export function rememberedAudioIndex(
+export function nextAudioRequest(
   tracks: readonly AudioTrack[],
-  index: number,
-  key: string | null,
-): number | null {
-  if (key === null) return index;
-  const there = tracks.find((track) => track.index === index);
-  if (there && trackKey(there) === key) return index;
-  return tracks.find((track) => trackKey(track) === key)?.index ?? null;
+  selected: number | null,
+  request: AudioRequest,
+): AudioRequest | null {
+  const { index, key } = request;
+  if (key === null) return null;
+  const isWanted = (track: AudioTrack) => trackKey(track) === key;
+  if (tracks.some((track) => track.index === selected && isWanted(track))) {
+    return null;
+  }
+  const found = tracks.find(isWanted);
+  if (found) return { index: found.index, key };
+  return index === null ? null : { index: null, key };
 }
 
 /** The stored `index` or `index:key`; `null` when there is none. */

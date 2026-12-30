@@ -24,12 +24,13 @@ import {
 import { AudioMenu } from '../components/AudioMenu';
 import {
   audioTrackStore,
+  nextAudioRequest,
   readAudioIndex,
   readAudioKey,
-  rememberedAudioIndex,
   resolveAudioIndex,
   saveAudioIndex,
   trackKey,
+  type AudioRequest,
 } from '../lib/audio-tracks';
 import {
   CONTROLS_HIDE_AFTER_MS,
@@ -101,10 +102,17 @@ type PlayerStatus =
   | { state: 'error'; message: string };
 
 /** The audio track request in flight, tagged with the movie it belongs to. */
-interface AudioChoice {
+interface AudioChoice extends AudioRequest {
   itemId: number;
-  /** Jellyfin stream index; `null` asks for the file's default track. */
-  index: number | null;
+}
+
+/** The choice remembered for a movie; both `null` when there is none. */
+function rememberedAudio(itemId: number): AudioChoice {
+  return {
+    itemId,
+    index: readAudioIndex(audioTrackStore(), itemId),
+    key: readAudioKey(audioTrackStore(), itemId),
+  };
 }
 
 /** Turn the backend's `{ error }` answer into a message a person can read. */
@@ -231,6 +239,10 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const pausedByUserRef = useRef(false);
   /** One automatic fallback per choice: a stale index must not loop. */
   const audioRevertedRef = useRef(false);
+  /** One look for the track by identity after its index was refused. */
+  const audioRecoveredRef = useRef(false);
+  /** Identity of `selectedAudioRef`, whose index may move meanwhile. */
+  const selectedAudioKeyRef = useRef<string | null>(null);
 
   const [capabilities] = useState<PlaybackCapabilities>(
     detectBrowserCapabilities,
@@ -281,21 +293,18 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [selectedAudioIndex, setSelectedAudioIndex] = useState<number | null>(
     null,
   );
-  const [audioChoice, setAudioChoice] = useState<AudioChoice>(() => ({
-    itemId,
-    index: readAudioIndex(audioTrackStore(), itemId),
-  }));
+  const [audioChoice, setAudioChoice] = useState<AudioChoice>(() =>
+    rememberedAudio(itemId),
+  );
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [audioSwitching, setAudioSwitching] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
   /** What the next negotiation asks for: `null` = the file's own default. */
-  const requestedAudioIndex =
-    audioChoice.itemId === itemId
-      ? audioChoice.index
-      : readAudioIndex(audioTrackStore(), itemId);
+  const { index: requestedAudioIndex, key: requestedAudioKey } =
+    audioChoice.itemId === itemId ? audioChoice : rememberedAudio(itemId);
   const chooseAudio = useCallback(
-    (index: number | null) => setAudioChoice({ itemId, index }),
+    (request: AudioRequest) => setAudioChoice({ itemId, ...request }),
     [itemId],
   );
 
@@ -533,35 +542,35 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // right after a switch too. A remembered index the file no longer has
         // resolves to the default here (S2).
         const tracks = stream.audioTracks ?? [];
-        // A new or removed subtitle file shifts Jellyfin's indexes, so the
-        // remembered number may be another track now: follow the track itself
-        // (once: the new choice is saved, or forgotten, before asking again).
-        if (requestedAudioIndex !== null && selectedAudioRef.current === null) {
-          const key = readAudioKey(audioTrackStore(), itemId);
-          const index = rememberedAudioIndex(tracks, requestedAudioIndex, key);
-          if (index !== requestedAudioIndex) {
-            resumeRef.current = resume;
-            saveAudioIndex(audioTrackStore(), itemId, index, key);
-            chooseAudio(index);
-            return;
-          }
-        }
         const playing = resolveAudioIndex(tracks, stream.selectedAudioIndex);
+        // A new or removed subtitle file shifts Jellyfin's indexes, so the
+        // number asked for may be another track now: follow the track itself.
+        const next = nextAudioRequest(tracks, playing, {
+          index: requestedAudioIndex,
+          key: requestedAudioKey,
+        });
+        if (next) {
+          resumeRef.current = resume;
+          chooseAudio(next);
+          return;
+        }
         setAudioTracks(tracks);
         setSelectedAudioIndex(playing);
         setAudioSwitching(false);
         selectedAudioRef.current = playing;
+        const track = tracks.find((entry) => entry.index === playing);
+        const playingKey = track ? trackKey(track) : null;
+        selectedAudioKeyRef.current = playingKey;
         // A track the user picked is remembered once the backend accepted it;
         // the default negotiation is not a choice, so a later release of the
         // film is never pinned to an index nobody chose.
-        if (requestedAudioIndex !== null) {
-          const track = tracks.find((entry) => entry.index === playing);
-          saveAudioIndex(
-            audioTrackStore(),
-            itemId,
-            playing,
-            track ? trackKey(track) : null,
-          );
+        if (requestedAudioIndex !== null || playingKey === requestedAudioKey) {
+          if (playingKey !== null) {
+            saveAudioIndex(audioTrackStore(), itemId, playing, playingKey);
+          }
+        } else if (requestedAudioKey !== null) {
+          // The file no longer has the chosen track: this is the default.
+          saveAudioIndex(audioTrackStore(), itemId, null);
         }
 
         mode = choosePlayerMode({
@@ -694,21 +703,37 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // back to what was playing (else the default) instead of dying. The
         // previous stream is gone by then, so the fallback is negotiated too.
         const playing = selectedAudioRef.current;
+        const refused = error instanceof ApiError && error.status === 400;
+        if (
+          refused &&
+          requestedAudioIndex !== null &&
+          requestedAudioKey !== null &&
+          !audioRecoveredRef.current
+        ) {
+          // The index is gone, maybe not the track: the default negotiation
+          // lists the tracks, and `nextAudioRequest` finds it there.
+          audioRecoveredRef.current = true;
+          resumeRef.current = resume;
+          chooseAudio({ index: null, key: requestedAudioKey });
+          return;
+        }
         if (
           requestedAudioIndex !== null &&
           requestedAudioIndex !== playing &&
           !audioRevertedRef.current
         ) {
           audioRevertedRef.current = true;
+          resumeRef.current = resume;
           setAudioSwitching(false);
           if (playing !== null) {
             setAudioError(streamError(error));
-          } else {
+          } else if (refused) {
             // A remembered index the file no longer has: forget it, so the
             // next play starts on the default without another failed attempt.
+            // Any other failure may pass, so the choice is kept.
             saveAudioIndex(audioTrackStore(), itemId, null);
           }
-          chooseAudio(playing);
+          chooseAudio({ index: playing, key: selectedAudioKeyRef.current });
           return;
         }
         setAudioSwitching(false);
@@ -733,6 +758,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     disableTextTracks,
     paintSubtitleCues,
     requestedAudioIndex,
+    requestedAudioKey,
     chooseAudio,
     hlsFallback,
   ]);
@@ -1007,15 +1033,17 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       const video = videoRef.current;
       if (!video || index === selectedAudioRef.current) return;
       audioRevertedRef.current = false;
+      audioRecoveredRef.current = false;
       setAudioError(null);
       setAudioSwitching(true);
       resumeRef.current = {
         time: video.currentTime,
         playing: !video.paused && !video.ended,
       };
-      chooseAudio(index);
+      const track = audioTracks.find((entry) => entry.index === index);
+      chooseAudio({ index, key: track ? trackKey(track) : null });
     },
-    [chooseAudio, markActivity],
+    [audioTracks, chooseAudio, markActivity],
   );
 
   /**

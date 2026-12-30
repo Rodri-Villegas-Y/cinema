@@ -2876,6 +2876,16 @@ button {
     padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
   }
 
+  .player__option,
+  .player__ccstep {
+    min-height: 2.5rem;
+  }
+
+  .player__panel-close {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+
   /* Too narrow for one row: the sync controls go under the tracks. */
   .player__panel--subtitles .player__panel-body {
     flex-direction: column;
