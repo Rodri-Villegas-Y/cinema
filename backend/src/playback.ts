@@ -482,26 +482,19 @@ function stripApiKey(query: string): string {
     .join('&');
 }
 
-/** `true` when the query already names the audio stream to play. */
-function hasAudioStreamIndex(query: string): boolean {
-  return query
-    .split('&')
-    .some((param) => /^audiostreemindex=/i.test(param));
-}
-
 /**
- * Make sure the proxied URL names the chosen audio stream, even if Jellyfin
- * left it out of the session it returned (S2).
+ * Make sure the proxied URL names the chosen audio stream and no other, even if
+ * Jellyfin left it out of the session it returned or put its default there (S2).
  */
 function withAudioStreamIndex(
   query: string,
   audioStreamIndex: number | undefined,
 ): string {
   if (audioStreamIndex === undefined) return query;
-  if (hasAudioStreamIndex(query)) return query;
-  return query
-    ? `${query}&AudioStreamIndex=${audioStreamIndex}`
-    : `AudioStreamIndex=${audioStreamIndex}`;
+  const params = query
+    .split('&')
+    .filter((param) => param !== '' && !/^audiostreamindex=/i.test(param));
+  return [...params, `AudioStreamIndex=${audioStreamIndex}`].join('&');
 }
 
 /**

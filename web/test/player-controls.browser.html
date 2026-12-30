@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Mocked fixture: the only media is a silent clip built in the page. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="img-src 'self' data:; font-src 'self' data:; media-src blob:; frame-src 'none'"
+    />
+    <title>Player controls QA fixture — Cinema</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./player-controls.browser.jsx"></script>
+  </body>
+</html>

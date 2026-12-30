@@ -310,7 +310,8 @@ Screens:
   swapping the source and resuming at the same position with the same
   play/pause state and volume; the picture and the subtitles keep their own
   timeline, so cue timing and the seek bar are unaffected. The choice is
-  remembered per movie (one `localStorage` key each, guarded) and a
+  remembered per movie (one `localStorage` key each, guarded) with the track's
+  identity, because a new sidecar subtitle shifts Jellyfin's indexes, and a
   remembered index the file no longer has falls back to the default. A
   single-track file hides the control. *Back* reads the library item once to
   resolve its TMDB id and returns to `/movie/{tmdbId}` (there is no Library
@@ -511,8 +512,10 @@ The orchestrator and the **only** component the client talks to.
     to `PlaybackInfo` as Jellyfin's `AudioStreamIndex`, so the HLS session
     plays that track. A non-default choice **forces HLS** — a progressive
     `<video src>` of a multi-audio MP4 always plays the file's default track —
-    and the requested index is also appended to the proxied URL when Jellyfin
-    leaves it out. Without the field the negotiation is byte-identical to
+    and the proxied URL always names the requested index, replacing any other
+    one Jellyfin put there. Jellyfin ignores `AudioStreamIndex` unless
+    `MediaSourceId` is sent too, so a choice asks `PlaybackInfo` twice: once to
+    learn the source, once with both. Without the field the negotiation is byte-identical to
     before, including the direct-play decision;
   - **direct play first** (T9d): an MP4/M4V/MOV whose video (H.264 8-bit,
     or HEVC when the browser claims it) and audio (AAC/MP3, or AC3/E-AC3

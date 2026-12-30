@@ -24,9 +24,13 @@ import {
 import { AudioMenu } from '../components/AudioMenu';
 import {
   audioTrackStore,
+  nextAudioRequest,
   readAudioIndex,
+  readAudioKey,
   resolveAudioIndex,
   saveAudioIndex,
+  trackKey,
+  type AudioRequest,
 } from '../lib/audio-tracks';
 import {
   CONTROLS_HIDE_AFTER_MS,
@@ -98,10 +102,17 @@ type PlayerStatus =
   | { state: 'error'; message: string };
 
 /** The audio track request in flight, tagged with the movie it belongs to. */
-interface AudioChoice {
+interface AudioChoice extends AudioRequest {
   itemId: number;
-  /** Jellyfin stream index; `null` asks for the file's default track. */
-  index: number | null;
+}
+
+/** The choice remembered for a movie; both `null` when there is none. */
+function rememberedAudio(itemId: number): AudioChoice {
+  return {
+    itemId,
+    index: readAudioIndex(audioTrackStore(), itemId),
+    key: readAudioKey(audioTrackStore(), itemId),
+  };
 }
 
 /** Turn the backend's `{ error }` answer into a message a person can read. */
@@ -228,6 +239,10 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const pausedByUserRef = useRef(false);
   /** One automatic fallback per choice: a stale index must not loop. */
   const audioRevertedRef = useRef(false);
+  /** One look for the track by identity after its index was refused. */
+  const audioRecoveredRef = useRef(false);
+  /** Identity of `selectedAudioRef`, whose index may move meanwhile. */
+  const selectedAudioKeyRef = useRef<string | null>(null);
 
   const [capabilities] = useState<PlaybackCapabilities>(
     detectBrowserCapabilities,
@@ -278,21 +293,21 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [selectedAudioIndex, setSelectedAudioIndex] = useState<number | null>(
     null,
   );
-  const [audioChoice, setAudioChoice] = useState<AudioChoice>(() => ({
-    itemId,
-    index: readAudioIndex(audioTrackStore(), itemId),
-  }));
+  const [audioChoice, setAudioChoice] = useState<AudioChoice>(() =>
+    rememberedAudio(itemId),
+  );
   const [audioMenuOpen, setAudioMenuOpen] = useState(false);
   const [audioSwitching, setAudioSwitching] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
   /** What the next negotiation asks for: `null` = the file's own default. */
-  const requestedAudioIndex =
-    audioChoice.itemId === itemId
-      ? audioChoice.index
-      : readAudioIndex(audioTrackStore(), itemId);
+  const {
+    index: requestedAudioIndex,
+    key: requestedAudioKey,
+    corrections: audioCorrections,
+  } = audioChoice.itemId === itemId ? audioChoice : rememberedAudio(itemId);
   const chooseAudio = useCallback(
-    (index: number | null) => setAudioChoice({ itemId, index }),
+    (request: AudioRequest) => setAudioChoice({ itemId, ...request }),
     [itemId],
   );
 
@@ -531,15 +546,40 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // resolves to the default here (S2).
         const tracks = stream.audioTracks ?? [];
         const playing = resolveAudioIndex(tracks, stream.selectedAudioIndex);
+        // A new or removed subtitle file shifts Jellyfin's indexes, so the
+        // number asked for may be another track now: follow the track itself.
+        const next = nextAudioRequest(tracks, playing, {
+          index: requestedAudioIndex,
+          key: requestedAudioKey,
+          corrections: audioCorrections,
+        });
+        if (next) {
+          resumeRef.current = resume;
+          chooseAudio(next);
+          return;
+        }
         setAudioTracks(tracks);
         setSelectedAudioIndex(playing);
         setAudioSwitching(false);
         selectedAudioRef.current = playing;
+        const track = tracks.find((entry) => entry.index === playing);
+        const playingKey = track ? trackKey(track) : null;
+        selectedAudioKeyRef.current = playingKey;
         // A track the user picked is remembered once the backend accepted it;
         // the default negotiation is not a choice, so a later release of the
         // film is never pinned to an index nobody chose.
-        if (requestedAudioIndex !== null) {
-          saveAudioIndex(audioTrackStore(), itemId, playing);
+        const chosen =
+          requestedAudioKey === null
+            ? requestedAudioIndex !== null
+            : playingKey === requestedAudioKey;
+        if (chosen && playingKey !== null) {
+          saveAudioIndex(audioTrackStore(), itemId, playing, playingKey);
+        } else if (
+          requestedAudioKey !== null &&
+          !tracks.some((entry) => trackKey(entry) === requestedAudioKey)
+        ) {
+          // The file no longer has the chosen track: this is the default.
+          saveAudioIndex(audioTrackStore(), itemId, null);
         }
 
         mode = choosePlayerMode({
@@ -672,21 +712,37 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // back to what was playing (else the default) instead of dying. The
         // previous stream is gone by then, so the fallback is negotiated too.
         const playing = selectedAudioRef.current;
+        const refused = error instanceof ApiError && error.status === 400;
+        if (
+          refused &&
+          requestedAudioIndex !== null &&
+          requestedAudioKey !== null &&
+          !audioRecoveredRef.current
+        ) {
+          // The index is gone, maybe not the track: the default negotiation
+          // lists the tracks, and `nextAudioRequest` finds it there.
+          audioRecoveredRef.current = true;
+          resumeRef.current = resume;
+          chooseAudio({ index: null, key: requestedAudioKey });
+          return;
+        }
         if (
           requestedAudioIndex !== null &&
           requestedAudioIndex !== playing &&
           !audioRevertedRef.current
         ) {
           audioRevertedRef.current = true;
+          resumeRef.current = resume;
           setAudioSwitching(false);
           if (playing !== null) {
             setAudioError(streamError(error));
-          } else {
+          } else if (refused) {
             // A remembered index the file no longer has: forget it, so the
             // next play starts on the default without another failed attempt.
+            // Any other failure may pass, so the choice is kept.
             saveAudioIndex(audioTrackStore(), itemId, null);
           }
-          chooseAudio(playing);
+          chooseAudio({ index: playing, key: selectedAudioKeyRef.current });
           return;
         }
         setAudioSwitching(false);
@@ -711,6 +767,8 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     disableTextTracks,
     paintSubtitleCues,
     requestedAudioIndex,
+    requestedAudioKey,
+    audioCorrections,
     chooseAudio,
     hlsFallback,
   ]);
@@ -985,15 +1043,17 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
       const video = videoRef.current;
       if (!video || index === selectedAudioRef.current) return;
       audioRevertedRef.current = false;
+      audioRecoveredRef.current = false;
       setAudioError(null);
       setAudioSwitching(true);
       resumeRef.current = {
         time: video.currentTime,
         playing: !video.paused && !video.ended,
       };
-      chooseAudio(index);
+      const track = audioTracks.find((entry) => entry.index === index);
+      chooseAudio({ index, key: track ? trackKey(track) : null });
     },
-    [chooseAudio, markActivity],
+    [audioTracks, chooseAudio, markActivity],
   );
 
   /**
@@ -1150,6 +1210,13 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const fractions = barFractions(shownTime, buffered, duration);
   const shownVolume = audio.muted ? 0 : audio.volume;
   const canPlay = status.state === 'ready';
+  // How tall the Audio/Subtitles panel may be: the stage is `overflow: hidden`
+  // and the panel sits on top of the control bar.
+  const controlsStyle = (
+    stageSize.height > 0
+      ? { '--player-panel-max': `${stageSize.height - controlsHeight}px` }
+      : undefined
+  ) as CSSProperties | undefined;
 
   // Where the picture really is inside the stage, and so where the cue box
   // goes: on the picture for a letterboxed film, never in the bar under it.
@@ -1289,6 +1356,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           <div
             ref={controlsRef}
             className="player__controls"
+            style={controlsStyle}
             onPointerEnter={() => setPointerOverControls(true)}
             onPointerLeave={() => setPointerOverControls(false)}
           >
@@ -1402,7 +1470,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
                 </div>
               </div>
 
-              {/* Subtitles: the CC button and its menu (T10). */}
+              {/* Subtitles: the CC button and its panel (T10). */}
               <SubtitleMenu
                 tracks={subtitles}
                 selectedTrackId={subtitleTrackId}

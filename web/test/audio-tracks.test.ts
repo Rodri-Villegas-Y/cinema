@@ -1,14 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import {
   AUDIO_TRACK_STORAGE_PREFIX,
-  audioTrackDetail,
-  audioTrackLabel,
+  MAX_AUDIO_CORRECTIONS,
+  audioCardText,
   channelLabel,
   defaultAudioIndex,
   languageName,
+  nextAudioRequest,
   readAudioIndex,
+  readAudioKey,
   resolveAudioIndex,
   saveAudioIndex,
+  trackKey,
+  type AudioRequest,
   type AudioTrack,
 } from '../src/lib/audio-tracks';
 import { AUDIO_STORAGE_KEY, type KeyValueStore } from '../src/lib/volume';
@@ -82,35 +86,50 @@ describe('channelLabel', () => {
   });
 });
 
-describe('audioTrackLabel', () => {
-  it('uses the backend label', () => {
-    expect(audioTrackLabel(ENGLISH)).toBe('English AAC - Stereo');
+describe('audioCardText', () => {
+  const card = (label: string, language: string | null) =>
+    audioCardText({ ...ENGLISH, label, language, isDefault: false });
+
+  it.each([
+    ['English 5.1 (US unrated) - AAC - Por defecto', 'eng', 'English 5.1', 'US unrated · AAC'],
+    ['English Stereo (UK unrated) - AAC', 'eng', 'English Stereo', 'UK unrated · AAC'],
+    ['English (with Japanese score) - AAC - Stereo', 'eng', 'English', 'with Japanese score · AAC Stereo'],
+    ['Japanese (Stereo) - AAC', 'jpn', 'Japanese', 'AAC Stereo'],
+    ['Isolated Japanese Score - AAC - Stereo', 'jpn', 'Isolated Japanese Score', 'AAC Stereo'],
+  ])('splits "%s"', (label, language, title, detail) => {
+    expect(card(label, language)).toEqual({ title, detail });
   });
 
-  it('falls back to the language name, then to the index', () => {
-    expect(audioTrackLabel(SPANISH)).toBe('Spanish');
-    expect(
-      audioTrackLabel({ ...SPANISH, language: null, index: 4 }),
-    ).toBe('Track 4');
-  });
-});
-
-describe('audioTrackDetail', () => {
-  it('composes language, codec and channels', () => {
-    expect(audioTrackDetail(ENGLISH)).toBe('English · AAC Stereo');
-    expect(audioTrackDetail(SPANISH)).toBe('Spanish · AC3 5.1');
+  it('adds the language when the title does not name it', () => {
+    expect(card('Director commentary - AAC - Stereo', 'eng')).toEqual({
+      title: 'Director commentary',
+      detail: 'English · AAC Stereo',
+    });
   });
 
-  it('drops the parts the file does not declare', () => {
+  it('titles an unlabelled track with its language', () => {
+    expect(audioCardText(SPANISH)).toEqual({ title: 'Spanish', detail: 'AC3 5.1' });
+  });
+
+  it('manages without a language', () => {
+    expect(card('Commentary - AAC - Stereo', null)).toEqual({
+      title: 'Commentary',
+      detail: 'AAC Stereo',
+    });
+    expect(audioCardText({ ...SPANISH, language: null, index: 4 })).toEqual({
+      title: 'Track 4',
+      detail: 'AC3 5.1',
+    });
+  });
+
+  it('drops the codec, layout and default parts of an AC3 5.1 label', () => {
     expect(
-      audioTrackDetail({ ...ENGLISH, language: null, channels: 6 }),
-    ).toBe('AAC 5.1');
-    expect(audioTrackDetail({ ...ENGLISH, language: null, codec: '' })).toBe(
-      'Stereo',
-    );
-    expect(
-      audioTrackDetail({ ...ENGLISH, language: null, codec: '', channels: 0 }),
-    ).toBe('');
+      audioCardText({ ...SPANISH, label: 'Spanish - Dolby Digital - 5.1 - Default' }),
+    ).toEqual({ title: 'Spanish', detail: 'AC3 5.1' });
+  });
+
+  it('repeats nothing the title already says', () => {
+    expect(audioCardText(ENGLISH)).toEqual({ title: 'English AAC', detail: 'Stereo' });
   });
 });
 
@@ -203,5 +222,90 @@ describe('the remembered track per movie', () => {
     expect(() => saveAudioIndex(throwing, 7, 2)).not.toThrow();
     expect(readAudioIndex(null, 7)).toBeNull();
     expect(() => saveAudioIndex(undefined, 7, 2)).not.toThrow();
+  });
+});
+
+describe('the remembered track after the indexes moved', () => {
+  // Jellyfin numbers a sidecar subtitle first: adding one shifts every track.
+  const shifted = [
+    { ...ENGLISH, index: 2 },
+    { ...SPANISH, index: 3 },
+  ];
+
+  it('stores the identity next to the index', () => {
+    const store = memoryStore();
+    saveAudioIndex(store, 7, SPANISH.index, trackKey(SPANISH));
+
+    expect(readAudioIndex(store, 7)).toBe(2);
+    expect(readAudioKey(store, 7)).toBe(trackKey(SPANISH));
+
+    saveAudioIndex(store, 7, null);
+    expect(readAudioIndex(store, 7)).toBeNull();
+    expect(readAudioKey(store, 7)).toBeNull();
+  });
+
+  const wanted = trackKey(SPANISH);
+
+  it('plays the answer while the track there is the wanted one', () => {
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 2, { index: 2, key: wanted }),
+    ).toBeNull();
+  });
+
+  it('follows the track to its new index', () => {
+    expect(nextAudioRequest(shifted, 2, { index: 2, key: wanted })).toEqual({
+      index: 3,
+      key: wanted,
+      corrections: 1,
+    });
+  });
+
+  it('finds it from the default answer, asked when the old index is gone', () => {
+    // A removed sidecar: the last track was 3 and the file now ends at 2.
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, { index: null, key: wanted }),
+    ).toEqual({ index: 2, key: wanted, corrections: 1 });
+  });
+
+  it('plays the default when the default is the wanted track', () => {
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, {
+        index: null,
+        key: trackKey(ENGLISH),
+      }),
+    ).toBeNull();
+  });
+
+  it('asks for the default, once, when the file no longer has the track', () => {
+    const next = nextAudioRequest([ENGLISH], 1, { index: 1, key: wanted });
+    expect(next).toEqual({ index: null, key: wanted, corrections: 1 });
+    expect(nextAudioRequest([ENGLISH], 1, next!)).toBeNull();
+  });
+
+  it('never asks again for exactly what was just asked', () => {
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, { index: 2, key: wanted }),
+    ).toBeNull();
+  });
+
+  it('gives up when the indexes never settle', () => {
+    let request: AudioRequest | null = { index: 2, key: wanted };
+    let asked = 0;
+    while (request && asked < 50) {
+      asked += 1;
+      const tracks = [ENGLISH, { ...SPANISH, index: asked % 2 ? 3 : 2 }];
+      request = nextAudioRequest(tracks, 1, request);
+    }
+    expect(asked).toBe(MAX_AUDIO_CORRECTIONS + 1);
+  });
+
+  it('trusts the index of a choice stored without identity', () => {
+    const store = memoryStore();
+    store.setItem(`${AUDIO_TRACK_STORAGE_PREFIX}7`, '2');
+
+    expect(readAudioIndex(store, 7)).toBe(2);
+    expect(readAudioKey(store, 7)).toBeNull();
+    expect(nextAudioRequest(shifted, 2, { index: 2, key: null })).toBeNull();
+    expect(nextAudioRequest(shifted, 2, { index: null, key: null })).toBeNull();
   });
 });

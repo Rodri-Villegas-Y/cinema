@@ -142,26 +142,71 @@ export function channelLabel(channels: number): string {
   return `${channels} ch`;
 }
 
-/**
- * The name of the track in the menu: the backend's label, else the language,
- * else its stream index (a file whose metadata is empty).
- */
-export function audioTrackLabel(track: AudioTrack): string {
-  const label = track.label.trim();
-  if (label) return label;
-  return languageName(track.language) ?? `Track ${track.index}`;
+/** A label part that only names the codec. */
+const CODEC_PART =
+  /^(aac|e?-?ac-?3|dolby( digital(\+| plus)?| truehd| atmos)?|dts(-?hd)?( ma| hra)?|truehd|atmos|flac|alac|opus|vorbis|mp[23]|l?pcm)$/i;
+/** A label part that only names the channel layout. */
+const LAYOUT_PART = /^(mono|stereo|[1-7]\.[01]|\d+ ?ch)$/i;
+/** Jellyfin localizes its flags with the server's language. */
+const DEFAULT_PART = /^(default|por defecto|predeterminado|external|externo)$/i;
+const LAYOUT_WORD = /(^|\s)(mono|stereo|[1-7]\.[01])(\s|$)/i;
+
+function isTechnicalPart(part: string): boolean {
+  return (
+    CODEC_PART.test(part) || LAYOUT_PART.test(part) || DEFAULT_PART.test(part)
+  );
 }
 
-/** Second line of a menu row: `English · AC3 5.1` (only what is known). */
-export function audioTrackDetail(track: AudioTrack): string {
-  return [
-    languageName(track.language),
-    [track.codec.toUpperCase(), channelLabel(track.channels)]
-      .filter((part) => part !== '')
-      .join(' '),
+/**
+ * The two lines of an audio card. Jellyfin's label is
+ * `Name (note) - Codec - Layout - Default`: the trailing technical parts are
+ * dropped, the parenthesis moves to the detail, and the detail repeats nothing
+ * the title already says.
+ */
+export function audioCardText(track: AudioTrack): {
+  title: string;
+  detail: string;
+} {
+  const parts = track.label
+    .split(' - ')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  while (parts.length > 0 && isTechnicalPart(parts[parts.length - 1])) {
+    parts.pop();
+  }
+
+  const notes: string[] = [];
+  const name = parts
+    .join(' - ')
+    .replace(/\(([^()]*)\)/g, (_match, note: string) => {
+      const text = note.trim();
+      if (text !== '' && !isTechnicalPart(text)) notes.push(text);
+      return ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const language = languageName(track.language);
+  const title = name || language || `Track ${track.index}`;
+  const said = title.toLowerCase();
+  const codec = track.codec.toUpperCase();
+  const format = [
+    said.includes(codec.toLowerCase()) ? '' : codec,
+    LAYOUT_WORD.test(title) ? '' : channelLabel(track.channels),
   ]
-    .filter((part): part is string => part !== null && part !== '')
-    .join(' · ');
+    .filter((part) => part !== '')
+    .join(' ');
+
+  return {
+    title,
+    detail: [
+      language && !said.includes(language.toLowerCase()) ? language : '',
+      ...notes,
+      format,
+    ]
+      .filter((part) => part !== '')
+      .join(' · '),
+  };
 }
 
 /**
@@ -193,11 +238,58 @@ export function resolveAudioIndex(
   return defaultAudioIndex(tracks);
 }
 
-/** The remembered stream index of one movie, or `null` (default/never chosen). */
-export function readAudioIndex(
+/**
+ * What a track is, apart from its number. Jellyfin numbers sidecar subtitles
+ * before the file's own streams, so a new subtitle shifts every audio index.
+ */
+export function trackKey(track: AudioTrack): string {
+  return [track.language ?? '', track.codec, track.channels, track.label].join(
+    '|',
+  );
+}
+
+/** What to negotiate: the track wanted (`key`) and where it is believed to be. */
+export interface AudioRequest {
+  /** Jellyfin stream index; `null` asks for the file's default track. */
+  index: number | null;
+  /** `trackKey` of the wanted track; `null` when unknown or none. */
+  key: string | null;
+  /** How many times `nextAudioRequest` has already corrected this choice. */
+  corrections?: number;
+}
+
+/** Enough for indexes that moved; a server that never settles must not loop. */
+export const MAX_AUDIO_CORRECTIONS = 4;
+
+/**
+ * What to ask next now that the file's real tracks are known; `null` plays the
+ * answer. An index can go stale (see `trackKey`), so the key decides: ask again
+ * where the track is now, or for the default when the file no longer has it.
+ * An index without a key can only be trusted.
+ */
+export function nextAudioRequest(
+  tracks: readonly AudioTrack[],
+  selected: number | null,
+  request: AudioRequest,
+): AudioRequest | null {
+  const { index, key, corrections = 0 } = request;
+  if (key === null || corrections >= MAX_AUDIO_CORRECTIONS) return null;
+  const isWanted = (track: AudioTrack) => trackKey(track) === key;
+  if (tracks.some((track) => track.index === selected && isWanted(track))) {
+    return null;
+  }
+  const found = tracks.find(isWanted);
+  const next = found ? found.index : null;
+  return next === index
+    ? null
+    : { index: next, key, corrections: corrections + 1 };
+}
+
+/** The stored `index` or `index:key`; `null` when there is none. */
+function readChoice(
   store: KeyValueStore | null | undefined,
   itemId: number,
-): number | null {
+): { index: number; key: string | null } | null {
   if (!store) return null;
   let raw: string | null;
   try {
@@ -205,10 +297,26 @@ export function readAudioIndex(
   } catch {
     return null;
   }
-  const value = (raw ?? '').trim();
-  if (!/^\d+$/.test(value)) return null;
-  const index = Number.parseInt(value, 10);
-  return Number.isSafeInteger(index) ? index : null;
+  const match = /^(\d+)(?::([\s\S]*))?$/.exec((raw ?? '').trim());
+  if (!match) return null;
+  const index = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(index) ? { index, key: match[2] ?? null } : null;
+}
+
+/** The remembered stream index of one movie, or `null` (default/never chosen). */
+export function readAudioIndex(
+  store: KeyValueStore | null | undefined,
+  itemId: number,
+): number | null {
+  return readChoice(store, itemId)?.index ?? null;
+}
+
+/** The identity (`trackKey`) stored with the index, or `null`. */
+export function readAudioKey(
+  store: KeyValueStore | null | undefined,
+  itemId: number,
+): string | null {
+  return readChoice(store, itemId)?.key ?? null;
 }
 
 /** `null` forgets the choice: the movie starts on the file's default track. */
@@ -216,12 +324,14 @@ export function saveAudioIndex(
   store: KeyValueStore | null | undefined,
   itemId: number,
   index: number | null,
+  key: string | null = null,
 ): void {
   if (!store) return;
+  const value = key === null ? String(index) : `${index}:${key}`;
   try {
     store.setItem(
       `${AUDIO_TRACK_STORAGE_PREFIX}${itemId}`,
-      index === null ? '' : String(index),
+      index === null ? '' : value,
     );
   } catch {
     // A denied or full store only costs the next session its choice.
