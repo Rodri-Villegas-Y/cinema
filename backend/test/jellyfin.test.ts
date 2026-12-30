@@ -378,6 +378,41 @@ describe('playbackInfo audio streams (S2)', () => {
     expect(bodies[0]).not.toHaveProperty('AudioStreamIndex');
     expect(bodies[1].AudioStreamIndex).toBe(2);
   });
+
+  it('names the media source, without which Jellyfin ignores the index', async () => {
+    // Jellyfin 12: `AudioStreamIndex` only counts next to `MediaSourceId`.
+    const bodies: Record<string, unknown>[] = [];
+    const fetch: JellyfinFetch = async (url, init) => {
+      if (url.endsWith('/Users')) {
+        return new Response(JSON.stringify([{ Id: 'u1' }]), { status: 200 });
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      const index = body.MediaSourceId === 'ms1' ? body.AudioStreamIndex : 1;
+      const source = {
+        ...MULTI,
+        TranscodingUrl: `/videos/jf1/master.m3u8?AudioStreamIndex=${index}`,
+      };
+      return new Response(JSON.stringify({ MediaSources: [source] }), {
+        status: 200,
+      });
+    };
+    const jellyfin = createJellyfin({ baseUrl: BASE, apiKey: KEY, fetch });
+
+    const chosen = await jellyfin.playbackInfo('jf1', {}, 2);
+    expect(chosen.transcodingUrl).toContain('AudioStreamIndex=2');
+    expect(bodies.at(-1)).toMatchObject({
+      AudioStreamIndex: 2,
+      MediaSourceId: 'ms1',
+    });
+
+    // No choice, or an index the file does not have: one plain request each.
+    bodies.length = 0;
+    await jellyfin.playbackInfo('jf1', {});
+    await jellyfin.playbackInfo('jf1', {}, 9);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) expect(body).not.toHaveProperty('MediaSourceId');
+  });
 });
 
 describe('openStaticStream', () => {

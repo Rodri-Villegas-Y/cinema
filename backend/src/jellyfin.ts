@@ -149,6 +149,8 @@ export interface Jellyfin {
    *
    * `audioStreamIndex` is Jellyfin's own `AudioStreamIndex`: when given, the
    * negotiation puts that audio stream into the HLS session it returns (S2).
+   * Jellyfin ignores it unless the media source is named too, so a choice
+   * costs a second request once the first one has told the source id.
    */
   playbackInfo(
     itemId: string,
@@ -377,33 +379,53 @@ export function createJellyfin(options: JellyfinOptions): Jellyfin {
       deviceProfile: DeviceProfile,
       audioStreamIndex?: number,
     ): Promise<PlaybackSource> {
-      const res = await request(
-        `/Items/${encodeURIComponent(itemId)}/PlaybackInfo`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          // Always negotiate HLS: direct play would return a progressive URL
-          // the proxy and player do not use. Stream copy keeps compatible
-          // codecs untouched (remux, not transcode).
-          body: JSON.stringify({
-            UserId: await resolveUserId(),
-            DeviceProfile: deviceProfile,
-            EnableDirectPlay: false,
-            EnableDirectStream: false,
-            EnableTranscoding: true,
-            AllowVideoStreamCopy: true,
-            AllowAudioStreamCopy: true,
-            // Only when a track was chosen: an absent key keeps the request
-            // byte-identical to the one before the selector existed (S2).
-            ...(audioStreamIndex === undefined
-              ? {}
-              : { AudioStreamIndex: audioStreamIndex }),
-          }),
-        },
-      );
-      const body = asRecord(await res.json());
-      const sources = Array.isArray(body.MediaSources) ? body.MediaSources : [];
-      const source = asRecord(sources[0]);
+      const ask = async (mediaSourceId?: string): Promise<Json> => {
+        const res = await request(
+          `/Items/${encodeURIComponent(itemId)}/PlaybackInfo`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            // Always negotiate HLS: direct play would return a progressive URL
+            // the proxy and player do not use. Stream copy keeps compatible
+            // codecs untouched (remux, not transcode).
+            body: JSON.stringify({
+              UserId: await resolveUserId(),
+              DeviceProfile: deviceProfile,
+              EnableDirectPlay: false,
+              EnableDirectStream: false,
+              EnableTranscoding: true,
+              AllowVideoStreamCopy: true,
+              AllowAudioStreamCopy: true,
+              // Only when a track was chosen: an absent key keeps the request
+              // byte-identical to the one before the selector existed (S2).
+              ...(audioStreamIndex === undefined
+                ? {}
+                : { AudioStreamIndex: audioStreamIndex }),
+              ...(mediaSourceId ? { MediaSourceId: mediaSourceId } : {}),
+            }),
+          },
+        );
+        const body = asRecord(await res.json());
+        const sources = Array.isArray(body.MediaSources)
+          ? body.MediaSources
+          : [];
+        return asRecord(sources[0]);
+      };
+
+      let source = await ask();
+      const sourceId = asString(source.Id ?? source.id);
+      // Without `MediaSourceId` Jellyfin 12 answers the default track, whatever
+      // index was asked: ask again, now that the source is known.
+      if (
+        sourceId &&
+        audioStreamIndex !== undefined &&
+        streamsOf(source, 'audio').some(
+          (stream, position) =>
+            streamIndex(stream, position) === audioStreamIndex,
+        )
+      ) {
+        source = await ask(sourceId);
+      }
       // The delivery decision (direct file vs HLS) needs the container and the
       // default streams, so they come back with the URLs (T9d).
       const video = firstStream(source, 'video');

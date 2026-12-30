@@ -967,6 +967,21 @@ describe('POST /api/playback/:itemId/start audio tracks (S2)', () => {
     expect(streamUrl).toContain('AudioStreamIndex=2');
   });
 
+  it('replaces a different index Jellyfin put in the URL', async () => {
+    upstream.playback = {
+      ...MULTI_AUDIO_SOURCE,
+      TranscodingUrl: `${HLS_URL}&AudioStreamIndex=1&Tag=x`,
+    };
+
+    const { streamUrl, raw } = await startStream({ audioStreamIndex: 2 });
+
+    expect(JSON.parse(raw).selectedAudioIndex).toBe(2);
+    expect(streamUrl.match(/AudioStreamIndex=\d+/g)).toEqual([
+      'AudioStreamIndex=2',
+    ]);
+    expect(streamUrl).toContain('Tag=x');
+  });
+
   it('negotiates exactly as before without an audioStreamIndex', async () => {
     upstream.playback = MULTI_AUDIO_SOURCE;
 

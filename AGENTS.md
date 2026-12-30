@@ -64,7 +64,8 @@ Run the full suites of every package you touch before finishing.
 
 - **Jellyfin 12** accepts only `Authorization: MediaBrowser Token="…"`; find
   items by `ProviderIds.Tmdb`, never by title (Jellyfin's name differs from
-  TMDB's localized title).
+  TMDB's localized title). `PlaybackInfo` ignores `AudioStreamIndex` unless
+  `MediaSourceId` is sent with it (it silently answers the default track).
 - **qBittorrent** queues torrents beyond its active limit and a queued magnet
   never fetches metadata: force-start while waiting for the file list.
 - **@fastify/websocket** (11.x) calls the `/ws` handler with

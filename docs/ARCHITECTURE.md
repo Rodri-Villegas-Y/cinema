@@ -511,8 +511,10 @@ The orchestrator and the **only** component the client talks to.
     to `PlaybackInfo` as Jellyfin's `AudioStreamIndex`, so the HLS session
     plays that track. A non-default choice **forces HLS** — a progressive
     `<video src>` of a multi-audio MP4 always plays the file's default track —
-    and the requested index is also appended to the proxied URL when Jellyfin
-    leaves it out. Without the field the negotiation is byte-identical to
+    and the proxied URL always names the requested index, replacing any other
+    one Jellyfin put there. Jellyfin ignores `AudioStreamIndex` unless
+    `MediaSourceId` is sent too, so a choice asks `PlaybackInfo` twice: once to
+    learn the source, once with both. Without the field the negotiation is byte-identical to
     before, including the direct-play decision;
   - **direct play first** (T9d): an MP4/M4V/MOV whose video (H.264 8-bit,
     or HEVC when the browser claims it) and audio (AAC/MP3, or AC3/E-AC3
