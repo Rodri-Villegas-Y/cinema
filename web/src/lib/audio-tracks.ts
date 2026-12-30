@@ -238,11 +238,37 @@ export function resolveAudioIndex(
   return defaultAudioIndex(tracks);
 }
 
-/** The remembered stream index of one movie, or `null` (default/never chosen). */
-export function readAudioIndex(
+/**
+ * What a track is, apart from its number. Jellyfin numbers sidecar subtitles
+ * before the file's own streams, so a new subtitle shifts every audio index.
+ */
+export function trackKey(track: AudioTrack): string {
+  return [track.language ?? '', track.codec, track.channels, track.label].join(
+    '|',
+  );
+}
+
+/**
+ * Where the remembered track is in this file: its own index, the index it
+ * moved to, or `null` (play the default) when the file no longer has it.
+ * A choice without a key can only be trusted by its index.
+ */
+export function rememberedAudioIndex(
+  tracks: readonly AudioTrack[],
+  index: number,
+  key: string | null,
+): number | null {
+  if (key === null) return index;
+  const there = tracks.find((track) => track.index === index);
+  if (there && trackKey(there) === key) return index;
+  return tracks.find((track) => trackKey(track) === key)?.index ?? null;
+}
+
+/** The stored `index` or `index:key`; `null` when there is none. */
+function readChoice(
   store: KeyValueStore | null | undefined,
   itemId: number,
-): number | null {
+): { index: number; key: string | null } | null {
   if (!store) return null;
   let raw: string | null;
   try {
@@ -250,10 +276,26 @@ export function readAudioIndex(
   } catch {
     return null;
   }
-  const value = (raw ?? '').trim();
-  if (!/^\d+$/.test(value)) return null;
-  const index = Number.parseInt(value, 10);
-  return Number.isSafeInteger(index) ? index : null;
+  const match = /^(\d+)(?::([\s\S]*))?$/.exec((raw ?? '').trim());
+  if (!match) return null;
+  const index = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(index) ? { index, key: match[2] ?? null } : null;
+}
+
+/** The remembered stream index of one movie, or `null` (default/never chosen). */
+export function readAudioIndex(
+  store: KeyValueStore | null | undefined,
+  itemId: number,
+): number | null {
+  return readChoice(store, itemId)?.index ?? null;
+}
+
+/** The identity (`trackKey`) stored with the index, or `null`. */
+export function readAudioKey(
+  store: KeyValueStore | null | undefined,
+  itemId: number,
+): string | null {
+  return readChoice(store, itemId)?.key ?? null;
 }
 
 /** `null` forgets the choice: the movie starts on the file's default track. */
@@ -261,12 +303,14 @@ export function saveAudioIndex(
   store: KeyValueStore | null | undefined,
   itemId: number,
   index: number | null,
+  key: string | null = null,
 ): void {
   if (!store) return;
+  const value = key === null ? String(index) : `${index}:${key}`;
   try {
     store.setItem(
       `${AUDIO_TRACK_STORAGE_PREFIX}${itemId}`,
-      index === null ? '' : String(index),
+      index === null ? '' : value,
     );
   } catch {
     // A denied or full store only costs the next session its choice.

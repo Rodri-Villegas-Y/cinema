@@ -6,8 +6,11 @@ import {
   defaultAudioIndex,
   languageName,
   readAudioIndex,
+  readAudioKey,
+  rememberedAudioIndex,
   resolveAudioIndex,
   saveAudioIndex,
+  trackKey,
   type AudioTrack,
 } from '../src/lib/audio-tracks';
 import { AUDIO_STORAGE_KEY, type KeyValueStore } from '../src/lib/volume';
@@ -217,5 +220,48 @@ describe('the remembered track per movie', () => {
     expect(() => saveAudioIndex(throwing, 7, 2)).not.toThrow();
     expect(readAudioIndex(null, 7)).toBeNull();
     expect(() => saveAudioIndex(undefined, 7, 2)).not.toThrow();
+  });
+});
+
+describe('the remembered track after the indexes moved', () => {
+  // Jellyfin numbers a sidecar subtitle first: adding one shifts every track.
+  const shifted = [
+    { ...ENGLISH, index: 2 },
+    { ...SPANISH, index: 3 },
+  ];
+
+  it('stores the identity next to the index', () => {
+    const store = memoryStore();
+    saveAudioIndex(store, 7, SPANISH.index, trackKey(SPANISH));
+
+    expect(readAudioIndex(store, 7)).toBe(2);
+    expect(readAudioKey(store, 7)).toBe(trackKey(SPANISH));
+
+    saveAudioIndex(store, 7, null);
+    expect(readAudioIndex(store, 7)).toBeNull();
+    expect(readAudioKey(store, 7)).toBeNull();
+  });
+
+  it('follows the track to its new index', () => {
+    expect(rememberedAudioIndex(shifted, 2, trackKey(SPANISH))).toBe(3);
+  });
+
+  it('keeps the index while the track there is the remembered one', () => {
+    expect(
+      rememberedAudioIndex([ENGLISH, SPANISH], 2, trackKey(SPANISH)),
+    ).toBe(2);
+  });
+
+  it('answers null (the default) when the file no longer has the track', () => {
+    expect(rememberedAudioIndex([ENGLISH], 1, trackKey(SPANISH))).toBeNull();
+  });
+
+  it('trusts the index of a choice stored without identity', () => {
+    const store = memoryStore();
+    store.setItem(`${AUDIO_TRACK_STORAGE_PREFIX}7`, '2');
+
+    expect(readAudioIndex(store, 7)).toBe(2);
+    expect(readAudioKey(store, 7)).toBeNull();
+    expect(rememberedAudioIndex(shifted, 2, null)).toBe(2);
   });
 });

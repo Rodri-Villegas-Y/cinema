@@ -310,7 +310,8 @@ Screens:
   swapping the source and resuming at the same position with the same
   play/pause state and volume; the picture and the subtitles keep their own
   timeline, so cue timing and the seek bar are unaffected. The choice is
-  remembered per movie (one `localStorage` key each, guarded) and a
+  remembered per movie (one `localStorage` key each, guarded) with the track's
+  identity, because a new sidecar subtitle shifts Jellyfin's indexes, and a
   remembered index the file no longer has falls back to the default. A
   single-track file hides the control. *Back* reads the library item once to
   resolve its TMDB id and returns to `/movie/{tmdbId}` (there is no Library

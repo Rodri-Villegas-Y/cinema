@@ -25,8 +25,11 @@ import { AudioMenu } from '../components/AudioMenu';
 import {
   audioTrackStore,
   readAudioIndex,
+  readAudioKey,
+  rememberedAudioIndex,
   resolveAudioIndex,
   saveAudioIndex,
+  trackKey,
 } from '../lib/audio-tracks';
 import {
   CONTROLS_HIDE_AFTER_MS,
@@ -530,6 +533,19 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // right after a switch too. A remembered index the file no longer has
         // resolves to the default here (S2).
         const tracks = stream.audioTracks ?? [];
+        // A new or removed subtitle file shifts Jellyfin's indexes, so the
+        // remembered number may be another track now: follow the track itself
+        // (once: the new choice is saved, or forgotten, before asking again).
+        if (requestedAudioIndex !== null && selectedAudioRef.current === null) {
+          const key = readAudioKey(audioTrackStore(), itemId);
+          const index = rememberedAudioIndex(tracks, requestedAudioIndex, key);
+          if (index !== requestedAudioIndex) {
+            resumeRef.current = resume;
+            saveAudioIndex(audioTrackStore(), itemId, index, key);
+            chooseAudio(index);
+            return;
+          }
+        }
         const playing = resolveAudioIndex(tracks, stream.selectedAudioIndex);
         setAudioTracks(tracks);
         setSelectedAudioIndex(playing);
@@ -539,7 +555,13 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // the default negotiation is not a choice, so a later release of the
         // film is never pinned to an index nobody chose.
         if (requestedAudioIndex !== null) {
-          saveAudioIndex(audioTrackStore(), itemId, playing);
+          const track = tracks.find((entry) => entry.index === playing);
+          saveAudioIndex(
+            audioTrackStore(),
+            itemId,
+            playing,
+            track ? trackKey(track) : null,
+          );
         }
 
         mode = choosePlayerMode({

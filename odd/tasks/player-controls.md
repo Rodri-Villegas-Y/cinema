@@ -21,7 +21,8 @@ plays the chosen track. Branch: `feat/player-controls`.
 ## Tasks
 
 - [x] T1 (S3) Backend: negotiate the chosen audio track — inline, 6957f9c
-- [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker
+- [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker, 90f85e6
+- [x] T3 (S3) Web: remember the track by identity, not only by index — inline
 
 ### T2 design
 
@@ -76,3 +77,9 @@ plays the chosen track. Branch: `feat/player-controls`.
 - **L4 (T2 check).** Fixture `web/test/player-controls.browser.html` looked at in a
   browser: 1176×660 window (both panels, arrows, sync row) and 390×640 phone (both
   sheets). Not tried on the TV.
+- **L5 (live check of T1).** Deployed; streamed audio packets compared with the file's
+  by hash: asking for 10 plays "Japanese (Stereo)", 11 "Isolated Japanese Score" (137
+  of 137 packets each, no match in the other tracks).
+- **L6 (live finding, T3).** Jellyfin numbers a sidecar subtitle first (index 0), so its
+  audio indexes move when a subtitle file is added or removed, and a remembered index
+  could then start the neighbouring track.
