@@ -3,7 +3,7 @@
  *
  * Inline so no icon dependency ships to the TV, `currentColor` so hover/focus
  * styling stays in CSS, and a single `player__icon` class so the size is one
- * legible rule (≥ 2.6rem at the reference 1536×749 viewport).
+ * legible rule (1.5rem in the control row at the reference 1536×749 viewport).
  */
 
 interface IconProps {
@@ -201,6 +201,69 @@ export function SubtitlesIcon({ className }: IconProps) {
         stroke="currentColor"
         strokeWidth="1.8"
         strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** Closes a player panel. */
+export function CloseIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={iconClass(className)}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M6 6l12 12M18 6 6 18"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Marks the selected choice of a player panel. */
+export function CheckIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={iconClass(className)}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M4.5 12.5l5 5 10-11"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+/** Points back; `player__icon--forward` mirrors it. */
+export function ChevronIcon({ className }: IconProps) {
+  return (
+    <svg
+      className={iconClass(className)}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M15 5 8 12l7 7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
     </svg>
   );

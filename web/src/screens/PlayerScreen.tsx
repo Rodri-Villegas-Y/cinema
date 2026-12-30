@@ -1150,6 +1150,13 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const fractions = barFractions(shownTime, buffered, duration);
   const shownVolume = audio.muted ? 0 : audio.volume;
   const canPlay = status.state === 'ready';
+  // How tall the Audio/Subtitles panel may be: the stage is `overflow: hidden`
+  // and the panel sits on top of the control bar.
+  const controlsStyle = (
+    stageSize.height > 0
+      ? { '--player-panel-max': `${stageSize.height - controlsHeight}px` }
+      : undefined
+  ) as CSSProperties | undefined;
 
   // Where the picture really is inside the stage, and so where the cue box
   // goes: on the picture for a letterboxed film, never in the bar under it.
@@ -1289,6 +1296,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
           <div
             ref={controlsRef}
             className="player__controls"
+            style={controlsStyle}
             onPointerEnter={() => setPointerOverControls(true)}
             onPointerLeave={() => setPointerOverControls(false)}
           >
@@ -1402,7 +1410,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
                 </div>
               </div>
 
-              {/* Subtitles: the CC button and its menu (T10). */}
+              {/* Subtitles: the CC button and its panel (T10). */}
               <SubtitleMenu
                 tracks={subtitles}
                 selectedTrackId={subtitleTrackId}

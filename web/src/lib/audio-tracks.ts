@@ -142,26 +142,71 @@ export function channelLabel(channels: number): string {
   return `${channels} ch`;
 }
 
-/**
- * The name of the track in the menu: the backend's label, else the language,
- * else its stream index (a file whose metadata is empty).
- */
-export function audioTrackLabel(track: AudioTrack): string {
-  const label = track.label.trim();
-  if (label) return label;
-  return languageName(track.language) ?? `Track ${track.index}`;
+/** A label part that only names the codec. */
+const CODEC_PART =
+  /^(aac|e?-?ac-?3|dolby( digital(\+| plus)?| truehd| atmos)?|dts(-?hd)?( ma| hra)?|truehd|atmos|flac|alac|opus|vorbis|mp[23]|l?pcm)$/i;
+/** A label part that only names the channel layout. */
+const LAYOUT_PART = /^(mono|stereo|[1-7]\.[01]|\d+ ?ch)$/i;
+/** Jellyfin localizes its flags with the server's language. */
+const DEFAULT_PART = /^(default|por defecto|predeterminado|external|externo)$/i;
+const LAYOUT_WORD = /(^|\s)(mono|stereo|[1-7]\.[01])(\s|$)/i;
+
+function isTechnicalPart(part: string): boolean {
+  return (
+    CODEC_PART.test(part) || LAYOUT_PART.test(part) || DEFAULT_PART.test(part)
+  );
 }
 
-/** Second line of a menu row: `English · AC3 5.1` (only what is known). */
-export function audioTrackDetail(track: AudioTrack): string {
-  return [
-    languageName(track.language),
-    [track.codec.toUpperCase(), channelLabel(track.channels)]
-      .filter((part) => part !== '')
-      .join(' '),
+/**
+ * The two lines of an audio card. Jellyfin's label is
+ * `Name (note) - Codec - Layout - Default`: the trailing technical parts are
+ * dropped, the parenthesis moves to the detail, and the detail repeats nothing
+ * the title already says.
+ */
+export function audioCardText(track: AudioTrack): {
+  title: string;
+  detail: string;
+} {
+  const parts = track.label
+    .split(' - ')
+    .map((part) => part.trim())
+    .filter((part) => part !== '');
+  while (parts.length > 0 && isTechnicalPart(parts[parts.length - 1])) {
+    parts.pop();
+  }
+
+  const notes: string[] = [];
+  const name = parts
+    .join(' - ')
+    .replace(/\(([^()]*)\)/g, (_match, note: string) => {
+      const text = note.trim();
+      if (text !== '' && !isTechnicalPart(text)) notes.push(text);
+      return ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const language = languageName(track.language);
+  const title = name || language || `Track ${track.index}`;
+  const said = title.toLowerCase();
+  const codec = track.codec.toUpperCase();
+  const format = [
+    said.includes(codec.toLowerCase()) ? '' : codec,
+    LAYOUT_WORD.test(title) ? '' : channelLabel(track.channels),
   ]
-    .filter((part): part is string => part !== null && part !== '')
-    .join(' · ');
+    .filter((part) => part !== '')
+    .join(' ');
+
+  return {
+    title,
+    detail: [
+      language && !said.includes(language.toLowerCase()) ? language : '',
+      ...notes,
+      format,
+    ]
+      .filter((part) => part !== '')
+      .join(' · '),
+  };
 }
 
 /**

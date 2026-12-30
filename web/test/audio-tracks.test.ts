@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AUDIO_TRACK_STORAGE_PREFIX,
-  audioTrackDetail,
-  audioTrackLabel,
+  audioCardText,
   channelLabel,
   defaultAudioIndex,
   languageName,
@@ -82,35 +81,50 @@ describe('channelLabel', () => {
   });
 });
 
-describe('audioTrackLabel', () => {
-  it('uses the backend label', () => {
-    expect(audioTrackLabel(ENGLISH)).toBe('English AAC - Stereo');
+describe('audioCardText', () => {
+  const card = (label: string, language: string | null) =>
+    audioCardText({ ...ENGLISH, label, language, isDefault: false });
+
+  it.each([
+    ['English 5.1 (US unrated) - AAC - Por defecto', 'eng', 'English 5.1', 'US unrated · AAC'],
+    ['English Stereo (UK unrated) - AAC', 'eng', 'English Stereo', 'UK unrated · AAC'],
+    ['English (with Japanese score) - AAC - Stereo', 'eng', 'English', 'with Japanese score · AAC Stereo'],
+    ['Japanese (Stereo) - AAC', 'jpn', 'Japanese', 'AAC Stereo'],
+    ['Isolated Japanese Score - AAC - Stereo', 'jpn', 'Isolated Japanese Score', 'AAC Stereo'],
+  ])('splits "%s"', (label, language, title, detail) => {
+    expect(card(label, language)).toEqual({ title, detail });
   });
 
-  it('falls back to the language name, then to the index', () => {
-    expect(audioTrackLabel(SPANISH)).toBe('Spanish');
-    expect(
-      audioTrackLabel({ ...SPANISH, language: null, index: 4 }),
-    ).toBe('Track 4');
-  });
-});
-
-describe('audioTrackDetail', () => {
-  it('composes language, codec and channels', () => {
-    expect(audioTrackDetail(ENGLISH)).toBe('English · AAC Stereo');
-    expect(audioTrackDetail(SPANISH)).toBe('Spanish · AC3 5.1');
+  it('adds the language when the title does not name it', () => {
+    expect(card('Director commentary - AAC - Stereo', 'eng')).toEqual({
+      title: 'Director commentary',
+      detail: 'English · AAC Stereo',
+    });
   });
 
-  it('drops the parts the file does not declare', () => {
+  it('titles an unlabelled track with its language', () => {
+    expect(audioCardText(SPANISH)).toEqual({ title: 'Spanish', detail: 'AC3 5.1' });
+  });
+
+  it('manages without a language', () => {
+    expect(card('Commentary - AAC - Stereo', null)).toEqual({
+      title: 'Commentary',
+      detail: 'AAC Stereo',
+    });
+    expect(audioCardText({ ...SPANISH, language: null, index: 4 })).toEqual({
+      title: 'Track 4',
+      detail: 'AC3 5.1',
+    });
+  });
+
+  it('drops the codec, layout and default parts of an AC3 5.1 label', () => {
     expect(
-      audioTrackDetail({ ...ENGLISH, language: null, channels: 6 }),
-    ).toBe('AAC 5.1');
-    expect(audioTrackDetail({ ...ENGLISH, language: null, codec: '' })).toBe(
-      'Stereo',
-    );
-    expect(
-      audioTrackDetail({ ...ENGLISH, language: null, codec: '', channels: 0 }),
-    ).toBe('');
+      audioCardText({ ...SPANISH, label: 'Spanish - Dolby Digital - 5.1 - Default' }),
+    ).toEqual({ title: 'Spanish', detail: 'AC3 5.1' });
+  });
+
+  it('repeats nothing the title already says', () => {
+    expect(audioCardText(ENGLISH)).toEqual({ title: 'English AAC', detail: 'Stereo' });
   });
 });
 

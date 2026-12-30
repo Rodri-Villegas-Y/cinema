@@ -1,7 +1,7 @@
 /**
  * The subtitles control that lives in the player's reserved `.player__slot`.
  *
- * Pointer-first, like the rest of the player: the button opens a menu of
+ * Pointer-first, like the rest of the player: the button opens a panel of
  * tracks (plus “Off”) and, once a track is selected, a ±0.5 s timing control.
  * The TV remote has no key events, so every entry is a large click target and
  * nothing here needs focus to work.
@@ -9,7 +9,8 @@
 
 import type { SubtitleTrack } from '../lib/api';
 import { OFFSET_STEP_MS, formatOffset, trackLabel } from '../lib/subtitles';
-import { SubtitlesIcon } from './PlayerIcons';
+import { CheckIcon, SubtitlesIcon } from './PlayerIcons';
+import { PlayerPanel } from './PlayerPanel';
 
 export interface SubtitleMenuProps {
   tracks: readonly SubtitleTrack[];
@@ -17,6 +18,7 @@ export interface SubtitleMenuProps {
   open: boolean;
   /** A PUT is in flight: the offset buttons wait for the answer. */
   offsetBusy: boolean;
+  /** Opens or closes the panel (also its close button). */
   onToggle: () => void;
   /** `null` selects “Off”. */
   onSelect: (trackId: number | null) => void;
@@ -58,7 +60,7 @@ export function SubtitleMenu({
         className="player__btn player__btn--cc"
         onClick={onToggle}
         aria-label="Subtitles"
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-pressed={selected !== null}
       >
@@ -67,33 +69,48 @@ export function SubtitleMenu({
       </button>
 
       {open && (
-        <div className="player__ccmenu" role="menu" aria-label="Subtitles">
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={selected === null}
-            className={`player__ccitem${
-              selected === null ? ' player__ccitem--active' : ''
-            }`}
-            onClick={() => onSelect(null)}
+        <PlayerPanel
+          title="Subtitles"
+          icon={<SubtitlesIcon />}
+          variant="subtitles"
+          onClose={onToggle}
+        >
+          <div
+            className="player__options"
+            role="radiogroup"
+            aria-label="Subtitle track"
           >
-            Off
-          </button>
-
-          {tracks.map((track) => (
             <button
-              key={track.id}
               type="button"
-              role="menuitemradio"
-              aria-checked={track.id === selectedTrackId}
-              className={`player__ccitem${
-                track.id === selectedTrackId ? ' player__ccitem--active' : ''
+              role="radio"
+              aria-checked={selected === null}
+              className={`player__choice player__option${
+                selected === null ? ' player__choice--active' : ''
               }`}
-              onClick={() => onSelect(track.id)}
+              onClick={() => onSelect(null)}
+              title="Off"
             >
-              {trackLabel(track)}
+              <span className="player__choice-title">Off</span>
+              {selected === null && <CheckIcon className="player__check" />}
             </button>
-          ))}
+
+            {tracks.map((track) => (
+              <button
+                key={track.id}
+                type="button"
+                role="radio"
+                aria-checked={track.id === selectedTrackId}
+                className={`player__choice player__option${
+                  track.id === selectedTrackId ? ' player__choice--active' : ''
+                }`}
+                onClick={() => onSelect(track.id)}
+                title={trackLabel(track)}
+              >
+                <span className="player__choice-title">{trackLabel(track)}</span>
+                {track.id === selectedTrackId && <CheckIcon className="player__check" />}
+              </button>
+            ))}
+          </div>
 
           {selected && (
             <div className="player__ccoffset">
@@ -140,7 +157,7 @@ export function SubtitleMenu({
               )}
             </div>
           )}
-        </div>
+        </PlayerPanel>
       )}
     </div>
   );

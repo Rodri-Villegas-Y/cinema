@@ -20,8 +20,8 @@ plays the chosen track. Branch: `feat/player-controls`.
 
 ## Tasks
 
-- [x] T1 (S3) Backend: negotiate the chosen audio track — inline
-- [ ] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker
+- [x] T1 (S3) Backend: negotiate the chosen audio track — inline, 6957f9c
+- [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker
 
 ### T2 design
 
@@ -73,3 +73,6 @@ plays the chosen track. Branch: `feat/player-controls`.
   reporting the requested index as selected.
 - **L3.** The overlap was CSS: rows in a height-limited flex column shrank below
   their text.
+- **L4 (T2 check).** Fixture `web/test/player-controls.browser.html` looked at in a
+  browser: 1176×660 window (both panels, arrows, sync row) and 390×640 phone (both
+  sheets). Not tried on the TV.
