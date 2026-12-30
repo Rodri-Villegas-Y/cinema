@@ -25,7 +25,7 @@ plays the chosen track. Branch: `feat/player-controls`.
 - [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker, 90f85e6
 - [x] T3 (S3) Web: remember the track by identity, not only by index — inline, e79709b
 - [x] T4 (S4) Web: subtitles panel in one row, new sync order — inline, 7460907
-- [x] T5 (S3) Web: find the chosen track after its index is refused or moves — inline
+- [x] T5 (S3) Web: find the chosen track after its index is refused or moves — inline, eb13d56
 
 ### T2 design
 
