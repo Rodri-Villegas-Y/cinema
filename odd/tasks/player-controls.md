@@ -24,7 +24,7 @@ plays the chosen track. Branch: `feat/player-controls`.
 - [x] T1 (S3) Backend: negotiate the chosen audio track — inline, 6957f9c
 - [x] T2 (S1, S2, S4) Web: compact controls and the two panels — gentle-ai-worker, 90f85e6
 - [x] T3 (S3) Web: remember the track by identity, not only by index — inline, e79709b
-- [x] T4 (S4) Web: subtitles panel in one row, new sync order — inline
+- [x] T4 (S4) Web: subtitles panel in one row, new sync order — inline, 7460907
 
 ### T2 design
 
