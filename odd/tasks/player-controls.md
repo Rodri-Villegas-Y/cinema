@@ -102,3 +102,8 @@ plays the chosen track. Branch: `feat/player-controls`.
   while the film is open plays the default without a notice; picking a card again within
   the moment a failed switch is being undone, or a direct stream failing right after a
   switch, can restart the film.
+- **L10 (last verification, `0b06be5`).** The real cases pass and the loop is bounded.
+  Accepted, only with a server that renumbers on every request or reports another track
+  than the one asked: the stored choice can be cleared, a switch can end in an error, and
+  picking that track can stay on "Switching audio…". Phone control buttons are 34 px
+  wide (40 px tall) so the row fits 360 px.
