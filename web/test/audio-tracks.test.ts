@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   AUDIO_TRACK_STORAGE_PREFIX,
+  MAX_AUDIO_CORRECTIONS,
   audioCardText,
   channelLabel,
   defaultAudioIndex,
@@ -11,6 +12,7 @@ import {
   resolveAudioIndex,
   saveAudioIndex,
   trackKey,
+  type AudioRequest,
   type AudioTrack,
 } from '../src/lib/audio-tracks';
 import { AUDIO_STORAGE_KEY, type KeyValueStore } from '../src/lib/volume';
@@ -254,6 +256,7 @@ describe('the remembered track after the indexes moved', () => {
     expect(nextAudioRequest(shifted, 2, { index: 2, key: wanted })).toEqual({
       index: 3,
       key: wanted,
+      corrections: 1,
     });
   });
 
@@ -261,7 +264,7 @@ describe('the remembered track after the indexes moved', () => {
     // A removed sidecar: the last track was 3 and the file now ends at 2.
     expect(
       nextAudioRequest([ENGLISH, SPANISH], 1, { index: null, key: wanted }),
-    ).toEqual({ index: 2, key: wanted });
+    ).toEqual({ index: 2, key: wanted, corrections: 1 });
   });
 
   it('plays the default when the default is the wanted track', () => {
@@ -275,8 +278,25 @@ describe('the remembered track after the indexes moved', () => {
 
   it('asks for the default, once, when the file no longer has the track', () => {
     const next = nextAudioRequest([ENGLISH], 1, { index: 1, key: wanted });
-    expect(next).toEqual({ index: null, key: wanted });
+    expect(next).toEqual({ index: null, key: wanted, corrections: 1 });
     expect(nextAudioRequest([ENGLISH], 1, next!)).toBeNull();
+  });
+
+  it('never asks again for exactly what was just asked', () => {
+    expect(
+      nextAudioRequest([ENGLISH, SPANISH], 1, { index: 2, key: wanted }),
+    ).toBeNull();
+  });
+
+  it('gives up when the indexes never settle', () => {
+    let request: AudioRequest | null = { index: 2, key: wanted };
+    let asked = 0;
+    while (request && asked < 50) {
+      asked += 1;
+      const tracks = [ENGLISH, { ...SPANISH, index: asked % 2 ? 3 : 2 }];
+      request = nextAudioRequest(tracks, 1, request);
+    }
+    expect(asked).toBe(MAX_AUDIO_CORRECTIONS + 1);
   });
 
   it('trusts the index of a choice stored without identity', () => {

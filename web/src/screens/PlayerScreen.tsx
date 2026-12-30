@@ -301,8 +301,11 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
   const [audioError, setAudioError] = useState<string | null>(null);
 
   /** What the next negotiation asks for: `null` = the file's own default. */
-  const { index: requestedAudioIndex, key: requestedAudioKey } =
-    audioChoice.itemId === itemId ? audioChoice : rememberedAudio(itemId);
+  const {
+    index: requestedAudioIndex,
+    key: requestedAudioKey,
+    corrections: audioCorrections,
+  } = audioChoice.itemId === itemId ? audioChoice : rememberedAudio(itemId);
   const chooseAudio = useCallback(
     (request: AudioRequest) => setAudioChoice({ itemId, ...request }),
     [itemId],
@@ -548,6 +551,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         const next = nextAudioRequest(tracks, playing, {
           index: requestedAudioIndex,
           key: requestedAudioKey,
+          corrections: audioCorrections,
         });
         if (next) {
           resumeRef.current = resume;
@@ -564,11 +568,16 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
         // A track the user picked is remembered once the backend accepted it;
         // the default negotiation is not a choice, so a later release of the
         // film is never pinned to an index nobody chose.
-        if (requestedAudioIndex !== null || playingKey === requestedAudioKey) {
-          if (playingKey !== null) {
-            saveAudioIndex(audioTrackStore(), itemId, playing, playingKey);
-          }
-        } else if (requestedAudioKey !== null) {
+        const chosen =
+          requestedAudioKey === null
+            ? requestedAudioIndex !== null
+            : playingKey === requestedAudioKey;
+        if (chosen && playingKey !== null) {
+          saveAudioIndex(audioTrackStore(), itemId, playing, playingKey);
+        } else if (
+          requestedAudioKey !== null &&
+          !tracks.some((entry) => trackKey(entry) === requestedAudioKey)
+        ) {
           // The file no longer has the chosen track: this is the default.
           saveAudioIndex(audioTrackStore(), itemId, null);
         }
@@ -759,6 +768,7 @@ export function PlayerScreen({ itemId }: { itemId: number }) {
     paintSubtitleCues,
     requestedAudioIndex,
     requestedAudioKey,
+    audioCorrections,
     chooseAudio,
     hlsFallback,
   ]);

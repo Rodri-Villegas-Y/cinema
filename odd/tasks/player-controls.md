@@ -96,3 +96,9 @@ plays the chosen track. Branch: `feat/player-controls`.
   was forgotten; and with the film open, a card could send a stale index. T5 makes the
   track's identity decide in both cases, keeps the choice after a temporary failure and
   the position after a failed switch, and gives the phone panel 40 px targets.
+- **L9 (second verification).** T5 confirmed in a real browser with a mocked API. Fixed
+  after it: corrections are limited (a server whose indexes never settle looped), and the
+  phone row fits 360 px. Left as known, low: a card whose track vanished from the file
+  while the film is open plays the default without a notice; picking a card again within
+  the moment a failed switch is being undone, or a direct stream failing right after a
+  switch, can restart the film.

@@ -16,8 +16,8 @@ window.fetch = (input, init) =>
     ? Promise.reject(new Error('fixture: network blocked'))
     : realFetch(input, init);
 
-/** Ten silent minutes (8 kHz, 8-bit mono WAV): playable, seekable, offline. */
-function silentClip(seconds = 600, rate = 8000) {
+/** 1:41:27 of silence, like the film (3 kHz, 8-bit mono WAV): playable, seekable, offline. */
+function silentClip(seconds = 6087, rate = 3000) {
   const samples = seconds * rate;
   const bytes = new Uint8Array(44 + samples).fill(128, 44);
   const view = new DataView(bytes.buffer);

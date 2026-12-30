@@ -254,7 +254,12 @@ export interface AudioRequest {
   index: number | null;
   /** `trackKey` of the wanted track; `null` when unknown or none. */
   key: string | null;
+  /** How many times `nextAudioRequest` has already corrected this choice. */
+  corrections?: number;
 }
+
+/** Enough for indexes that moved; a server that never settles must not loop. */
+export const MAX_AUDIO_CORRECTIONS = 4;
 
 /**
  * What to ask next now that the file's real tracks are known; `null` plays the
@@ -267,15 +272,17 @@ export function nextAudioRequest(
   selected: number | null,
   request: AudioRequest,
 ): AudioRequest | null {
-  const { index, key } = request;
-  if (key === null) return null;
+  const { index, key, corrections = 0 } = request;
+  if (key === null || corrections >= MAX_AUDIO_CORRECTIONS) return null;
   const isWanted = (track: AudioTrack) => trackKey(track) === key;
   if (tracks.some((track) => track.index === selected && isWanted(track))) {
     return null;
   }
   const found = tracks.find(isWanted);
-  if (found) return { index: found.index, key };
-  return index === null ? null : { index: null, key };
+  const next = found ? found.index : null;
+  return next === index
+    ? null
+    : { index: next, key, corrections: corrections + 1 };
 }
 
 /** The stored `index` or `index:key`; `null` when there is none. */

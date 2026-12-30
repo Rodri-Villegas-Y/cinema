@@ -2821,7 +2821,7 @@ button {
   }
 
   .player__controls {
-    padding: 0.8rem 0.6rem calc(0.4rem + env(safe-area-inset-bottom));
+    padding: 0.8rem 0.35rem calc(0.4rem + env(safe-area-inset-bottom));
   }
 
   .player__track {
@@ -2835,15 +2835,15 @@ button {
     justify-content: space-between;
   }
 
+  /* Narrower than tall: all of them and an "H:MM:SS / H:MM:SS" fit 360 px. */
   .player__btn {
-    min-width: 2.5rem;
+    min-width: 2.1rem;
     min-height: 2.5rem;
     padding: 0.1rem;
   }
 
   .player__btn--play {
-    min-width: 2.8rem;
-    min-height: 2.8rem;
+    min-width: 2.5rem;
   }
 
   .player__icon {
