@@ -4,6 +4,9 @@ Where to pick up. Written 2026-12-29. Delete an entry once it is done.
 
 ## State
 
+- Released in `v2.2`: compact player controls, audio and subtitle panels, and the audio
+  switch fix. Specs, decisions and known low issues:
+  [player-controls.md](player-controls.md). Not tried on the TV or a real phone yet.
 - Released in `v2.1` (merged into `main`): `ed4e054` (leftover
   cleanup in Settings) and `c2b553b` (switch release while downloading). Specs and
   decisions: [orphan-torrent-cleanup.md](orphan-torrent-cleanup.md),
