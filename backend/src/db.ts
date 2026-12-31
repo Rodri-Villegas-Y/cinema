@@ -269,6 +269,28 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE items ADD COLUMN previous_releases TEXT;
     `,
   },
+  {
+    version: 20,
+    name: 'movie_meta',
+    sql: `
+      -- T1 (S1/S2/S4, odd/tasks/watched-shelf.md): cached TMDB metadata for
+      -- watched movies, so the overview KPIs survive TMDB outages and do not
+      -- refetch every film. fetched_at drives the 30-day TTL.
+      CREATE TABLE movie_meta (
+        tmdb_id INTEGER PRIMARY KEY,
+        title TEXT NOT NULL,
+        year INTEGER,
+        runtime INTEGER,
+        genres TEXT NOT NULL,
+        directors TEXT NOT NULL,
+        cast_names TEXT NOT NULL,
+        country TEXT,
+        rating REAL,
+        poster_path TEXT,
+        fetched_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export type Db = Database.Database;

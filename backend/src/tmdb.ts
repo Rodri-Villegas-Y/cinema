@@ -71,6 +71,8 @@ export interface TmdbMovieDetails extends TmdbMovie {
   /** Top-billed cast only, already ordered and capped at `MAIN_CAST_LIMIT`. */
   cast: TmdbCastMember[];
   directors: TmdbDirector[];
+  /** TMDB `origin_country` codes (`KR`, `US`, ...); empty when absent. */
+  originCountry: string[];
   /** YouTube id of the main trailer; `null` when TMDB has none (S20). */
   trailerKey: string | null;
 }
@@ -185,6 +187,7 @@ interface RawCrewMember {
 interface RawMovieDetails extends RawMovie {
   original_title?: string;
   runtime?: number | null;
+  origin_country?: unknown;
   credits?: {
     cast?: RawCastMember[];
     crew?: RawCrewMember[];
@@ -323,6 +326,13 @@ function mapTrailerKey(raw: RawVideo[] | undefined): string | null {
   return (trailers.find((video) => video.official === true) ?? trailers[0])?.key ?? null;
 }
 
+function mapOriginCountry(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (code): code is string => typeof code === 'string' && code.length > 0,
+  );
+}
+
 function mapMovieDetails(raw: RawMovieDetails): TmdbMovieDetails {
   // TMDB reports an unknown runtime as 0 (or null): a zero-minute film does
   // not exist, so both mean "no runtime" and the UI hides it (S11).
@@ -336,6 +346,7 @@ function mapMovieDetails(raw: RawMovieDetails): TmdbMovieDetails {
     runtime,
     cast: mapCast(raw.credits?.cast),
     directors: mapDirectors(raw.credits?.crew),
+    originCountry: mapOriginCountry(raw.origin_country),
     trailerKey: mapTrailerKey(raw.videos?.results),
   };
 }

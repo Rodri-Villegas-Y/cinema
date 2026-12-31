@@ -12,6 +12,7 @@ import { createLibrary } from './library.js';
 import { createSubtitleJobs, parseLanguages } from './subtitle-jobs.js';
 import { createPlayback } from './playback.js';
 import { createWatched } from './watched.js';
+import { createMovieMeta, type MovieMetaStore } from './movie-meta.js';
 import { watchedRoutes } from './routes/watched.js';
 import { createLists } from './lists.js';
 import { listsRoutes } from './routes/lists.js';
@@ -83,6 +84,8 @@ export interface AppOptions {
   removal?: Removal;
   /** Per-item activity log (T17); absent → nothing is recorded (no-op). */
   events?: Events;
+  /** Persistent movie metadata cache (T1); default builds one per db. */
+  movieMeta?: MovieMetaStore;
 }
 
 export function buildApp({
@@ -106,6 +109,7 @@ export function buildApp({
   removal,
   events,
   torrentCleanup,
+  movieMeta,
 }: AppOptions): FastifyInstance {
   const app = Fastify({ logger: false });
 
@@ -193,6 +197,8 @@ export function buildApp({
     app.register(watchedRoutes, {
       prefix: '/api/library/watched',
       watched: createWatched(db),
+      meta: movieMeta ?? createMovieMeta(db),
+      tmdb,
       requireAuth: createRequireAuth(auth),
     });
   }
