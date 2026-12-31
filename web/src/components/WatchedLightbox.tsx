@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
 import type { MovieDetails, MovieDirector, WatchedFilm } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import {
@@ -14,8 +14,6 @@ interface WatchedLightboxProps {
   onClose: () => void;
   /** Client-side navigation to the movie's detail (falls back to the href). */
   onGoToMovie?: (film: WatchedFilm) => void;
-  /** The Detail screen's cast photos; the names stand in until it is ready. */
-  castRow?: ReactNode;
   /** The full movie, once loaded: original title, synopsis, director ids. */
   details?: MovieDetails | null;
   /** Opens Browse filtered by a director. */
@@ -25,7 +23,8 @@ interface WatchedLightboxProps {
 /**
  * The native `<dialog>` opened when a watched piece is clicked (T2/S3).
  * The overview's facts show at once; the original title, synopsis, director
- * links and cast photos join when the movie's details arrive (S7, S9). Escape,
+ * links join when the movie's details arrive (S9); the cast is left to the
+ * Detail screen, one click away (S10). Escape,
  * a backdrop click and the corner button dismiss it.
  */
 export function WatchedLightbox({
@@ -33,7 +32,6 @@ export function WatchedLightbox({
   onClose,
   onGoToMovie,
   onDirector,
-  castRow = null,
   details = null,
 }: WatchedLightboxProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -67,7 +65,6 @@ export function WatchedLightbox({
       ? null
       : originalTitleLine(film.title, details.originalTitle);
   const directors = details?.directors ?? [];
-  const cast = film.cast.length > 0 ? film.cast.join(', ') : '—';
 
   return (
     <dialog
@@ -149,12 +146,6 @@ export function WatchedLightbox({
                   : film.directors.join(', ') || '—'}
               </dd>
             </div>
-            {castRow === null && (
-              <div>
-                <dt>Cast</dt>
-                <dd>{cast}</dd>
-              </div>
-            )}
           </dl>
           <div className="watchlb__actions">
             <a
@@ -171,7 +162,6 @@ export function WatchedLightbox({
             </a>
           </div>
         </div>
-        {castRow !== null && <div className="watchlb__cast">{castRow}</div>}
       </div>
     </dialog>
   );

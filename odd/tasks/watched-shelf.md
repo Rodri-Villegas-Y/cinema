@@ -17,6 +17,7 @@ visto) y carátula en grande al pinchar una pieza. Diseño aprobado en
 - **S7** — «anio y mes es la fecha de release de las pelis de cuando le puse watched, cada fila ej: diciembre 2026, noviembre 2026 las primeras pelis de cada mes es por rate de nota que tiene. el cast [Image #2]  debe ser como el detalle [Image #3] . que no tengan el tag de watched en la caratula si la vista ya se q es de watched».
 - **S8** (reemplaza mes y nota de S6/S7) — «quitar esta franga [Image #1] , mejor que cada fila sea por anio y el orden es por fecha de release y no por rate como estaban, que solo se vea la caratula  [Image #2] sin ese footer al pinchar ya veo detalle, que no carge todo de una que cargue el anio actual y al hacer scroll hacia abajo va cargando seria mejor estrategia?».
 - **S9** (reemplaza casete/fotograma de S3) — «[Image #1] quitar el `watched film` texto, el rate se asi ★ xx / 10 quitar el `TMDB`, agregar Título original: xxx, el director igual debe ser linkeable quitar el btn remove from watched, y el btn close ya que esta el btn en la ezquina del modal, y falta la sinopsis tambien, quitar los bordes [Image #2] solo la imagen ej [Image #3]».
+- **S10** — «en el director tiene el tied with eso es que ambos directores estan en 10 pelis? quita esto [Image #1] y quita igual el main cast del modal de watched creoq es redundante si quiero ver el cast pincho go to movie y alli lo veo y con esto estamos haces merge a main y crea tag» ([Image #1]: el subtítulo «795 seen · 1565 h of cinema»).
 
 ## Contrato
 
@@ -100,7 +101,8 @@ responde `200`:
 | T4 | S6 | web + backend: estantes por mes y año, carrusel, choque de la clase `.watched` y verificación visual | 70b9dae |
 | T5 | S7 | web + backend: estantes por mes de estreno, orden por nota, reparto con fotos y sin pill | 8294fa4 |
 | T6 | S8 | web: filas por año, orden por estreno, sólo carátula, sin estante de madera, años al hacer scroll | 36ce1f7 |
-| T7 | S9 | web: pieza = sólo el póster; lightbox con título original, sinopsis, director con enlace y un único cierre | este commit |
+| T7 | S9 | web: pieza = sólo el póster; lightbox con título original, sinopsis, director con enlace y un único cierre | 40add2e |
+| T8 | S10 | web: sin subtítulo ni reparto en el lightbox; merge y `v2.3` | este commit |
 
 ## Log
 
@@ -122,3 +124,4 @@ responde `200`:
 - L16 (user, verbatim): «quitar esta franga [Image #1] , mejor que cada fila sea por anio y el orden es por fecha de release y no por rate como estaban, que solo se vea la caratula  [Image #2] sin ese footer al pinchar ya veo detalle, que no carge todo de una que cargue el anio actual y al hacer scroll hacia abajo va cargando seria mejor estrategia?»
 - L17 (decision): la carga progresiva es del dibujo, no de la API: la respuesta sale del caché local y los KPIs necesitan todas las pelis.
 - L18 (user, verbatim): «[Image #1] quitar el `watched film` texto, el rate se asi ★ xx / 10 quitar el `TMDB`, agregar Título original: xxx, el director igual debe ser linkeable quitar el btn remove from watched, y el btn close ya que esta el btn en la ezquina del modal, y falta la sinopsis tambien, quitar los bordes [Image #2] solo la imagen ej [Image #3]»
+- L19 (user, verbatim): «en el director tiene el tied with eso es que ambos directores estan en 10 pelis? quita esto [Image #1] y quita igual el main cast del modal de watched creoq es redundante si quiero ver el cast pincho go to movie y alli lo veo y con esto estamos haces merge a main y crea tag»

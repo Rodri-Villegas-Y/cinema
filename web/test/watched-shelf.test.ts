@@ -240,6 +240,8 @@ describe('watched screen root (S6)', () => {
     const classes = /<div className="(page[^"]*)"/.exec(source)?.[1].split(' ');
     expect(classes).toContain('page');
     expect(classes).not.toContain('watched');
+    // The first KPI already gives the total and the hours (S10).
+    expect(source).not.toContain('pagehead__sub');
   });
 });
 
@@ -328,8 +330,9 @@ describe('watched lightbox (S3, S4)', () => {
     expect(html).toContain('Thriller');
     expect(html).toContain('Drama');
     expect(html).toContain('Bong Joon-ho');
-    expect(html).toContain('Song Kang-ho');
-    expect(html).toContain('Choi Woo-shik');
+    // The cast lives in Detail, one click away (S10).
+    expect(html).not.toContain('Song Kang-ho');
+    expect(html).not.toContain('Cast');
     expect(html).toContain(`href="${movieHref(496243)}"`);
     expect(html).toContain('Go to movie');
     expect(html).not.toContain('Remove from watched');
@@ -381,18 +384,6 @@ describe('watched lightbox (S3, S4)', () => {
       }),
     );
     expect(html).not.toContain('Título original');
-  });
-
-  it('replaces the cast names with the photo row once it is loaded', () => {
-    const html = renderToStaticMarkup(
-      createElement(WatchedLightbox, {
-        film: sample,
-        onClose: () => {},
-        castRow: createElement('div', { className: 'cast' }, 'photos'),
-      }),
-    );
-    expect(html).toContain('<div class="cast">photos</div>');
-    expect(html).not.toContain('Choi Woo-shik');
   });
 
   it('never renders a watched/marking date anywhere', () => {

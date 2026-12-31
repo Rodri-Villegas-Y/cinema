@@ -3116,19 +3116,6 @@ button {
 
 /* Classic is the base look: film frames on a sprocketed strip. Videoclub
    turns the same DOM into cassettes in themes.css, with existing tokens. */
-.watched__head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.8rem;
-}
-
-.watched__head .pagehead__sub {
-  margin: 0;
-}
-
 .watchkpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3400,31 +3387,6 @@ button {
   grid-template-columns: 15rem minmax(0, 1fr);
   gap: 1.2rem;
   padding: 1.2rem;
-}
-
-/* The Detail cast row, across the whole dialog and a little tighter. */
-.watchlb__cast {
-  grid-column: 1 / -1;
-  min-width: 0;
-}
-
-.watchlb__cast .cast {
-  margin-top: 0;
-}
-
-.watchlb__cast .cast__heading {
-  margin-bottom: 0.4rem;
-  font-size: 1rem;
-}
-
-.watchlb__cast .cast__row {
-  grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
-  gap: 0.4rem;
-}
-
-.watchlb__cast .cast__avatar {
-  width: 4.2rem;
-  height: 4.2rem;
 }
 
 .watchlb__poster {

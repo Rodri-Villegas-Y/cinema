@@ -2,12 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type WatchedFilm } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
-import { groupByYear, watchedHours } from '../lib/watched-shelf';
+import { groupByYear } from '../lib/watched-shelf';
 import { movieDirectorHref } from '../lib/movie-details';
 import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
-import { MainCast } from '../components/MainCast';
 import { WatchedKpis } from '../components/WatchedKpis';
 import { WatchedShelf } from '../components/WatchedShelf';
 import { WatchedLightbox } from '../components/WatchedLightbox';
@@ -94,14 +93,8 @@ export function WatchedScreen() {
 
   return (
     <div className="page">
-      <header className="pagehead watched__head">
+      <header className="pagehead">
         <h1 className="pagehead__title">Watched</h1>
-        {state.status === 'ready' && (
-          <p className="pagehead__sub">
-            {state.data.total} seen · {watchedHours(state.data.minutes)} h of
-            cinema
-          </p>
-        )}
       </header>
 
       {state.status === 'loading' && <LoadingNotice />}
@@ -131,11 +124,6 @@ export function WatchedScreen() {
         <WatchedLightbox
           film={selected}
           details={details}
-          castRow={
-            details !== null && details.cast.length > 0 ? (
-              <MainCast cast={details.cast} />
-            ) : null
-          }
           onClose={closeLightbox}
           onGoToMovie={(film) => leaveTo(movieHref(film.tmdbId))}
           onDirector={(person) => leaveTo(movieDirectorHref(person))}

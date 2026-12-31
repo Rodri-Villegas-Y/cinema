@@ -195,8 +195,8 @@ file is ready.
 - KPI tiles, headings and controls follow the active theme. Clicking a poster
   opens a native dialog with the large poster (placeholder when TMDB has none),
   title, original title when it differs, year, runtime, country, rating
-  (`★ 7.3 / 10`), genres, synopsis, the director(s) linking to Browse, the same
-  cast photo row as Detail and **Go to movie**. Escape, the backdrop and the
+  (`★ 7.3 / 10`), genres, synopsis, the director(s) linking to Browse
+  and **Go to movie**. Escape, the backdrop and the
   corner button dismiss it and return focus to the poster. To unmark a movie,
   use **Watched** on its Detail page.
 - The day a movie was marked is not shown or used: it is not the day it was

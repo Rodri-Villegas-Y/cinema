@@ -4,6 +4,11 @@ Where to pick up. Written 2026-12-29. Delete an entry once it is done.
 
 ## State
 
+- Released in `v2.3`: the Watched view (`/watched`): KPIs, one poster carousel per
+  release year drawn on scroll, and a movie dialog. Specs and decisions:
+  [watched-shelf.md](watched-shelf.md). Applies migrations 20 and 21; the first
+  overview after 21 refetches every watched movie from TMDB once. Known: a movie
+  TMDB cannot resolve is asked again on every load.
 - Released in `v2.2`: compact player controls, audio and subtitle panels, and the audio
   switch fix. Specs, decisions and known low issues:
   [player-controls.md](player-controls.md). Not tried on the TV or a real phone yet.

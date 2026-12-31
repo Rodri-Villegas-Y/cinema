@@ -48,10 +48,6 @@ api.movie = async (id) => ({
   originalTitle: 'すずめの戸締まり',
   overview: 'Suzume, a 17-year-old who lives with her aunt, meets a young man looking for a door. She follows him to an abandoned resort in the mountains and finds it standing alone among the ruins. '.repeat(3),
   directors: [{ id: 74091, name: 'Makoto Shinkai' }],
-  cast: ['Saki Miyashita', 'Katsuyuki Konishi', 'Taku Yashiro', 'Rui Tanabe',
-    'Norio Wakamoto', 'Fuka Izumi', 'Sumire Uesaka'].map((name, order) => ({
-    id: order + 1, name, character: 'Maggie (voice)', profilePath: null, order,
-  })),
 });
 createRoot(document.querySelector('#stage')).render(
   <>
