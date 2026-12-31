@@ -74,6 +74,11 @@ export function TopBar({ route, userLabel, onSignOut }: TopBarProps) {
           active={route.name === 'library'}
         />
         <NavButton
+          label="Watched"
+          to="/watched"
+          active={route.name === 'watched'}
+        />
+        <NavButton
           label="Settings"
           to="/settings"
           active={route.name === 'settings'}

@@ -33,6 +33,7 @@ export type Route =
   | { name: 'browse'; filters: BrowseFilters }
   | { name: 'detail'; tmdbId: number }
   | { name: 'library'; listId?: number }
+  | { name: 'watched' }
   | { name: 'settings' }
   | { name: 'player'; itemId: number };
 
@@ -129,6 +130,7 @@ export function parseRoute(location: string, search = ''): Route {
       ? { name: 'library', listId }
       : { name: 'library' };
   }
+  if (path === '/watched') return { name: 'watched' };
   if (path === '/settings') return { name: 'settings' };
   if (path === '/browse') {
     return { name: 'browse', filters: readFilters(query) };
@@ -171,6 +173,11 @@ export function browseHref(filters: Partial<BrowseFilters>): string {
 
 export function movieHref(tmdbId: number): string {
   return `/movie/${tmdbId}`;
+}
+
+/** Watched shelf URL (T2). */
+export function watchedHref(): string {
+  return '/watched';
 }
 
 /** Player URL for a library item (the item id, not the TMDB id). */

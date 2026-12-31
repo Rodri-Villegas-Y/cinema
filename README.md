@@ -180,12 +180,28 @@ Subtitles are drawn **over the picture**, can be shifted ±0.5 s per track
 (with Reset), and never block playback: a movie is watchable as soon as the
 file is ready.
 
-**Watched**
+**Watched** (`/watched`)
 - Mark a movie as watched from its Detail page (**Mark as watched** /
   **Watched**, `aria-pressed`); its poster then shows an **eye pill** on
   Browse, Library and Detail.
 - Stored **locally**, keyed by the TMDB movie: no TMDB account or session is
   involved, and the mark survives the movie leaving the library.
+- The **Watched** view shows those movies as a shelf grouped by release
+  decade, newest first, with a capped row per decade and a
+  **+N more in this decade** control that expands the rest. Above it, four
+  KPIs: total films and hours, top genre, top director and top actor
+  (counted once per movie, not per rewatch, and ties are named explicitly).
+- One screen follows the active theme: **Videoclub** draws the pieces as
+  cassettes and **Classic** draws them as film frames, with the KPI tiles,
+  shelf headings and controls matching each theme. Clicking a piece opens a
+  native dialog with the large poster (placeholder when TMDB has none),
+  title, year, runtime, country, TMDB rating, genre chips, director,
+  top-billed cast, **Go to movie** and **Remove from watched**. Escape, the
+  backdrop and the close button dismiss it and return focus to the piece.
+- No watched-marking date is shown anywhere: the mark is not the day the
+  movie was actually seen.
+- `GET /api/library/watched/overview` serves the aggregates and film
+  metadata; the backend caches each movie's metadata for 30 days.
 
 **Operate**
 - **Activity log** per movie (collapsed by default): requested, release
@@ -329,7 +345,7 @@ backend/        Node 22 + TypeScript + Fastify + better-sqlite3
                   routes/ (HTTP API) · db.ts (migrations)
   test/           vitest
 web/            React + Vite + TypeScript SPA, served by the backend
-  src/screens/    Dashboard · Browse · Detail · Library · Player · Settings · Login
+  src/screens/    Dashboard · Browse · Detail · Library · Watched · Player · Settings · Login
   src/lib/        API client, routing, player/subtitle helpers, live refresh
                   watched/upgrade presentation rules
   test/           vitest (pure helpers)
