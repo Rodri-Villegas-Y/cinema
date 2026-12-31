@@ -88,7 +88,7 @@ responde `200`:
 | T0 | S1, S3, S5 | diseño + doc (`design/watched-view/`, este documento) | 1593f70 |
 | T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | 73e2a2a |
 | T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | 76f3fa4 + 645ade7 |
-| T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | |
+| T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | 0c6298f + cierre |
 
 ## Log
 
@@ -99,3 +99,6 @@ responde `200`:
 - L5 (user, verbatim): «implementar en una nueva rama, si bn al mockup es un alcance se debe respetar los font y design del theme vale»
 - L7 (decision): contrato congelado en `## Contrato` (endpoint, forma del JSON, conteo y caché). Backend y web se implementan en paralelo con superficies disjuntas (`backend/**` y `web/**`).
 - L6 (decision): el diseño aprobado es la estantería; `02-heatmap.html` y `03-filmoteca-kpis.html` quedan como alternativas descartadas y no se implementan. "Más visto" = cantidad de películas marcadas distintas en las que aparece la persona (director / reparto principal), no re-vences. La fecha de marcado no se muestra en la UI.
+- L8 (evidence): verificación completa del 2026-12-31 en la raíz: `npm test --workspace backend` (33 files, 850 passed, 2 skipped), `npm run typecheck --workspace backend`, `npm test --workspace web` (39 files, 583 passed), `npm run typecheck --workspace web`, `npm run build --workspace web` (102 modules, sólo warning de chunk size). Todo exit 0.
+- L9 (evidence): review nativo `lineage review-420c0295c9064b5a` sobre `1593f70..HEAD` con lentes risk/resilience/reliability: `approved`, autoridad quemada. Hallazgos sólo informativos (no bloqueantes): R1-001 y R3-001 y R4-002 (sin caché negativa: los ids que TMDB no resuelve se reintentan en cada request), R4-001 (latencia del overview frío crece con la cantidad de ids sin cachear), R4-003 (`catch` traga errores de `meta.put`), R4-004 (estado vacío engañoso cuando `total > 0` y `withMeta = 0`), R3-002 (interacción del lightbox sin test ejecutable), R4-004 sugerencia de refresco por evento live.
+- L10 (evidence): verificador independiente `gentle-ai-verify` sobre `73e2a2a`: S1/S2/S4 cumplidos; no ejecutó tests (faltan los helpers del entorno), los corrió el padre (L8). Sugirió un caso de director repetido dentro de una película en `watched-overview.test.ts`.
