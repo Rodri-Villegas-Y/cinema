@@ -1,0 +1,34 @@
+{
+  "title": "Watched — vista de películas vistas",
+  "brief": "Vista de películas marcadas como vistas: estantería agrupada por década de estreno (casete en Videoclub, fotograma de film en Classic), KPIs de género, director y actor, y carátula en grande al pinchar. Sin fechas de marcado: la fecha real de visionado no existe.",
+  "artboards": [
+    {
+      "file": "01-estanteria-casete.html",
+      "title": "Estantería VHS (Videoclub)",
+      "tradeoff": "Elegida: cintas de VHS en estantes de madera, KPIs tipo etiqueta de precio y lightbox con carátula grande; el objeto es el protagonista.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-estanteria-film.html",
+      "title": "Estantería de film (Classic)",
+      "tradeoff": "Elegida, tema Classic: los mismos datos como fotogramas de una tira de 35 mm con perforaciones; más sobria y más legible a distancia de TV.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-heatmap.html",
+      "title": "Heatmap de marcas (alternativa)",
+      "tradeoff": "Alternativa no elegida: mapa de calor de 53 semanas; el eje temporal es cuándo marcaste, no cuándo viste.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-filmoteca-kpis.html",
+      "title": "Mi filmoteca (alternativa)",
+      "tradeoff": "Alternativa no elegida: dashboard de 6 KPIs con barras de géneros y décadas; completo pero menos objeto.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

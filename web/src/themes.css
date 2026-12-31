@@ -929,3 +929,142 @@ body::before {
     padding: 0.35rem 0.7rem;
   }
 }
+
+/* --- watched shelf: Videoclub cassettes (T2, S3, S5) --------------------
+   The same DOM as the Classic film frames in styles.css. Every color is an
+   existing Videoclub token, so the shelf follows the active theme. */
+
+[data-theme='videoclub'] .watchkpi {
+  position: relative;
+  padding-left: 1.05rem;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  border: 2px solid var(--line);
+  border-radius: 6px;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='videoclub'] .watchkpi::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0.4rem;
+  width: 0.2rem;
+  height: calc(100% - 1rem);
+  background: var(--watch-tone, var(--focus));
+  border-radius: 2px;
+  transform: translateY(-50%);
+}
+
+[data-theme='videoclub'] .watchkpi--total {
+  --watch-tone: var(--focus);
+}
+
+[data-theme='videoclub'] .watchkpi--genre {
+  --watch-tone: var(--title-color);
+}
+
+[data-theme='videoclub'] .watchkpi--director {
+  --watch-tone: var(--accent-violet);
+}
+
+[data-theme='videoclub'] .watchkpi--actor {
+  --watch-tone: var(--accent-cyan);
+}
+
+[data-theme='videoclub'] .watchkpi__value {
+  color: var(--watch-tone, var(--focus));
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+[data-theme='videoclub'] .watchkpi__label {
+  font-family: var(--font-display);
+  letter-spacing: 0.1em;
+}
+
+[data-theme='videoclub'] .watchkpi__detail {
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
+  font-style: italic;
+}
+
+[data-theme='videoclub'] .wshelf__title {
+  font-size: 1.5rem;
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  word-spacing: 0.35em;
+  text-shadow: var(--title-shadow);
+}
+
+[data-theme='videoclub'] .wshelf__count {
+  font-family: var(--font-display);
+  letter-spacing: 0.08em;
+}
+
+[data-theme='videoclub'] .wshelf__rule,
+[data-theme='videoclub'] .wshelf__strip::before,
+[data-theme='videoclub'] .wshelf__strip::after {
+  display: none;
+}
+
+/* No box around the posters. */
+[data-theme='videoclub'] .wshelf__strip {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+[data-theme='videoclub'] .wshelf__list {
+  align-items: flex-end;
+  padding-bottom: 0.2rem;
+}
+
+[data-theme='videoclub'] .watchlb {
+  --text: var(--panel-text);
+  --muted: var(--panel-muted);
+  --line: var(--panel-line);
+  --bg: var(--panel);
+  --bg-soft: var(--panel);
+  --bg-hover: var(--input-bg);
+  --focus: var(--accent);
+  color: var(--panel-text);
+  background: var(--panel);
+  border: 3px solid var(--accent);
+  border-radius: 8px;
+}
+
+[data-theme='videoclub'] .watchlb__title {
+  color: var(--accent);
+  font-family: var(--font-title);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  word-spacing: 0.35em;
+}
+
+[data-theme='videoclub'] .watchlb__meta,
+[data-theme='videoclub'] .watchlb__facts dt {
+  color: var(--panel-muted);
+  font-family: var(--font-display);
+}
+
+[data-theme='videoclub'] .watchlb__poster {
+  background: var(--input-bg);
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .genrechip {
+  color: var(--panel-muted);
+  background: var(--input-bg);
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .watchlb__facts {
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .watchlb__facts dd {
+  color: var(--panel-text);
+}

@@ -3111,3 +3111,493 @@ button {
     padding-bottom: calc(0.6rem + env(safe-area-inset-bottom));
   }
 }
+
+/* --- watched shelf (T2, S1, S3, S5) ------------------------------------- */
+
+/* Classic is the base look: film frames on a sprocketed strip. Videoclub
+   turns the same DOM into cassettes in themes.css, with existing tokens. */
+.watchkpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin: 0 0 1rem;
+}
+
+.watchkpi {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-soft);
+  box-shadow: inset 0 0 22px
+    color-mix(in srgb, var(--watch-tone, var(--accent)) 18%, transparent);
+}
+
+.watchkpi--total {
+  --watch-tone: var(--accent);
+}
+
+.watchkpi--genre {
+  --watch-tone: var(--accent-cyan);
+}
+
+.watchkpi--director {
+  --watch-tone: var(--accent-violet);
+}
+
+.watchkpi--actor {
+  --watch-tone: var(--accent);
+}
+
+.watchkpi__value {
+  display: block;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+
+.watchkpi__label {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.watchkpi__detail {
+  display: block;
+  margin-top: 0.1rem;
+  color: var(--watch-tone, var(--accent));
+  font-size: 0.65rem;
+  line-height: 1.35;
+}
+
+.wshelf {
+  position: relative;
+  margin: 0 0 1.1rem;
+}
+
+.wshelf__head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0 0 0.5rem;
+}
+
+.wshelf__title {
+  margin: 0;
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-size: 1.05rem;
+  font-style: var(--title-style);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-shadow: var(--title-shadow);
+  text-transform: uppercase;
+}
+
+.wshelf__count {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wshelf__rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+
+/* The strip holds the frame and the arrows; only the list inside scrolls. */
+.wshelf__strip {
+  position: relative;
+  padding: 0.75rem 0;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.wshelf__strip::before,
+.wshelf__strip::after {
+  content: '';
+  position: absolute;
+  right: 0.4rem;
+  left: 0.4rem;
+  height: 0.45rem;
+  pointer-events: none;
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    var(--muted) 0 0.12rem,
+    transparent 0.14rem
+  );
+  background-repeat: repeat-x;
+  background-size: 1.1rem 0.45rem;
+}
+
+.wshelf__strip::before {
+  top: 0.25rem;
+}
+
+.wshelf__strip::after {
+  bottom: 0.25rem;
+}
+
+.wshelf__list {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0;
+  /* Room for the hovered piece's lift and focus ring inside the scrollport. */
+  padding: 0.5rem 0.9rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.wshelf__list::-webkit-scrollbar {
+  display: none;
+}
+
+.wshelf__arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+
+.wshelf__arrow--prev {
+  left: 0.3rem;
+}
+
+.wshelf__arrow--next {
+  right: 0.3rem;
+}
+
+.wshelf__item {
+  flex: 0 0 auto;
+}
+
+/* One piece: the poster alone (S9). */
+.watchpiece {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 7rem;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.watchpiece__cover {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: var(--bg);
+  border-radius: 3px;
+  box-shadow: 0 0.35rem 0.7rem rgba(0, 0, 0, 0.45);
+}
+
+.watchpiece__cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.watchpiece__fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  text-align: center;
+}
+
+.watchpiece__initials {
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.watchpiece:hover .watchpiece__cover,
+.watchpiece:focus-visible .watchpiece__cover {
+  box-shadow: 0 0 16px color-mix(in srgb, var(--focus) 60%, transparent);
+}
+
+.watchpiece:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+/* Lightbox: native dialog with the large poster and facts (S3, S4). */
+.watchlb {
+  width: min(56rem, 92vw);
+  max-width: none;
+  padding: 0;
+  color: var(--text);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.watchlb::backdrop {
+  background: rgba(4, 6, 14, 0.74);
+  backdrop-filter: blur(3px);
+}
+
+.watchlb__close {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.7rem;
+  z-index: 2;
+  min-width: 2.4rem;
+  min-height: 2.4rem;
+  padding: 0.3rem;
+}
+
+.watchlb__grid {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.2rem;
+  padding: 1.2rem;
+}
+
+.watchlb__poster {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+
+.watchlb__poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.watchlb__fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  align-items: center;
+  justify-content: center;
+  padding: 0.8rem;
+  text-align: center;
+}
+
+.watchlb__initials {
+  color: var(--muted);
+  font-family: var(--font-display);
+  font-size: 2.4rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.watchlb__info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  justify-content: center;
+  min-width: 0;
+}
+
+.watchlb__title {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.watchlb__meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* The Detail synopsis and director links, in the dialog's own colours. */
+.watchlb .detail__synopsis {
+  margin: 0;
+}
+
+.watchlb .detail__overview {
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.watchlb__facts .linkbtn {
+  padding: 0.1rem 0;
+  color: inherit;
+  font: inherit;
+}
+
+.watchlb__genres {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.genrechip {
+  display: inline-flex;
+  padding: 0.1rem 0.6rem;
+  color: var(--muted);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.watchlb__facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem 1rem;
+  margin: 0;
+  padding: 0.7rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.watchlb__facts div {
+  min-width: 0;
+}
+
+.watchlb__facts dt {
+  margin-bottom: 0.15rem;
+  color: var(--muted);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.watchlb__facts dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.watchlb__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.2rem;
+}
+
+.watchlb__actions .btn {
+  text-decoration: none;
+  min-height: 2.3rem;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.85rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .watchpiece {
+    transition: transform 140ms ease;
+  }
+
+  .watchpiece:hover,
+  .watchpiece:focus-visible {
+    transform: translateY(-0.3rem);
+  }
+
+  .watchlb[open] {
+    animation: watchlb-in 160ms ease-out;
+  }
+}
+
+@keyframes watchlb-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watchpiece,
+  .watchpiece__cover,
+  .watchlb {
+    transition: none;
+    animation: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .watchkpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .watchlb__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .watchlb__poster {
+    width: min(12rem, 55vw);
+  }
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  .watchkpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .wshelf__list {
+    gap: 0.5rem;
+    padding: 0.7rem 0.6rem;
+  }
+
+  .watchpiece {
+    width: 5.8rem;
+  }
+
+  .watchlb {
+    width: 100%;
+    max-height: 88dvh;
+    margin: auto auto 0;
+    border-radius: 14px 14px 0 0;
+  }
+}

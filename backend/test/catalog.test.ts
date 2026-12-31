@@ -411,6 +411,7 @@ describe('catalog routes', () => {
           order: 1,
         },
       ],
+      originCountry: [],
       directors: [
         { id: 9340, name: 'Lana Wachowski' },
         { id: 9341, name: 'Lilly Wachowski' },
@@ -436,6 +437,13 @@ describe('movie details (T3)', () => {
         ? { body }
         : { status: 404, body: { status_message: 'not found' } };
   }
+
+  it('maps origin_country into originCountry', async () => {
+    detailResponder({ ...MATRIX_DETAIL_RAW, origin_country: ['KR', 'US'] });
+    const res = await authedGet('/api/catalog/movie/603');
+    expect(res.statusCode).toBe(200);
+    expect(res.json().originCountry).toEqual(['KR', 'US']);
+  });
 
   it('appends credits and videos to the single details request', async () => {
     const res = await authedGet('/api/catalog/movie/603');
@@ -526,6 +534,7 @@ describe('movie details (T3)', () => {
       originalTitle: '',
       runtime: null,
       cast: [],
+      originCountry: [],
       directors: [],
       trailerKey: null,
     });

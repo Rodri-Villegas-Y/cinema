@@ -10,6 +10,7 @@ import { DashboardScreen } from './screens/DashboardScreen';
 import { BrowseScreen } from './screens/BrowseScreen';
 import { DetailScreen } from './screens/DetailScreen';
 import { LibraryScreen } from './screens/LibraryScreen';
+import { WatchedScreen } from './screens/WatchedScreen';
 import { PlayerScreen } from './screens/PlayerScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 
@@ -25,6 +26,8 @@ function Screen({ route }: { route: Route }) {
       return <DetailScreen tmdbId={route.tmdbId} />;
     case 'library':
       return <LibraryScreen />;
+    case 'watched':
+      return <WatchedScreen />;
     case 'settings':
       return <SettingsScreen />;
     case 'player':

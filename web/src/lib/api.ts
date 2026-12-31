@@ -339,6 +339,39 @@ export interface WatchedEntry {
   watchedAt: number;
 }
 
+/** One aggregate row of the watched overview (S1/S4): distinct movies. */
+export interface WatchedCount {
+  name: string;
+  count: number;
+}
+
+/** One watched movie with the metadata the shelf and lightbox show (S3). */
+export interface WatchedFilm {
+  tmdbId: number;
+  title: string;
+  /** `YYYY-MM-DD`; `null` when TMDB has none. */
+  releaseDate: string | null;
+  year: number | null;
+  runtime: number | null;
+  genres: string[];
+  country: string | null;
+  rating: number | null;
+  posterPath: string | null;
+  directors: string[];
+  cast: string[];
+}
+
+/** `GET /api/library/watched/overview` (T1/S1): the watched shelf payload. */
+export interface WatchedOverview {
+  total: number;
+  withMeta: number;
+  minutes: number;
+  genres: WatchedCount[];
+  directors: WatchedCount[];
+  actors: WatchedCount[];
+  films: WatchedFilm[];
+}
+
 /** A user-defined list (S1): a named segment of the library. */
 export interface UserList {
   id: number;
@@ -436,6 +469,8 @@ export const libraryReleasesPath = '/api/library/releases';
 export const listsPath = '/api/lists';
 /** S19: the local watched marks, independent of the library rows. */
 export const watchedPath = '/api/library/watched';
+/** T2: the watched shelf aggregates and film metadata. */
+export const watchedOverviewPath = `${watchedPath}/overview`;
 export const subtitlesBasePath = '/api/subtitles';
 export const settingsPath = '/api/settings';
 export const storagePath = '/api/storage';
@@ -464,6 +499,7 @@ export const API_PATHS = {
   libraryAvailability: libraryAvailabilityPath,
   libraryReleases: libraryReleasesPath,
   watched: watchedPath,
+  watchedOverview: watchedOverviewPath,
   lists: listsPath,
   subtitles: subtitlesBasePath,
 } as const;
@@ -829,6 +865,9 @@ export const api = {
   /** S19: the TMDB ids marked watched (never cached: it is a live mark). */
   watchedIds: () =>
     request<{ tmdbIds: number[] }>(watchedPath, { cache: 'no-store' }),
+  /** T2/S1: KPIs and films of the watched shelf (live aggregate). */
+  watchedOverview: () =>
+    request<WatchedOverview>(watchedOverviewPath, { cache: 'no-store' }),
   markWatched: (tmdbId: number) =>
     request<WatchedEntry>(watchedPath, {
       method: 'POST',
