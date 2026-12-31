@@ -24,6 +24,8 @@ export interface WatchedEntry {
 export interface WatchedStore {
   /** Every watched TMDB id, ascending (a stable order for the UI and tests). */
   list(): number[];
+  /** Every mark with its timestamp, by ascending TMDB id. */
+  entries(): WatchedEntry[];
   /** Mark a movie watched; a repeat keeps the original timestamp. */
   mark(tmdbId: number): WatchedEntry;
   /** Clear the mark; `false` when it was not set (still not an error). */
@@ -60,6 +62,16 @@ export function createWatched(
         .prepare('SELECT tmdb_id FROM watched ORDER BY tmdb_id ASC')
         .all() as { tmdb_id: number }[];
       return rows.map((row) => row.tmdb_id);
+    },
+
+    entries() {
+      const rows = db
+        .prepare('SELECT tmdb_id, watched_at FROM watched ORDER BY tmdb_id ASC')
+        .all() as WatchedRow[];
+      return rows.map((row) => ({
+        tmdbId: row.tmdb_id,
+        watchedAt: row.watched_at,
+      }));
     },
 
     mark(tmdbId) {

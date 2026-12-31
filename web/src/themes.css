@@ -989,6 +989,7 @@ body::before {
 }
 
 [data-theme='videoclub'] .wshelf__title {
+  font-size: 1.5rem;
   color: var(--title-color);
   font-family: var(--font-title);
   font-weight: 400;
@@ -1002,32 +1003,33 @@ body::before {
   letter-spacing: 0.08em;
 }
 
-[data-theme='videoclub'] .wshelf__list {
-  padding: 0.95rem 0.8rem 1rem;
-  background: color-mix(in srgb, var(--bg) 78%, transparent);
-  border: 2px solid var(--line);
-  border-radius: 6px;
-  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.35);
+[data-theme='videoclub'] .wshelf__rule,
+[data-theme='videoclub'] .wshelf__strip::before,
+[data-theme='videoclub'] .wshelf__strip::after {
+  display: none;
 }
 
-[data-theme='videoclub'] .wshelf__list::before,
-[data-theme='videoclub'] .wshelf__list::after {
-  display: none;
+/* Cassettes stand on the plank: no box around them. */
+[data-theme='videoclub'] .wshelf__strip {
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+[data-theme='videoclub'] .wshelf__list {
+  align-items: flex-end;
+  padding-bottom: 0.2rem;
 }
 
 [data-theme='videoclub'] .wshelf__plank {
   display: block;
   height: 0.8rem;
   margin: -0.2rem -0.3rem 0;
-  background: linear-gradient(180deg, var(--line), var(--bg-soft));
+  /* The wooden shelf of the approved mockup (design/watched-view/01). */
+  background: linear-gradient(180deg, #6b4423, #3a2314);
   border-radius: 3px;
   box-shadow: var(--shadow);
-}
-
-[data-theme='videoclub'] .wshelf__more {
-  margin-top: 0.45rem;
-  border-color: var(--focus);
-  color: var(--focus);
 }
 
 /* Cassette shell: the Classic film frame hides and the cassette appears. */
@@ -1104,6 +1106,10 @@ body::before {
 }
 
 [data-theme='videoclub'] .watchpiece__name {
+  /* One line, so every tape on the shelf has the same height. */
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--panel-text);
   font-family: var(--font-display);
   font-size: 0.78rem;

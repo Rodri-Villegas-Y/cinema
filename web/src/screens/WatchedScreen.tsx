@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type WatchedFilm } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
-import { groupByDecade, watchedHours } from '../lib/watched-shelf';
+import { groupByMonth, watchedHours } from '../lib/watched-shelf';
 import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
@@ -11,10 +11,10 @@ import { WatchedShelf } from '../components/WatchedShelf';
 import { WatchedLightbox } from '../components/WatchedLightbox';
 
 /**
- * The watched shelf (T2/S1, S3, S5): KPIs on top, movies grouped by release
- * decade, and a native lightbox with the large poster when a piece is clicked.
+ * The watched shelf (T2/S1, S3, S5): KPIs on top, one horizontal
+ * shelf per month and year, and a native lightbox with the large poster when a piece is clicked.
  * One DOM for both themes: Classic draws film frames, Videoclub cassettes.
- * No marking date is shown anywhere (S4).
+ * The month only labels the shelf: no piece or lightbox shows a date (S4).
  */
 export function WatchedScreen() {
   const live = useLiveVersion(['item.changed', 'item.subtitles', 'item.progress']);
@@ -23,9 +23,6 @@ export function WatchedScreen() {
     () => api.watchedOverview(),
     'watched:overview',
     live + version,
-  );
-  const [expanded, setExpanded] = useState<Set<number | null>>(
-    () => new Set(),
   );
   const [selected, setSelected] = useState<WatchedFilm | null>(null);
   const [removing, setRemoving] = useState(false);
@@ -43,18 +40,9 @@ export function WatchedScreen() {
   }, [selected]);
 
   const shelves = useMemo(
-    () => (state.status === 'ready' ? groupByDecade(state.data.films) : []),
+    () => (state.status === 'ready' ? groupByMonth(state.data.films) : []),
     [state],
   );
-
-  function toggleDecade(decade: number | null): void {
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(decade)) next.delete(decade);
-      else next.add(decade);
-      return next;
-    });
-  }
 
   function openFilm(film: WatchedFilm, trigger: HTMLButtonElement): void {
     triggerRef.current = trigger;
@@ -93,13 +81,13 @@ export function WatchedScreen() {
   }
 
   return (
-    <div className="page watched">
+    <div className="page">
       <header className="pagehead watched__head">
         <h1 className="pagehead__title">Watched</h1>
         {state.status === 'ready' && (
           <p className="pagehead__sub">
             {state.data.total} seen · {watchedHours(state.data.minutes)} h of
-            cinema · grouped by release decade.
+            cinema
           </p>
         )}
       </header>
@@ -121,10 +109,8 @@ export function WatchedScreen() {
           ) : (
             shelves.map((shelf) => (
               <WatchedShelf
-                key={shelf.decade ?? 'unknown'}
+                key={shelf.key}
                 shelf={shelf}
-                expanded={expanded.has(shelf.decade)}
-                onToggle={() => toggleDecade(shelf.decade)}
                 onOpenFilm={openFilm}
               />
             ))

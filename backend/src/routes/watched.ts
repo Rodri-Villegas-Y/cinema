@@ -32,6 +32,8 @@ interface OverviewCount {
 
 interface OverviewFilm {
   tmdbId: number;
+  /** Epoch ms of the mark: the shelf groups films by its month. */
+  watchedAt: number;
   title: string;
   year: number | null;
   runtime: number | null;
@@ -80,11 +82,11 @@ export const watchedRoutes: FastifyPluginAsync<WatchedRoutesOptions> = async (
    * the films themselves, backed by the persistent `movie_meta` cache.
    */
   app.get('/overview', async () => {
-    const ids = watched.list();
+    const marks = watched.entries();
     const byId = new Map<number, MovieMeta>();
     const missing: number[] = [];
 
-    for (const id of ids) {
+    for (const { tmdbId: id } of marks) {
       const cached = meta.get(id);
       if (cached) byId.set(id, cached);
       if (!cached || !meta.isFresh(cached)) missing.push(id);
@@ -118,11 +120,12 @@ export const watchedRoutes: FastifyPluginAsync<WatchedRoutesOptions> = async (
     const directorCounts = new Map<string, number>();
     const actorCounts = new Map<string, number>();
 
-    for (const id of ids) {
+    for (const { tmdbId: id, watchedAt } of marks) {
       const entry = byId.get(id);
       if (!entry) continue;
       const film: OverviewFilm = {
         tmdbId: entry.tmdbId,
+        watchedAt,
         title: entry.title,
         year: entry.year,
         runtime: entry.runtime,
@@ -149,7 +152,7 @@ export const watchedRoutes: FastifyPluginAsync<WatchedRoutesOptions> = async (
     });
 
     return {
-      total: ids.length,
+      total: marks.length,
       withMeta: films.length,
       minutes: films.reduce((sum, film) => sum + (film.runtime ?? 0), 0),
       genres: ranked(genreCounts),

@@ -13,6 +13,7 @@ visto) y carátula en grande al pinchar una pieza. Diseño aprobado en
 - **S3** — «me gusta mas la estanteria pero deberia ser para theme video club y cinema default, en cada tema usar casete y film, que al pinchar me muestren en grande la caratula igual agregrear los KPI arriba segun theme genero, director, actor».
 - **S4** — «el mas visto no se refiere a q vi una peli n veces si no del total de pelis nose sale el actor x mas veces» · «Marcada como vista quitar esto no es necesario cuando se marco no es lo real a cuando se vio realmente».
 - **S5** — «implementar en una nueva rama, si bn al mockup es un alcance se debe respetar los font y design del theme vale».
+- **S6** — «ni cerca con el prototipo, [Image #1] los anios deben ser horizontales se pusiste a inventar como loco , si son muchas pelis hacia la derecha usar carrusel, es por mes y anio como salia no veo el KPI etc».
 
 ## Contrato
 
@@ -30,7 +31,7 @@ responde `200`:
   "directors": [{ "name": "Denis Villeneuve", "count": 3 }],
   "actors":    [{ "name": "Ricardo Darín", "count": 2 }],
   "films": [{
-    "tmdbId": 496243, "title": "Parasite", "year": 2019, "runtime": 132,
+    "tmdbId": 496243, "watchedAt": 1771200000000, "title": "Parasite", "year": 2019, "runtime": 132,
     "genres": ["Thriller", "Drama", "Comedy"], "country": "KR",
     "rating": 8.5, "posterPath": "/x.jpg",
     "directors": ["Bong Joon-ho"], "cast": ["Song Kang-ho", "…"]
@@ -67,11 +68,11 @@ responde `200`:
 - Ruta `watched` → `/watched` en `web/src/lib/routes.ts`, `case 'watched'` en
   `App.tsx` y botón `Watched` en `TopBar.tsx` (después de Library).
 - `api.watchedOverview()` → `GET /api/library/watched/overview`.
-- Pantalla: cabecera, 4 KPIs (total · horas, género más visto, director más
-  visto, actor más visto) y estantería agrupada por década de estreno
-  (descendente, `Los 2020` …), con tope visible por estante y expansión al
-  pinchar "+N más en esta década".
-- Sin fecha de marcado en ninguna parte (S4): ni en la pieza, ni en el lightbox.
+- Pantalla: cabecera, 4 KPIs (total · horas, género, director y actor más
+  vistos) y una estantería horizontal por mes y año de marcado (descendente),
+  en una sola línea; si no entra, carrusel con flechas (S6).
+- `watchedAt` sólo agrupa y titula el estante: ni la pieza ni el lightbox
+  muestran fecha (S4).
 - Lightbox (`<dialog>` nativo) al pinchar una pieza: carátula grande, título,
   año/duración/país/nota, chips de género, director, reparto principal y acciones
   (Ir a la ficha, Quitar de vistas).
@@ -89,6 +90,7 @@ responde `200`:
 | T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | 73e2a2a |
 | T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | 76f3fa4 + 645ade7 |
 | T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | 0c6298f + cierre |
+| T4 | S6 | web + backend: estantes por mes y año, carrusel, choque de la clase `.watched` y verificación visual | este commit |
 
 ## Log
 
@@ -102,3 +104,6 @@ responde `200`:
 - L8 (evidence): verificación completa del 2026-12-31 en la raíz: `npm test --workspace backend` (33 files, 850 passed, 2 skipped), `npm run typecheck --workspace backend`, `npm test --workspace web` (39 files, 583 passed), `npm run typecheck --workspace web`, `npm run build --workspace web` (102 modules, sólo warning de chunk size). Todo exit 0.
 - L9 (evidence): review nativo `lineage review-420c0295c9064b5a` sobre `1593f70..HEAD` con lentes risk/resilience/reliability: `approved`, autoridad quemada. Hallazgos sólo informativos (no bloqueantes): R1-001 y R3-001 y R4-002 (sin caché negativa: los ids que TMDB no resuelve se reintentan en cada request), R4-001 (latencia del overview frío crece con la cantidad de ids sin cachear), R4-003 (`catch` traga errores de `meta.put`), R4-004 (estado vacío engañoso cuando `total > 0` y `withMeta = 0`), R3-002 (interacción del lightbox sin test ejecutable), R4-004 sugerencia de refresco por evento live.
 - L10 (evidence): verificador independiente `gentle-ai-verify` sobre `73e2a2a`: S1/S2/S4 cumplidos; no ejecutó tests (faltan los helpers del entorno), los corrió el padre (L8). Sugirió un caso de director repetido dentro de una película en `watched-overview.test.ts`.
+- L11 (user, verbatim): «ni cerca con el prototipo, [Image #1] los anios deben ser horizontales se pusiste a inventar como loco , si son muchas pelis hacia la derecha usar carrusel, es por mes y anio como salia no veo el KPI etc»
+- L12 (finding): la raíz de la pantalla usaba la clase `watched`, la misma del pill del póster; en Videoclub eso la pintaba de amarillo, la rotaba y la ponía en `inline-flex`. Los tests SSR no lo veían y nadie había abierto la pantalla. `web/test/watched.browser.html?theme=videoclub|classic` monta la pantalla real con datos de ejemplo para mirarla.
+- L13 (decision): se revierte la agrupación por década (nadie la pidió); vuelve mes y año, como el prototipo original.

@@ -3225,45 +3225,77 @@ button {
   text-transform: uppercase;
 }
 
-.wshelf__list {
+.wshelf__rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line), transparent);
+}
+
+/* The strip holds the frame and the arrows; only the list inside scrolls. */
+.wshelf__strip {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0.75rem;
-  margin: 0;
-  padding: 0.95rem 0.9rem;
-  overflow: hidden;
-  list-style: none;
+  padding: 0.75rem 0;
   background: var(--bg-soft);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
 
-.wshelf__list::before,
-.wshelf__list::after {
+.wshelf__strip::before,
+.wshelf__strip::after {
   content: '';
   position: absolute;
-  right: 0;
-  left: 0;
+  right: 0.4rem;
+  left: 0.4rem;
   height: 0.45rem;
   pointer-events: none;
   background-image: radial-gradient(
-    circle at 0.3rem 50%,
-    var(--line) 0 0.14rem,
-    transparent 0.15rem
+    circle at 50% 50%,
+    var(--muted) 0 0.12rem,
+    transparent 0.14rem
   );
   background-repeat: repeat-x;
   background-size: 1.1rem 0.45rem;
 }
 
-.wshelf__list::before {
+.wshelf__strip::before {
   top: 0.25rem;
 }
 
-.wshelf__list::after {
+.wshelf__strip::after {
   bottom: 0.25rem;
+}
+
+.wshelf__list {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  margin: 0;
+  /* Room for the hovered piece's lift and focus ring inside the scrollport. */
+  padding: 0.5rem 0.9rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.wshelf__list::-webkit-scrollbar {
+  display: none;
+}
+
+.wshelf__arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  transform: translateY(-50%);
+}
+
+.wshelf__arrow--prev {
+  left: 0.3rem;
+}
+
+.wshelf__arrow--next {
+  right: 0.3rem;
 }
 
 .wshelf__item {
@@ -3272,10 +3304,6 @@ button {
 
 .wshelf__plank {
   display: none;
-}
-
-.wshelf__more {
-  margin-top: 0.45rem;
 }
 
 /* One piece, both variants in the same DOM: Classic shows the film frame. */
@@ -3302,28 +3330,13 @@ button {
   position: absolute;
   top: -0.18rem;
   right: -0.18rem;
-  bottom: -0.18rem;
   left: -0.18rem;
   display: block;
+  /* Frames the artwork only, never the title under it. */
+  aspect-ratio: 2 / 3;
   pointer-events: none;
   border: 2px solid var(--line);
   border-radius: 4px;
-}
-
-.watchpiece__sprockets {
-  position: absolute;
-  top: 0.25rem;
-  right: 0.2rem;
-  bottom: 0.25rem;
-  left: 0.2rem;
-  opacity: 0.45;
-  background-image: radial-gradient(
-    circle,
-    var(--muted) 0 0.06rem,
-    transparent 0.07rem
-  );
-  background-size: 0.22rem 0.55rem;
-  background-repeat: repeat-y;
 }
 
 .watchpiece__cover {
@@ -3441,7 +3454,7 @@ button {
 
 .watchlb__grid {
   display: grid;
-  grid-template-columns: 13rem minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr);
   gap: 1.2rem;
   padding: 1.2rem;
 }
@@ -3579,6 +3592,7 @@ button {
 }
 
 .watchlb__actions .btn {
+  text-decoration: none;
   min-height: 2.3rem;
   padding: 0.4rem 0.9rem;
   font-size: 0.85rem;

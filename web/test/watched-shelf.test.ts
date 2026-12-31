@@ -11,7 +11,7 @@ import {
   type WatchedOverview,
 } from '../src/lib/api';
 import {
-  groupByDecade,
+  groupByMonth,
   topCount,
   watchedHours,
 } from '../src/lib/watched-shelf';
@@ -60,6 +60,7 @@ const film = (
   posterPath: '/poster.jpg',
   directors: ['Bong Joon-ho'],
   cast: ['Song Kang-ho'],
+  watchedAt: new Date(2026, 1, 10).getTime(),
   ...extra,
 });
 
@@ -156,73 +157,79 @@ describe('watched KPIs (S3, S4)', () => {
     });
   });
 
+  it('keeps a long tie short', () => {
+    const tie = ['Ana', 'Bob', 'Cid', 'Dan', 'Eva'].map((name) => ({
+      name,
+      count: 1,
+    }));
+    expect(topCount(tie).detail).toBe('1 film each · tied with Bob, Cid +2 more');
+  });
+
   it('rounds the total watch time to hours', () => {
     expect(watchedHours(6386)).toBe(106);
     expect(watchedHours(0)).toBe(0);
   });
 });
 
-describe('watched shelf by release decade (S3)', () => {
+describe('watched shelf by month and year (S6)', () => {
+  const at = (year: number, month: number, day: number) => ({
+    watchedAt: new Date(year, month - 1, day, 12).getTime(),
+  });
   const films = [
-    film(1, 'Decade One', 2027),
-    film(2, 'Decade Two', 2026),
-    film(3, 'Decade Three', 2025),
-    film(4, 'Decade Four', 2024),
-    film(5, 'Decade Five', 2023),
-    film(6, 'Decade Six', 2022),
-    film(7, 'Decade Seven', 2021),
-    film(8, 'Older', 1995),
-    film(9, 'No Year', null),
+    film(1, 'January Film', 2023, at(2026, 1, 4)),
+    film(2, 'Early February', 1966, at(2026, 2, 1)),
+    film(3, 'Last Year', 2022, at(2025, 2, 20)),
+    film(4, 'Late February', 1948, at(2026, 2, 22)),
   ];
 
-  it('groups descending by decade with unknown years last', () => {
-    const shelves = groupByDecade(films);
+  it('groups by month and year, newest first, never mixing years', () => {
+    const shelves = groupByMonth(films);
 
-    expect(shelves.map((shelf) => shelf.label)).toEqual([
-      'The 2020s',
-      'The 1990s',
-      'No release year',
+    expect(shelves.map((shelf) => [shelf.key, shelf.label])).toEqual([
+      ['2026-02', 'February 2026'],
+      ['2026-01', 'January 2026'],
+      ['2025-02', 'February 2025'],
     ]);
-    expect(shelves[0].films.map((entry) => entry.tmdbId)).toEqual([
-      1, 2, 3, 4, 5, 6, 7,
-    ]);
-    expect(shelves.at(-1)?.films[0].title).toBe('No Year');
+    expect(shelves[0].films.map((entry) => entry.tmdbId)).toEqual([4, 2]);
   });
 
-  it('caps each shelf and expands the rest from a keyboard button', () => {
-    const shelves = groupByDecade(films);
-    const collapsed = renderToStaticMarkup(
-      createElement(WatchedShelf, {
-        shelf: shelves[0],
-        expanded: false,
-        onToggle: () => {},
-      }),
+  it('renders every film of the month in one horizontal carousel', () => {
+    const many = Array.from({ length: 12 }, (_, index) =>
+      film(index + 1, `Film ${index + 1}`, 2000, at(2026, 2, index + 1)),
+    );
+    const html = renderToStaticMarkup(
+      createElement(WatchedShelf, { shelf: groupByMonth(many)[0] }),
     );
 
-    expect(collapsed).toContain('The 2020s');
-    expect(collapsed).toContain('7 films');
-    expect(collapsed).toContain('Decade One');
-    expect(collapsed).toContain('Decade Five');
-    expect(collapsed).not.toContain('Decade Six');
-    expect(collapsed).not.toContain('Decade Seven');
-    expect(collapsed).toContain('+2 more in this decade');
-    expect(collapsed).toMatch(
-      /<button[^>]*aria-expanded="false"[^>]*>\+2 more in this decade<\/button>/,
-    );
-    expect(collapsed).toContain('aria-controls=');
+    expect(html).toContain('February 2026');
+    expect(html).toContain('12 films');
+    expect(html.match(/class="watchpiece"/g)).toHaveLength(12);
+    expect(html).toContain('aria-label="Scroll February 2026 left"');
+    expect(html).toContain('aria-label="Scroll February 2026 right"');
+    expect(html).not.toContain('more in this');
+  });
 
-    const expanded = renderToStaticMarkup(
-      createElement(WatchedShelf, {
-        shelf: shelves[0],
-        expanded: true,
-        onToggle: () => {},
-      }),
+  it('keeps the track on one line that scrolls sideways', () => {
+    const styles = readFileSync(
+      new URL('../src/styles.css', import.meta.url),
+      'utf8',
     );
+    const track = /\n\.wshelf__list \{([^}]*)\}/.exec(styles)?.[1] ?? '';
+    expect(track).toMatch(/overflow-x:\s*auto/);
+    expect(track).not.toMatch(/flex-wrap/);
+  });
+});
 
-    expect(expanded).toContain('Decade Six');
-    expect(expanded).toContain('Decade Seven');
-    expect(expanded).not.toContain('+2 more in this decade');
-    expect(expanded).toMatch(/aria-expanded="true"/);
+describe('watched screen root (S6)', () => {
+  it('does not reuse the `.watched` pill class, which tilts the whole page', () => {
+    // The screen needs a real `window`, so its root class is read from source.
+    const source = readFileSync(
+      new URL('../src/screens/WatchedScreen.tsx', import.meta.url),
+      'utf8',
+    );
+    const classes = /<div className="(page[^"]*)"/.exec(source)?.[1].split(' ');
+    expect(classes).toContain('page');
+    expect(classes).not.toContain('watched');
   });
 });
 

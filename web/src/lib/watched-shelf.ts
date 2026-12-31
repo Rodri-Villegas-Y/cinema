@@ -2,7 +2,7 @@
  * Watched shelf presentation rules (T2/S1, S3, S4).
  *
  * Everything the `/watched` screen decides about its data lives here as pure
- * functions so the grouping, the capped shelf and the tie wording can be
+ * functions so the grouping, the monthly shelves and the tie wording can be
  * tested without a browser.
  */
 
@@ -11,58 +11,42 @@ import type {
   WatchedFilm,
 } from './api';
 
-/** How many pieces one decade shelf shows before the "+N more" control. */
-export const WATCHED_SHELF_CAP = 5;
-
-export interface WatchedDecadeShelf {
-  decade: number | null;
+export interface WatchedMonthShelf {
+  /** `2026-02`: stable key, sortable as text. */
+  key: string;
+  /** `February 2026`. */
   label: string;
   films: WatchedFilm[];
 }
 
-export function decadeOf(year: number | null): number | null {
-  if (year === null || !Number.isFinite(year)) return null;
-  return Math.floor(year / 10) * 10;
-}
-
-export function decadeLabel(decade: number | null): string {
-  return decade === null ? 'No release year' : `The ${decade}s`;
-}
-
-/**
- * Shelf groups in descending release decade, unknown years last; inside a
- * decade the backend order (year desc, title asc) is kept.
- */
-export function groupByDecade(
+/** One shelf per month and year of the mark, newest month and film first. */
+export function groupByMonth(
   films: readonly WatchedFilm[],
-): WatchedDecadeShelf[] {
-  const sorted = [...films].sort((a, b) => {
-    const ay = a.year ?? Number.NEGATIVE_INFINITY;
-    const by = b.year ?? Number.NEGATIVE_INFINITY;
-    if (ay !== by) return by - ay;
-    return a.title.localeCompare(b.title);
-  });
-
-  const groups = new Map<number | null, WatchedFilm[]>();
+): WatchedMonthShelf[] {
+  const sorted = [...films].sort(
+    (a, b) => b.watchedAt - a.watchedAt || a.title.localeCompare(b.title),
+  );
+  const shelves = new Map<string, WatchedMonthShelf>();
   for (const film of sorted) {
-    const decade = decadeOf(film.year);
-    const list = groups.get(decade);
-    if (list) list.push(film);
-    else groups.set(decade, [film]);
+    const date = new Date(film.watchedAt);
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const key = `${date.getFullYear()}-${month}`;
+    const shelf = shelves.get(key);
+    if (shelf) {
+      shelf.films.push(film);
+      continue;
+    }
+    const label = date.toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+    shelves.set(key, { key, label, films: [film] });
   }
-
-  return [...groups.entries()]
-    .sort(([a], [b]) => {
-      if (a === null) return 1;
-      if (b === null) return -1;
-      return b - a;
-    })
-    .map(([decade, list]) => ({
-      decade,
-      label: decadeLabel(decade),
-      films: list,
-    }));
+  return [...shelves.values()];
 }
+
+/** Tied names spelled out in a KPI before the rest becomes `+N more`. */
+const TIE_NAMES = 2;
 
 export interface WatchedTopCount {
   winner: string | null;
@@ -79,7 +63,7 @@ function sortedCounts(entries: readonly WatchedCount[]): WatchedCount[] {
 
 /**
  * The top name of a count list (S4): the winner is the first one, and every
- * other name with the same count is spelled out instead of hidden.
+ * other name with the same count is announced as a tie.
  */
 export function topCount(entries: readonly WatchedCount[]): WatchedTopCount {
   const sorted = sortedCounts(entries);
@@ -97,9 +81,12 @@ export function topCount(entries: readonly WatchedCount[]): WatchedTopCount {
     .slice(1)
     .map((entry) => entry.name);
   const unit = top.count === 1 ? 'film' : 'films';
+  const rest = tiedWith.length - TIE_NAMES;
+  const names =
+    tiedWith.slice(0, TIE_NAMES).join(', ') + (rest > 0 ? ` +${rest} more` : '');
   const detail =
     tiedWith.length > 0
-      ? `${top.count} ${unit} each · tied with ${tiedWith.join(', ')}`
+      ? `${top.count} ${unit} each · tied with ${names}`
       : `${top.count} ${unit}`;
   return {
     winner: top.name,

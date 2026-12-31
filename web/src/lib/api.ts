@@ -348,6 +348,8 @@ export interface WatchedCount {
 /** One watched movie with the metadata the shelf and lightbox show (S3). */
 export interface WatchedFilm {
   tmdbId: number;
+  /** Epoch ms of the mark; only used to group the shelf by month. */
+  watchedAt: number;
   title: string;
   year: number | null;
   runtime: number | null;

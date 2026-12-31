@@ -247,6 +247,13 @@ describe('GET /api/library/watched/overview', () => {
 
     // Marked in an arbitrary order: the payload sorts films itself.
     for (const tmdbId of [13, 11, 14, 10, 12]) await markWatched(tmdbId);
+    // The shelf groups by the month of the mark: pin known timestamps.
+    for (const tmdbId of [10, 11, 12, 13, 14]) {
+      db.prepare('UPDATE watched SET watched_at = ? WHERE tmdb_id = ?').run(
+        tmdbId * 1000,
+        tmdbId,
+      );
+    }
 
     const res = await authedGet('/api/library/watched/overview');
     expect(res.statusCode).toBe(200);
@@ -274,6 +281,7 @@ describe('GET /api/library/watched/overview', () => {
       films: [
         {
           tmdbId: 11,
+          watchedAt: 11000,
           title: 'Alpha',
           year: 2020,
           runtime: 120,
@@ -286,6 +294,7 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 10,
+          watchedAt: 10000,
           title: 'Beta',
           year: 2020,
           runtime: 100,
@@ -298,6 +307,7 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 12,
+          watchedAt: 12000,
           title: 'Gamma',
           year: 1999,
           runtime: 90,
@@ -310,6 +320,7 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 13,
+          watchedAt: 13000,
           title: 'Delta',
           year: null,
           runtime: null,
@@ -322,6 +333,7 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 14,
+          watchedAt: 14000,
           title: 'Epsilon',
           year: null,
           runtime: 50,
@@ -448,6 +460,7 @@ describe('GET /api/library/watched/overview', () => {
       films: [
         {
           tmdbId: 30,
+          watchedAt: expect.any(Number),
           title: 'Known',
           year: 2010,
           runtime: 100,

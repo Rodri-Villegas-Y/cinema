@@ -1,36 +1,84 @@
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { WatchedFilm } from '../lib/api';
-import {
-  WATCHED_SHELF_CAP,
-  type WatchedDecadeShelf,
-} from '../lib/watched-shelf';
+import { shelfArrows, shelfScrollTarget, type ShelfArrows } from '../lib/vhs';
+import type { WatchedMonthShelf } from '../lib/watched-shelf';
 import { WatchedPiece } from './WatchedPiece';
 
 interface WatchedShelfProps {
-  shelf: WatchedDecadeShelf;
-  expanded?: boolean;
-  onToggle?: () => void;
+  shelf: WatchedMonthShelf;
   onOpenFilm?: (film: WatchedFilm, trigger: HTMLButtonElement) => void;
-  cap?: number;
+}
+
+const NO_ARROWS: ShelfArrows = { canPrev: false, canNext: false };
+
+function ArrowIcon({ forward = false }: { forward?: boolean }) {
+  return (
+    <svg
+      className={`scroll-arrow__icon${forward ? ' scroll-arrow__icon--forward' : ''}`}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        d="M15 5 8 12l7 7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 /**
- * One decade of the watched shelf (T2/S3): a capped row of pieces plus a
- * keyboard button that reveals the rest of the decade. Purely props-driven:
- * the screen owns which decades are expanded and the lightbox.
+ * One month of the watched shelf (S6): a single horizontal line of pieces.
+ * When they do not fit, the line is a carousel with the app's shared arrows,
+ * which hide at the edges (and altogether when everything fits).
  */
-export function WatchedShelf({
-  shelf,
-  expanded = false,
-  onToggle,
-  onOpenFilm,
-  cap = WATCHED_SHELF_CAP,
-}: WatchedShelfProps) {
-  const key = shelf.decade === null ? 'unknown' : String(shelf.decade);
-  const headingId = `wshelf-${key}-heading`;
-  const listId = `wshelf-${key}-list`;
-  const hidden = Math.max(0, shelf.films.length - cap);
-  const visible = expanded ? shelf.films : shelf.films.slice(0, cap);
-  const countLabel = `${shelf.films.length} film${shelf.films.length === 1 ? '' : 's'}`;
+export function WatchedShelf({ shelf, onOpenFilm }: WatchedShelfProps) {
+  const trackRef = useRef<HTMLUListElement | null>(null);
+  const [arrows, setArrows] = useState<ShelfArrows>(NO_ARROWS);
+  const headingId = `wshelf-${shelf.key}`;
+  const count = shelf.films.length;
+
+  const measure = useCallback(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const next = shelfArrows(
+      track.scrollLeft,
+      track.clientWidth,
+      track.scrollWidth,
+    );
+    setArrows((prev) =>
+      prev.canPrev === next.canPrev && prev.canNext === next.canNext
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [measure, count]);
+
+  function scroll(direction: -1 | 1): void {
+    const track = trackRef.current;
+    if (!track) return;
+    const reduced = window.matchMedia(
+      '(prefers-reduced-motion: reduce)',
+    ).matches;
+    track.scrollTo({
+      left: shelfScrollTarget(
+        track.scrollLeft,
+        track.clientWidth,
+        track.scrollWidth,
+        direction,
+      ),
+      behavior: reduced ? 'auto' : 'smooth',
+    });
+  }
 
   return (
     <section className="wshelf" aria-labelledby={headingId}>
@@ -38,35 +86,45 @@ export function WatchedShelf({
         <h2 className="wshelf__title" id={headingId}>
           {shelf.label}
         </h2>
-        <span className="wshelf__count">{countLabel}</span>
+        <span className="wshelf__rule" aria-hidden="true" />
+        <span className="wshelf__count">
+          {count} film{count === 1 ? '' : 's'}
+        </span>
       </div>
-      <ul className="wshelf__list" id={listId}>
-        {visible.map((film) => (
-          <li key={film.tmdbId} className="wshelf__item">
-            <WatchedPiece
-              film={film}
-              onOpen={
-                onOpenFilm
-                  ? (trigger) => onOpenFilm(film, trigger)
-                  : undefined
-              }
-            />
-          </li>
-        ))}
-      </ul>
-      {hidden > 0 && (
+      <div className="wshelf__strip">
         <button
           type="button"
-          className="btn btn--ghost wshelf__more"
-          aria-expanded={expanded}
-          aria-controls={listId}
-          onClick={onToggle}
+          className="scroll-arrow wshelf__arrow wshelf__arrow--prev"
+          onClick={() => scroll(-1)}
+          disabled={!arrows.canPrev}
+          aria-label={`Scroll ${shelf.label} left`}
         >
-          {expanded
-            ? 'Show fewer in this decade'
-            : `+${hidden} more in this decade`}
+          <ArrowIcon />
         </button>
-      )}
+        <ul className="wshelf__list" ref={trackRef} onScroll={measure}>
+          {shelf.films.map((film) => (
+            <li key={film.tmdbId} className="wshelf__item">
+              <WatchedPiece
+                film={film}
+                onOpen={
+                  onOpenFilm
+                    ? (trigger) => onOpenFilm(film, trigger)
+                    : undefined
+                }
+              />
+            </li>
+          ))}
+        </ul>
+        <button
+          type="button"
+          className="scroll-arrow wshelf__arrow wshelf__arrow--next"
+          onClick={() => scroll(1)}
+          disabled={!arrows.canNext}
+          aria-label={`Scroll ${shelf.label} right`}
+        >
+          <ArrowIcon forward />
+        </button>
+      </div>
       <span className="wshelf__plank" aria-hidden="true" />
     </section>
   );

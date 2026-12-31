@@ -10,7 +10,7 @@ interface WatchedPieceProps {
 }
 
 /**
- * One piece of a watched decade shelf (T2/S3, S5). A single DOM carries both
+ * One piece of a watched month shelf (T2/S3, S5). A single DOM carries both
  * theme variants: Classic (the default) shows a film frame and Videoclub
  * turns the same piece into a cassette, decided by CSS with
  * `[data-theme='videoclub']`.
@@ -36,10 +36,8 @@ export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
         <span className="watchpiece__cassette-screws" />
         <span className="watchpiece__cassette-reels" />
       </span>
-      {/* Classic: film frame and sprocket edges (shown by styles.css). */}
-      <span className="watchpiece__film" aria-hidden="true">
-        <span className="watchpiece__sprockets" />
-      </span>
+      {/* Classic: film frame around the artwork (shown by styles.css). */}
+      <span className="watchpiece__film" aria-hidden="true" />
       <span className="watchpiece__cover">
         {poster ? (
           <img src={poster} alt="" loading="lazy" decoding="async" />
