@@ -929,3 +929,263 @@ body::before {
     padding: 0.35rem 0.7rem;
   }
 }
+
+/* --- watched shelf: Videoclub cassettes (T2, S3, S5) --------------------
+   The same DOM as the Classic film frames in styles.css. Every color is an
+   existing Videoclub token, so the shelf follows the active theme. */
+
+[data-theme='videoclub'] .watchkpi {
+  position: relative;
+  padding-left: 1.05rem;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  border: 2px solid var(--line);
+  border-radius: 6px;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.45);
+}
+
+[data-theme='videoclub'] .watchkpi::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 0.4rem;
+  width: 0.2rem;
+  height: calc(100% - 1rem);
+  background: var(--watch-tone, var(--focus));
+  border-radius: 2px;
+  transform: translateY(-50%);
+}
+
+[data-theme='videoclub'] .watchkpi--total {
+  --watch-tone: var(--focus);
+}
+
+[data-theme='videoclub'] .watchkpi--genre {
+  --watch-tone: var(--title-color);
+}
+
+[data-theme='videoclub'] .watchkpi--director {
+  --watch-tone: var(--accent-violet);
+}
+
+[data-theme='videoclub'] .watchkpi--actor {
+  --watch-tone: var(--accent-cyan);
+}
+
+[data-theme='videoclub'] .watchkpi__value {
+  color: var(--watch-tone, var(--focus));
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+[data-theme='videoclub'] .watchkpi__label {
+  font-family: var(--font-display);
+  letter-spacing: 0.1em;
+}
+
+[data-theme='videoclub'] .watchkpi__detail {
+  color: color-mix(in srgb, var(--text) 78%, var(--muted));
+  font-style: italic;
+}
+
+[data-theme='videoclub'] .wshelf__title {
+  color: var(--title-color);
+  font-family: var(--font-title);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  word-spacing: 0.35em;
+  text-shadow: var(--title-shadow);
+}
+
+[data-theme='videoclub'] .wshelf__count {
+  font-family: var(--font-display);
+  letter-spacing: 0.08em;
+}
+
+[data-theme='videoclub'] .wshelf__list {
+  padding: 0.95rem 0.8rem 1rem;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border: 2px solid var(--line);
+  border-radius: 6px;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='videoclub'] .wshelf__list::before,
+[data-theme='videoclub'] .wshelf__list::after {
+  display: none;
+}
+
+[data-theme='videoclub'] .wshelf__plank {
+  display: block;
+  height: 0.8rem;
+  margin: -0.2rem -0.3rem 0;
+  background: linear-gradient(180deg, var(--line), var(--bg-soft));
+  border-radius: 3px;
+  box-shadow: var(--shadow);
+}
+
+[data-theme='videoclub'] .wshelf__more {
+  margin-top: 0.45rem;
+  border-color: var(--focus);
+  color: var(--focus);
+}
+
+/* Cassette shell: the Classic film frame hides and the cassette appears. */
+[data-theme='videoclub'] .watchpiece {
+  gap: 0.3rem;
+  width: 7.2rem;
+  padding: 0.4rem 0.35rem 0.45rem;
+  background: linear-gradient(180deg, var(--bg-soft), var(--bg));
+  border: 2px solid var(--card-line);
+  border-radius: 4px;
+  box-shadow: 0 0.4rem 0.8rem rgba(0, 0, 0, 0.5);
+}
+
+[data-theme='videoclub'] .watchpiece__film {
+  display: none;
+}
+
+[data-theme='videoclub'] .watchpiece__cassette {
+  position: absolute;
+  inset: 0;
+  display: block;
+  pointer-events: none;
+  border-radius: 4px;
+}
+
+[data-theme='videoclub'] .watchpiece__cassette-flap {
+  position: absolute;
+  top: 0.16rem;
+  right: 0.4rem;
+  left: 0.4rem;
+  height: 0.22rem;
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 0.2rem;
+}
+
+[data-theme='videoclub'] .watchpiece__cassette-screws {
+  position: absolute;
+  bottom: 0.16rem;
+  left: 0.28rem;
+  width: 0.22rem;
+  height: 0.22rem;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  border-radius: 50%;
+  box-shadow: 6.3rem 0 0
+    color-mix(in srgb, var(--muted) 45%, transparent);
+}
+
+[data-theme='videoclub'] .watchpiece__cassette-reels {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 0.55rem;
+  height: 0.35rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0.15rem;
+}
+
+[data-theme='videoclub'] .watchpiece__cover {
+  padding: 0;
+  background: var(--bg);
+  border: 1px solid var(--card-line);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+[data-theme='videoclub'] .watchpiece__label {
+  gap: 0.05rem;
+  padding: 0.22rem 0.3rem;
+  background: var(--panel);
+  border: 1px solid var(--panel-line);
+  border-radius: 2px;
+  box-shadow: inset 0 -0.2rem 0.35rem rgba(0, 0, 0, 0.08);
+}
+
+[data-theme='videoclub'] .watchpiece__name {
+  color: var(--panel-text);
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+[data-theme='videoclub'] .watchpiece__year {
+  color: var(--accent);
+  font-family: var(--font-display);
+}
+
+[data-theme='videoclub'] .watchpiece__eye {
+  position: absolute;
+  top: 0.55rem;
+  right: 0.55rem;
+  z-index: 1;
+  display: inline-flex;
+}
+
+[data-theme='videoclub'] .watchpiece:hover .watchpiece__cover,
+[data-theme='videoclub'] .watchpiece:focus-visible .watchpiece__cover {
+  border-color: var(--focus);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--focus) 45%, transparent);
+}
+
+[data-theme='videoclub'] .watchlb {
+  --text: var(--panel-text);
+  --muted: var(--panel-muted);
+  --line: var(--panel-line);
+  --bg: var(--panel);
+  --bg-soft: var(--panel);
+  color: var(--panel-text);
+  background: var(--panel);
+  border: 3px solid var(--accent);
+  border-radius: 8px;
+}
+
+[data-theme='videoclub'] .watchlb__title {
+  color: var(--accent);
+  font-family: var(--font-title);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  word-spacing: 0.35em;
+}
+
+[data-theme='videoclub'] .watchlb__kicker,
+[data-theme='videoclub'] .watchlb__meta,
+[data-theme='videoclub'] .watchlb__facts dt {
+  color: var(--panel-muted);
+  font-family: var(--font-display);
+}
+
+[data-theme='videoclub'] .watchlb__poster {
+  background: var(--input-bg);
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .genrechip {
+  color: var(--panel-muted);
+  background: var(--input-bg);
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .watchlb__facts {
+  border-color: var(--panel-line);
+}
+
+[data-theme='videoclub'] .watchlb__facts dd {
+  color: var(--panel-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-theme='videoclub'] .watchpiece:hover,
+  [data-theme='videoclub'] .watchpiece:focus-visible {
+    transform: translateY(-0.35rem) rotate(-0.4deg);
+  }
+}
+
+@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
+  [data-theme='videoclub'] .watchpiece {
+    width: 6.1rem;
+  }
+}
