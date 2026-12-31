@@ -192,13 +192,13 @@ file is ready.
   older years are drawn as you scroll down. Above it, four KPIs: total films and hours, top
   genre, top director and top actor (counted once per movie, not per rewatch;
   ties are announced).
-- One screen follows the active theme: **Videoclub** draws the pieces as
-  cassettes and **Classic** draws them as film frames, with the KPI tiles,
-  shelf headings and controls matching each theme. Clicking a piece opens a
-  native dialog with the large poster (placeholder when TMDB has none),
-  title, year, runtime, country, TMDB rating, genre chips, director,
-  the same cast photo row as Detail, **Go to movie** and **Remove from watched**. Escape, the
-  backdrop and the close button dismiss it and return focus to the piece.
+- KPI tiles, headings and controls follow the active theme. Clicking a poster
+  opens a native dialog with the large poster (placeholder when TMDB has none),
+  title, original title when it differs, year, runtime, country, rating
+  (`★ 7.3 / 10`), genres, synopsis, the director(s) linking to Browse, the same
+  cast photo row as Detail and **Go to movie**. Escape, the backdrop and the
+  corner button dismiss it and return focus to the poster. To unmark a movie,
+  use **Watched** on its Detail page.
 - The day a movie was marked is not shown or used: it is not the day it was
   actually seen.
 - `GET /api/library/watched/overview` serves the aggregates and film

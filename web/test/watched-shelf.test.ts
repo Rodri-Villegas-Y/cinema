@@ -7,6 +7,7 @@ import {
   API_PATHS,
   api,
   watchedOverviewPath,
+  type MovieDetails,
   type WatchedFilm,
   type WatchedOverview,
 } from '../src/lib/api';
@@ -242,15 +243,15 @@ describe('watched screen root (S6)', () => {
   });
 });
 
-describe('watched piece theme variants (S3, S5)', () => {
-  it('renders one DOM carrying both cassette and film-frame structures', () => {
+describe('watched piece (S3, S5, S9)', () => {
+  it('is only the poster, with no cassette or film frame around it', () => {
     const html = renderToStaticMarkup(
       createElement(WatchedPiece, { film: film(496243, 'Parasite', 2019) }),
     );
 
     expect(html).toContain('class="watchpiece"');
-    expect(html).toContain('watchpiece__cassette');
-    expect(html).toContain('watchpiece__film');
+    expect(html).not.toContain('watchpiece__cassette');
+    expect(html).not.toContain('watchpiece__film');
     expect(html).toContain('watchpiece__cover');
     // Only the artwork is visible; the name stays for hover and readers (S8).
     expect(html).toContain('aria-label="Open poster for Parasite (2019)"');
@@ -270,7 +271,7 @@ describe('watched piece theme variants (S3, S5)', () => {
     expect(html).toContain('>No Art<');
   });
 
-  it('gates the cassette and film variants with the theme CSS and tokens only', () => {
+  it('draws no border and uses theme tokens only', () => {
     const styles = readFileSync(
       new URL('../src/styles.css', import.meta.url),
       'utf8',
@@ -280,14 +281,9 @@ describe('watched piece theme variants (S3, S5)', () => {
       'utf8',
     );
 
-    expect(styles).toMatch(/\.watchpiece__film\b/);
-    expect(styles).toMatch(/\.watchpiece__cassette\s*\{[^}]*display:\s*none/);
-    expect(themes).toMatch(
-      /\[data-theme='videoclub'\]\s+\.watchpiece__cassette\b/,
-    );
-    expect(themes).toMatch(
-      /\[data-theme='videoclub'\]\s+\.watchpiece__film\s*\{[^}]*display:\s*none/,
-    );
+    const cover = /\n\.watchpiece__cover \{([^}]*)\}/.exec(styles)?.[1] ?? '';
+    expect(cover).not.toMatch(/border:|padding:/);
+    expect(themes).not.toMatch(/\.watchpiece \{[^}]*(border|padding|background):/);
     expect(styles).toContain('prefers-reduced-motion: reduce');
 
     const watchedRules = styles.slice(
@@ -314,8 +310,6 @@ describe('watched lightbox (S3, S4)', () => {
       createElement(WatchedLightbox, {
         film: sample,
         onClose: () => {},
-        removing: false,
-        error: null,
       }),
     );
 
@@ -328,7 +322,9 @@ describe('watched lightbox (S3, S4)', () => {
     expect(html).toContain('2019');
     expect(html).toContain('2 h 12 min');
     expect(html).toContain('KR');
-    expect(html).toContain('TMDB 8.5');
+    expect(html).toContain('★ 8.5 / 10');
+    expect(html).not.toContain('TMDB');
+    expect(html).not.toContain('Watched film');
     expect(html).toContain('Thriller');
     expect(html).toContain('Drama');
     expect(html).toContain('Bong Joon-ho');
@@ -336,8 +332,55 @@ describe('watched lightbox (S3, S4)', () => {
     expect(html).toContain('Choi Woo-shik');
     expect(html).toContain(`href="${movieHref(496243)}"`);
     expect(html).toContain('Go to movie');
-    expect(html).toContain('Remove from watched');
+    expect(html).not.toContain('Remove from watched');
+    // The corner button is the only close control.
+    expect(html.match(/<button/g)).toHaveLength(1);
     expect(html).toContain('aria-label="Close poster"');
+  });
+
+  const details = (originalTitle: string): MovieDetails => ({
+    id: 496243,
+    title: 'Parasite',
+    year: 2019,
+    overview: 'A poor family moves in.',
+    posterPath: null,
+    backdropPath: null,
+    genres: [],
+    voteAverage: 8.5,
+    releaseDate: '2019-05-30',
+    originalLanguage: 'ko',
+    adult: false,
+    originalTitle,
+    runtime: 132,
+    cast: [],
+    directors: [{ id: 21684, name: 'Bong Joon-ho' }],
+    trailerKey: null,
+  });
+
+  it('adds original title, synopsis and a director link from the details', () => {
+    const html = renderToStaticMarkup(
+      createElement(WatchedLightbox, {
+        film: sample,
+        details: details('기생충'),
+        onClose: () => {},
+      }),
+    );
+    expect(html).toContain('Título original: 기생충');
+    expect(html).toContain('A poor family moves in.');
+    expect(html).toMatch(
+      /<button[^>]*class="linkbtn"[^>]*>Bong Joon-ho<\/button>/,
+    );
+  });
+
+  it('hides an original title that only repeats the title', () => {
+    const html = renderToStaticMarkup(
+      createElement(WatchedLightbox, {
+        film: sample,
+        details: details('Parasite'),
+        onClose: () => {},
+      }),
+    );
+    expect(html).not.toContain('Título original');
   });
 
   it('replaces the cast names with the photo row once it is loaded', () => {

@@ -8,12 +8,7 @@ interface WatchedPieceProps {
   onOpen?: (trigger: HTMLButtonElement) => void;
 }
 
-/**
- * One piece of a watched year shelf (T2/S3, S5). A single DOM carries both
- * theme variants: Classic (the default) shows a film frame and Videoclub
- * turns the same piece into a cassette, decided by CSS with
- * `[data-theme='videoclub']`.
- */
+/** One movie of a watched year shelf: just its poster, in both themes (S9). */
 export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
   const poster = posterUrl(film.posterPath);
   const initials = castInitials(film.title) || '?';
@@ -28,14 +23,6 @@ export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
       title={name}
       onClick={(event) => onOpen?.(event.currentTarget)}
     >
-      {/* Videoclub: cassette shell (shown by themes.css). */}
-      <span className="watchpiece__cassette" aria-hidden="true">
-        <span className="watchpiece__cassette-flap" />
-        <span className="watchpiece__cassette-screws" />
-        <span className="watchpiece__cassette-reels" />
-      </span>
-      {/* Classic: film frame around the artwork (shown by styles.css). */}
-      <span className="watchpiece__film" aria-hidden="true" />
       <span className="watchpiece__cover">
         {poster ? (
           <img src={poster} alt="" loading="lazy" decoding="async" />

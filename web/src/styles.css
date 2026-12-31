@@ -3302,7 +3302,7 @@ button {
   flex: 0 0 auto;
 }
 
-/* One piece, both variants in the same DOM: Classic shows the film frame. */
+/* One piece: the poster alone (S9). */
 .watchpiece {
   position: relative;
   display: flex;
@@ -3318,22 +3318,6 @@ button {
   cursor: pointer;
 }
 
-.watchpiece__cassette {
-  display: none;
-}
-
-.watchpiece__film {
-  position: absolute;
-  top: -0.18rem;
-  right: -0.18rem;
-  left: -0.18rem;
-  display: block;
-  aspect-ratio: 2 / 3;
-  pointer-events: none;
-  border: 2px solid var(--line);
-  border-radius: 4px;
-}
-
 .watchpiece__cover {
   position: relative;
   display: flex;
@@ -3341,10 +3325,8 @@ button {
   justify-content: center;
   width: 100%;
   aspect-ratio: 2 / 3;
-  padding: 0.25rem;
   overflow: hidden;
   background: var(--bg);
-  border: 1px solid var(--line);
   border-radius: 3px;
   box-shadow: 0 0.35rem 0.7rem rgba(0, 0, 0, 0.45);
 }
@@ -3354,7 +3336,6 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  border-radius: 2px;
 }
 
 .watchpiece__fallback {
@@ -3378,9 +3359,7 @@ button {
 
 .watchpiece:hover .watchpiece__cover,
 .watchpiece:focus-visible .watchpiece__cover {
-  border-color: var(--accent-cyan);
-  box-shadow: 0 0 16px
-    color-mix(in srgb, var(--accent-cyan) 45%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--focus) 60%, transparent);
 }
 
 .watchpiece:focus-visible {
@@ -3494,15 +3473,6 @@ button {
   min-width: 0;
 }
 
-.watchlb__kicker {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.6rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
 .watchlb__title {
   margin: 0;
   color: var(--text);
@@ -3517,6 +3487,22 @@ button {
   margin: 0;
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+/* The Detail synopsis and director links, in the dialog's own colours. */
+.watchlb .detail__synopsis {
+  margin: 0;
+}
+
+.watchlb .detail__overview {
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.watchlb__facts .linkbtn {
+  padding: 0.1rem 0;
+  color: inherit;
+  font: inherit;
 }
 
 .watchlb__genres {

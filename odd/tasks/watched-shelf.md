@@ -16,6 +16,7 @@ visto) y carátula en grande al pinchar una pieza. Diseño aprobado en
 - **S6** — «ni cerca con el prototipo, [Image #1] los anios deben ser horizontales se pusiste a inventar como loco , si son muchas pelis hacia la derecha usar carrusel, es por mes y anio como salia no veo el KPI etc».
 - **S7** — «anio y mes es la fecha de release de las pelis de cuando le puse watched, cada fila ej: diciembre 2026, noviembre 2026 las primeras pelis de cada mes es por rate de nota que tiene. el cast [Image #2]  debe ser como el detalle [Image #3] . que no tengan el tag de watched en la caratula si la vista ya se q es de watched».
 - **S8** (reemplaza mes y nota de S6/S7) — «quitar esta franga [Image #1] , mejor que cada fila sea por anio y el orden es por fecha de release y no por rate como estaban, que solo se vea la caratula  [Image #2] sin ese footer al pinchar ya veo detalle, que no carge todo de una que cargue el anio actual y al hacer scroll hacia abajo va cargando seria mejor estrategia?».
+- **S9** (reemplaza casete/fotograma de S3) — «[Image #1] quitar el `watched film` texto, el rate se asi ★ xx / 10 quitar el `TMDB`, agregar Título original: xxx, el director igual debe ser linkeable quitar el btn remove from watched, y el btn close ya que esta el btn en la ezquina del modal, y falta la sinopsis tambien, quitar los bordes [Image #2] solo la imagen ej [Image #3]».
 
 ## Contrato
 
@@ -98,7 +99,8 @@ responde `200`:
 | T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | 0c6298f + cierre |
 | T4 | S6 | web + backend: estantes por mes y año, carrusel, choque de la clase `.watched` y verificación visual | 70b9dae |
 | T5 | S7 | web + backend: estantes por mes de estreno, orden por nota, reparto con fotos y sin pill | 8294fa4 |
-| T6 | S8 | web: filas por año, orden por estreno, sólo carátula, sin estante de madera, años al hacer scroll | este commit |
+| T6 | S8 | web: filas por año, orden por estreno, sólo carátula, sin estante de madera, años al hacer scroll | 36ce1f7 |
+| T7 | S9 | web: pieza = sólo el póster; lightbox con título original, sinopsis, director con enlace y un único cierre | este commit |
 
 ## Log
 
@@ -119,3 +121,4 @@ responde `200`:
 - L15 (finding): agrupar por mes de marcado (T4) era inútil con datos reales: 793 de 794 pelis cayeron en diciembre 2026.
 - L16 (user, verbatim): «quitar esta franga [Image #1] , mejor que cada fila sea por anio y el orden es por fecha de release y no por rate como estaban, que solo se vea la caratula  [Image #2] sin ese footer al pinchar ya veo detalle, que no carge todo de una que cargue el anio actual y al hacer scroll hacia abajo va cargando seria mejor estrategia?»
 - L17 (decision): la carga progresiva es del dibujo, no de la API: la respuesta sale del caché local y los KPIs necesitan todas las pelis.
+- L18 (user, verbatim): «[Image #1] quitar el `watched film` texto, el rate se asi ★ xx / 10 quitar el `TMDB`, agregar Título original: xxx, el director igual debe ser linkeable quitar el btn remove from watched, y el btn close ya que esta el btn en la ezquina del modal, y falta la sinopsis tambien, quitar los bordes [Image #2] solo la imagen ej [Image #3]»

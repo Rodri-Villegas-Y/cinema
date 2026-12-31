@@ -3,6 +3,7 @@ import { api, type WatchedFilm } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
 import { groupByYear, watchedHours } from '../lib/watched-shelf';
+import { movieDirectorHref } from '../lib/movie-details';
 import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
@@ -17,35 +18,31 @@ const PRELOAD_MARGIN = '500px';
 /**
  * The watched shelf (T2/S1, S3, S5): KPIs on top, one horizontal
  * shelf per release year, and a native lightbox with the large poster when a piece is clicked.
- * One DOM for both themes: Classic draws film frames, Videoclub cassettes.
  * The day a movie was marked is not shown or used (S4).
  */
 export function WatchedScreen() {
   const live = useLiveVersion(['item.changed', 'item.subtitles', 'item.progress']);
-  const [version, setVersion] = useState(0);
   const state = useAsync(
     () => api.watchedOverview(),
     'watched:overview',
-    live + version,
+    live,
   );
   const [selected, setSelected] = useState<WatchedFilm | null>(null);
-  // The overview only carries names: photos and roles come from the same
+  // The overview only carries names: the rest comes from the same
   // details the Detail screen uses, for the open movie only (S7).
-  const details = useAsync(
+  const movie = useAsync(
     () =>
       selected === null ? Promise.resolve(null) : api.movie(selected.tmdbId),
     `watched:movie:${selected?.tmdbId ?? 'none'}`,
   );
-  const cast =
-    details.status === 'ready' && details.data?.id === selected?.tmdbId
-      ? (details.data?.cast ?? [])
-      : [];
-  const [removing, setRemoving] = useState(false);
-  const [actionError, setActionError] = useState<unknown>(null);
+  const details =
+    movie.status === 'ready' && movie.data?.id === selected?.tmdbId
+      ? (movie.data ?? null)
+      : null;
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Returning from the lightbox puts the focus back on the piece that opened
-  // it (T2/S3). A navigation or a removal clears the trigger first.
+  // it (T2/S3). A navigation clears the trigger first.
   useEffect(() => {
     if (selected === null && triggerRef.current !== null) {
       const trigger = triggerRef.current;
@@ -82,38 +79,17 @@ export function WatchedScreen() {
 
   function openFilm(film: WatchedFilm, trigger: HTMLButtonElement): void {
     triggerRef.current = trigger;
-    setActionError(null);
     setSelected(film);
   }
 
   function closeLightbox(): void {
-    setActionError(null);
     setSelected(null);
   }
 
-  function goToMovie(film: WatchedFilm): void {
+  function leaveTo(href: string): void {
     triggerRef.current = null;
-    setActionError(null);
     setSelected(null);
-    navigate(movieHref(film.tmdbId));
-  }
-
-  function removeFilm(film: WatchedFilm): void {
-    if (removing) return;
-    setRemoving(true);
-    setActionError(null);
-    api.unmarkWatched(film.tmdbId).then(
-      () => {
-        setRemoving(false);
-        triggerRef.current = null;
-        setSelected(null);
-        setVersion((current) => current + 1);
-      },
-      (error: unknown) => {
-        setRemoving(false);
-        setActionError(error);
-      },
-    );
+    navigate(href);
   }
 
   return (
@@ -130,10 +106,6 @@ export function WatchedScreen() {
 
       {state.status === 'loading' && <LoadingNotice />}
       {state.status === 'error' && <ErrorNotice error={state.error} />}
-      {actionError !== null && selected === null && (
-        <ErrorNotice error={actionError} />
-      )}
-
       {state.status === 'ready' && (
         <>
           <WatchedKpis overview={state.data} />
@@ -158,12 +130,15 @@ export function WatchedScreen() {
       {selected !== null && (
         <WatchedLightbox
           film={selected}
-          castRow={cast.length > 0 ? <MainCast cast={cast} /> : null}
-          removing={removing}
-          error={actionError}
+          details={details}
+          castRow={
+            details !== null && details.cast.length > 0 ? (
+              <MainCast cast={details.cast} />
+            ) : null
+          }
           onClose={closeLightbox}
-          onGoToMovie={goToMovie}
-          onRemove={removeFilm}
+          onGoToMovie={(film) => leaveTo(movieHref(film.tmdbId))}
+          onDirector={(person) => leaveTo(movieDirectorHref(person))}
         />
       )}
     </div>

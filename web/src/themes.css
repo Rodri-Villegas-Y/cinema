@@ -1009,7 +1009,7 @@ body::before {
   display: none;
 }
 
-/* No box around the cassettes. */
+/* No box around the posters. */
 [data-theme='videoclub'] .wshelf__strip {
   padding: 0;
   background: none;
@@ -1020,76 +1020,6 @@ body::before {
 [data-theme='videoclub'] .wshelf__list {
   align-items: flex-end;
   padding-bottom: 0.2rem;
-}
-
-/* Cassette shell: the Classic film frame hides and the cassette appears. */
-[data-theme='videoclub'] .watchpiece {
-  gap: 0.3rem;
-  width: 7.2rem;
-  padding: 0.45rem 0.35rem 0.55rem;
-  background: linear-gradient(180deg, var(--bg-soft), var(--bg));
-  border: 2px solid var(--card-line);
-  border-radius: 4px;
-  box-shadow: 0 0.4rem 0.8rem rgba(0, 0, 0, 0.5);
-}
-
-[data-theme='videoclub'] .watchpiece__film {
-  display: none;
-}
-
-[data-theme='videoclub'] .watchpiece__cassette {
-  position: absolute;
-  inset: 0;
-  display: block;
-  pointer-events: none;
-  border-radius: 4px;
-}
-
-[data-theme='videoclub'] .watchpiece__cassette-flap {
-  position: absolute;
-  top: 0.16rem;
-  right: 0.4rem;
-  left: 0.4rem;
-  height: 0.22rem;
-  background: color-mix(in srgb, var(--text) 16%, transparent);
-  border-radius: 0.2rem;
-}
-
-[data-theme='videoclub'] .watchpiece__cassette-screws {
-  position: absolute;
-  bottom: 0.16rem;
-  left: 0.28rem;
-  width: 0.22rem;
-  height: 0.22rem;
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
-  border-radius: 50%;
-  box-shadow: 6.3rem 0 0
-    color-mix(in srgb, var(--muted) 45%, transparent);
-}
-
-[data-theme='videoclub'] .watchpiece__cassette-reels {
-  position: absolute;
-  top: 0.45rem;
-  right: 0.45rem;
-  width: 0.55rem;
-  height: 0.35rem;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: 0.15rem;
-}
-
-[data-theme='videoclub'] .watchpiece__cover {
-  padding: 0;
-  background: var(--bg);
-  border: 1px solid var(--card-line);
-  border-radius: 2px;
-  box-shadow: none;
-}
-
-[data-theme='videoclub'] .watchpiece:hover .watchpiece__cover,
-[data-theme='videoclub'] .watchpiece:focus-visible .watchpiece__cover {
-  border-color: var(--focus);
-  box-shadow: 0 0 12px color-mix(in srgb, var(--focus) 45%, transparent);
 }
 
 [data-theme='videoclub'] .watchlb {
@@ -1114,7 +1044,6 @@ body::before {
   word-spacing: 0.35em;
 }
 
-[data-theme='videoclub'] .watchlb__kicker,
 [data-theme='videoclub'] .watchlb__meta,
 [data-theme='videoclub'] .watchlb__facts dt {
   color: var(--panel-muted);
@@ -1138,17 +1067,4 @@ body::before {
 
 [data-theme='videoclub'] .watchlb__facts dd {
   color: var(--panel-text);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  [data-theme='videoclub'] .watchpiece:hover,
-  [data-theme='videoclub'] .watchpiece:focus-visible {
-    transform: translateY(-0.35rem) rotate(-0.4deg);
-  }
-}
-
-@media (max-width: 600px), (max-height: 500px) and (pointer: coarse) {
-  [data-theme='videoclub'] .watchpiece {
-    width: 6.1rem;
-  }
 }

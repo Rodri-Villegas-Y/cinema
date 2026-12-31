@@ -1,37 +1,40 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { WatchedFilm } from '../lib/api';
+import type { MovieDetails, MovieDirector, WatchedFilm } from '../lib/api';
 import { posterUrl } from '../lib/images';
-import { castInitials, formatRuntime } from '../lib/movie-details';
+import {
+  castInitials,
+  formatRuntime,
+  originalTitleLine,
+} from '../lib/movie-details';
 import { movieHref } from '../lib/routes';
-import { ErrorNotice } from './Status';
+import { Synopsis } from './Synopsis';
 
 interface WatchedLightboxProps {
   film: WatchedFilm;
   onClose: () => void;
   /** Client-side navigation to the movie's detail (falls back to the href). */
   onGoToMovie?: (film: WatchedFilm) => void;
-  /** "Remove from watched" action. */
-  onRemove?: (film: WatchedFilm) => void;
   /** The Detail screen's cast photos; the names stand in until it is ready. */
   castRow?: ReactNode;
-  removing?: boolean;
-  error?: unknown;
+  /** The full movie, once loaded: original title, synopsis, director ids. */
+  details?: MovieDetails | null;
+  /** Opens Browse filtered by a director. */
+  onDirector?: (person: MovieDirector) => void;
 }
 
 /**
  * The native `<dialog>` opened when a watched piece is clicked (T2/S3).
- * Shows the large poster, title, release facts, genre chips, director,
- * top-billed cast and the two actions. Escape, a backdrop click and the close
- * button all dismiss it; no marking date appears anywhere (S4).
+ * The overview's facts show at once; the original title, synopsis, director
+ * links and cast photos join when the movie's details arrive (S7, S9). Escape,
+ * a backdrop click and the corner button dismiss it.
  */
 export function WatchedLightbox({
   film,
   onClose,
   onGoToMovie,
-  onRemove,
+  onDirector,
   castRow = null,
-  removing = false,
-  error = null,
+  details = null,
 }: WatchedLightboxProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -57,10 +60,13 @@ export function WatchedLightbox({
     film.year === null ? null : String(film.year),
     runtime,
     film.country,
-    film.rating === null ? null : `TMDB ${film.rating.toFixed(1)}`,
+    film.rating === null ? null : `★ ${film.rating.toFixed(1)} / 10`,
   ].filter((part): part is string => part !== null && part !== '');
-  const directors =
-    film.directors.length > 0 ? film.directors.join(', ') : '—';
+  const originalTitle =
+    details === null
+      ? null
+      : originalTitleLine(film.title, details.originalTitle);
+  const directors = details?.directors ?? [];
   const cast = film.cast.length > 0 ? film.cast.join(', ') : '—';
 
   return (
@@ -102,10 +108,12 @@ export function WatchedLightbox({
           )}
         </div>
         <div className="watchlb__info">
-          <p className="watchlb__kicker">Watched film</p>
           <h2 className="watchlb__title" id="watchlb-title">
             {film.title}
           </h2>
+          {originalTitle !== null && (
+            <p className="watchlb__meta">{originalTitle}</p>
+          )}
           {meta.length > 0 && (
             <p className="watchlb__meta">{meta.join(' · ')}</p>
           )}
@@ -118,10 +126,28 @@ export function WatchedLightbox({
               ))}
             </ul>
           )}
+          {details !== null && details.overview !== '' && (
+            <Synopsis text={details.overview} />
+          )}
           <dl className="watchlb__facts">
             <div>
               <dt>{film.directors.length === 1 ? 'Director' : 'Directors'}</dt>
-              <dd>{directors}</dd>
+              <dd>
+                {directors.length > 0
+                  ? directors.map((person, index) => (
+                      <span key={person.id}>
+                        {index > 0 && ', '}
+                        <button
+                          type="button"
+                          className="linkbtn"
+                          onClick={() => onDirector?.(person)}
+                        >
+                          {person.name}
+                        </button>
+                      </span>
+                    ))
+                  : film.directors.join(', ') || '—'}
+              </dd>
             </div>
             {castRow === null && (
               <div>
@@ -130,7 +156,6 @@ export function WatchedLightbox({
               </div>
             )}
           </dl>
-          {error !== null && <ErrorNotice error={error} />}
           <div className="watchlb__actions">
             <a
               className="btn btn--primary"
@@ -144,21 +169,6 @@ export function WatchedLightbox({
             >
               Go to movie
             </a>
-            <button
-              type="button"
-              className="btn"
-              disabled={removing}
-              onClick={() => onRemove?.(film)}
-            >
-              {removing ? 'Removing…' : 'Remove from watched'}
-            </button>
-            <button
-              type="button"
-              className="btn btn--ghost"
-              onClick={onClose}
-            >
-              Close
-            </button>
           </div>
         </div>
         {castRow !== null && <div className="watchlb__cast">{castRow}</div>}
