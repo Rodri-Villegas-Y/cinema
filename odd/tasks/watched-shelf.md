@@ -1,0 +1,101 @@
+# Watched shelf view
+
+Vista `/watched` con las películas marcadas como vistas: estantería agrupada por
+década de estreno (casete en el tema Videoclub, fotograma de film en Classic),
+fila de KPIs arriba (total/horas, género más visto, director más visto, actor más
+visto) y carátula en grande al pinchar una pieza. Diseño aprobado en
+`design/watched-view/` (01-estanteria-casete.html, 04-estanteria-film.html).
+
+## Specs
+
+- **S1** — «falta una vista que muestra la pelis que he visto» · «y q me muestre KPI de genero mas visto».
+- **S2** — «el marcado de watched no necesariamente es del dia q se vio porque se marcan pelis antiguas q alguna vez vi».
+- **S3** — «me gusta mas la estanteria pero deberia ser para theme video club y cinema default, en cada tema usar casete y film, que al pinchar me muestren en grande la caratula igual agregrear los KPI arriba segun theme genero, director, actor».
+- **S4** — «el mas visto no se refiere a q vi una peli n veces si no del total de pelis nose sale el actor x mas veces» · «Marcada como vista quitar esto no es necesario cuando se marco no es lo real a cuando se vio realmente».
+- **S5** — «implementar en una nueva rama, si bn al mockup es un alcance se debe respetar los font y design del theme vale».
+
+## Contrato
+
+### Backend
+
+`GET /api/library/watched/overview` (bajo `requireAuth`, misma sesión que `/api/library/watched`)
+responde `200`:
+
+```json
+{
+  "total": 50,
+  "withMeta": 50,
+  "minutes": 6386,
+  "genres":    [{ "name": "Drama", "count": 23 }],
+  "directors": [{ "name": "Denis Villeneuve", "count": 3 }],
+  "actors":    [{ "name": "Ricardo Darín", "count": 2 }],
+  "films": [{
+    "tmdbId": 496243, "title": "Parasite", "year": 2019, "runtime": 132,
+    "genres": ["Thriller", "Drama", "Comedy"], "country": "KR",
+    "rating": 8.5, "posterPath": "/x.jpg",
+    "directors": ["Bong Joon-ho"], "cast": ["Song Kang-ho", "…"]
+  }]
+}
+```
+
+- `total` = cantidad de ids marcados; `withMeta` = películas que entraron en el
+  payload (tenían metadata, de caché o de TMDB); `minutes` = suma de `runtime`
+  de las incluidas.
+- **Conteo (S4)**: por película distinta. Cada género suma 1 una vez por peli;
+  cada director 1; cada miembro del reparto facturado (`TmdbMovieDetails.cast`,
+  tope `MAIN_CAST_LIMIT`) 1 por peli. No hay re-vences ni orden.
+- `genres`, `directors` y `actors`: ordenados por `count` desc y luego por
+  `name` asc (localeCompare). Los empates quedan visibles en la lista: la UI
+  nombra el empate, no esconde un ganador.
+- `films`: ordenado por `year` desc (sin año al final) y luego `title` asc.
+- `country` = primer `origin_country` de TMDB (o `null`); `rating` = `voteAverage`
+  (o `null` si es 0).
+- **Caché persistente**: migración nueva al final de `MIGRATIONS` (`backend/src/db.ts`)
+  con la tabla `movie_meta(tmdb_id INTEGER PRIMARY KEY, title TEXT NOT NULL,
+  year INTEGER, runtime INTEGER, genres TEXT NOT NULL, directors TEXT NOT NULL,
+  cast_names TEXT NOT NULL, country TEXT, rating REAL, poster_path TEXT,
+  fetched_at INTEGER NOT NULL)`. TTL 30 días (reloj inyectable para tests).
+- Metadata faltante o vencida: se completa con `tmdb.movieDetails(tmdbId)`, con
+  concurrencia acotada (4), y se guarda. Si TMDB falla se usa la fila vencida si
+  existe; si no existe, esa película se omite de `films` y de los conteos pero
+  el endpoint responde `200` igual.
+- `originCountry` se agrega al mapeo de detalles de `backend/src/tmdb.ts`
+  (campo nuevo, aditivo).
+
+### Web
+
+- Ruta `watched` → `/watched` en `web/src/lib/routes.ts`, `case 'watched'` en
+  `App.tsx` y botón `Watched` en `TopBar.tsx` (después de Library).
+- `api.watchedOverview()` → `GET /api/library/watched/overview`.
+- Pantalla: cabecera, 4 KPIs (total · horas, género más visto, director más
+  visto, actor más visto) y estantería agrupada por década de estreno
+  (descendente, `Los 2020` …), con tope visible por estante y expansión al
+  pinchar "+N más en esta década".
+- Sin fecha de marcado en ninguna parte (S4): ni en la pieza, ni en el lightbox.
+- Lightbox (`<dialog>` nativo) al pinchar una pieza: carátula grande, título,
+  año/duración/país/nota, chips de género, director, reparto principal y acciones
+  (Ir a la ficha, Quitar de vistas).
+- Temas: un solo DOM con las dos variantes renderizadas (precedente
+  `LibraryScreen`); `themes.css`/`vhs.css` deciden con `[data-theme='videoclub']`.
+  Variante Classic = fotograma de film; Videoclub = casete. Se reutilizan los
+  tokens, fuentes y clases existentes de cada tema; sin colores ni tipografías
+  nuevas (S5).
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T0 | S1, S3, S5 | diseño + doc (`design/watched-view/`, este documento) | |
+| T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | |
+| T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | |
+| T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | |
+
+## Log
+
+- L1 (user, verbatim): «falta una vista que muestra la pelis que he visto, la duda es como visualizarlo que se entretenido algun sugencias? y q me muestre KPI de genero mas visto nose dame idea»
+- L2 (user, verbatim): «genera mockup de las 3 y asi puedo eligir, el marcado de watched no necesariamente es del dia q se vio porque se marcan pelis antiguas q alguna vez vi»
+- L3 (user, verbatim): «me gusta mas la estanteria pero deberia ser para theme video club y cinema default, en cada tema usar casete y film, que al pinchar me muestren en grande la caratula igual agregrear los KPI arriba segun theme genero, director, actor»
+- L4 (user, verbatim): «1. ok 2. osea el mas visto no se refiere a q vi una peli n veces si no del total de pelis nose sale el actor x mas veces es parte del KPI es la pregunta? Marcada como vista quitar esto no es necesario cuando se marco no es lo real a cuando se vio realmente»
+- L5 (user, verbatim): «implementar en una nueva rama, si bn al mockup es un alcance se debe respetar los font y design del theme vale»
+- L7 (decision): contrato congelado en `## Contrato` (endpoint, forma del JSON, conteo y caché). Backend y web se implementan en paralelo con superficies disjuntas (`backend/**` y `web/**`).
+- L6 (decision): el diseño aprobado es la estantería; `02-heatmap.html` y `03-filmoteca-kpis.html` quedan como alternativas descartadas y no se implementan. "Más visto" = cantidad de películas marcadas distintas en las que aparece la persona (director / reparto principal), no re-vences. La fecha de marcado no se muestra en la UI.

@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mi filmoteca — Pelis que viste</title><style>
+*{box-sizing:border-box}
+html{font-size:16px}
+body{margin:0;min-height:100vh;line-height:1.4;color:var(--text);background:var(--bg);font-family:var(--font-body);overflow-x:hidden}
+body[data-theme=classic]{--bg:#070a17;--bg-soft:#0f1631;--bg-hover:#1b2649;--line:#2b3966;--text:#f2f5ff;--muted:#9fb0d8;--accent:#3b6fe0;--accent-hover:#5b8cff;--accent-cyan:#22d3ee;--accent-violet:#8b5cf6;--focus:#67e8f9;--radius:14px;--shadow:0 18px 40px rgba(0,0,0,.55);--font-body:'Segoe UI','Noto Sans',system-ui,-apple-system,sans-serif;--font-display:var(--font-body);--font-title:var(--font-body);--title-style:normal;--title-color:var(--text);--title-shadow:none;--panel:#0c1226;--panel-text:#f2f5ff;--panel-muted:#9fb0d8;--panel-line:#2b3966;--card-bg:#0f1631;--card-line:#2b3966;--glow:none;--brand-color:#3b6fe0;--brand-spacing:.28em}
+body[data-theme=videoclub]{--bg:#130e22;--bg-soft:#211a38;--bg-hover:#2e2550;--line:#4a3d72;--text:#fbf3e4;--muted:#cfc3e6;--accent:#c8102e;--accent-hover:#e5203f;--focus:#ffd23f;--radius:6px;--shadow:0 14px 30px rgba(0,0,0,.6);--font-body:'Segoe UI','Noto Sans',system-ui,sans-serif;--font-display:Impact,Haettenschweiler,'Arial Narrow Bold','Segoe UI',sans-serif;--font-title:'Brush Script MT','Segoe Script',cursive;--title-style:italic;--title-color:#ff4f6d;--title-shadow:0 0 6px rgba(255,60,100,.9),0 0 22px rgba(255,40,90,.6);--panel:#efe3c8;--panel-text:#2a2018;--panel-muted:#5b4a36;--panel-line:#b9a682;--card-bg:#231b3b;--card-line:#5c4c8a;--glow:0 0 14px rgba(255,60,120,.6);--brand-color:#fff;--brand-spacing:.06em}
+.backdrop{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+body[data-theme=classic] .backdrop{background:radial-gradient(1200px 600px at 15% -10%,rgba(59,111,224,.34),transparent 70%),radial-gradient(900px 500px at 100% 0%,rgba(34,211,238,.2),transparent 65%),radial-gradient(950px 520px at 70% 110%,rgba(139,92,246,.2),transparent 70%),#070a17}
+.vc-shelf{display:none}
+body[data-theme=videoclub] .backdrop{background:radial-gradient(600px 300px at 60% 0%,rgba(255,200,120,.16),transparent 70%),linear-gradient(180deg,#1a1230,#130e22 60%)}
+body[data-theme=videoclub] .vc-shelf{display:block;top:0;bottom:0;width:140px;opacity:.75;background:
+ repeating-linear-gradient(180deg,transparent 0 118px,#3a2314 118px 132px),
+ repeating-linear-gradient(90deg,#b01c2e 0 16px,#1d3f8a 16px 30px,#e8a92e 30px 42px,#1b1b1b 42px 46px,#5e2a86 46px 62px,#2c7a5a 62px 74px,#d9d2bd 74px 86px,#18295c 86px 100px);
+ -webkit-mask-image:linear-gradient(90deg,#000,rgba(0,0,0,.25));mask-image:linear-gradient(90deg,#000,rgba(0,0,0,.25))}
+body[data-theme=videoclub] .vc-shelf.l{left:0}
+body[data-theme=videoclub] .vc-shelf.r{right:0;transform:scaleX(-1)}
+.page{position:relative;z-index:1;padding:0 64px 56px;max-width:1440px;margin:0 auto}
+body[data-theme=videoclub] .page{padding:0 160px 56px}
+.topbar{position:relative;z-index:2;display:flex;align-items:center;gap:36px;padding:16px 64px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(0,0,0,.7),rgba(0,0,0,.25))}
+body[data-theme=videoclub] .topbar{background:#0d0919;border-bottom:3px solid #c8102e;padding:16px 160px}
+.brand{font:800 26px/1 var(--font-display);color:var(--brand-color);letter-spacing:var(--brand-spacing);text-decoration:none;text-shadow:var(--glow)}
+body[data-theme=videoclub] .brand{font-size:32px;display:flex;align-items:center;gap:12px}
+body[data-theme=videoclub] .brand::before{content:"";width:44px;height:22px;background:repeating-linear-gradient(180deg,#ff3b3b 0 4px,transparent 4px 6px,#ff9a1f 6px 10px,transparent 10px 12px,#ffd23f 12px 16px,transparent 16px 22px)}
+.nav{display:flex;gap:8px}
+.nav a{color:var(--muted);text-decoration:none;padding:8px 18px;border-radius:999px;font:600 16px/1.2 var(--font-display);border:1px solid transparent}
+body[data-theme=videoclub] .nav a{border-radius:6px;text-transform:uppercase;font-size:20px;letter-spacing:.03em}
+.nav a[aria-current=page]{color:var(--text);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 22%,transparent);box-shadow:var(--glow)}
+.nav a:hover{color:var(--text);background:var(--bg-hover)}
+.user{margin-left:auto;color:var(--muted);font-size:14px}
+a:focus-visible,button:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin:30px 0 20px}
+.title{margin:0;font:700 42px/1.05 var(--font-title);font-style:var(--title-style);color:var(--title-color);text-shadow:var(--title-shadow)}
+body[data-theme=videoclub] .title{font-size:62px;font-weight:400}
+.sub{margin:8px 0 0;color:var(--muted);font-size:15px;max-width:64ch}
+body[data-theme=videoclub] .sub{font-style:italic;color:#f1e6cf}
+.note{font:13px/1.5 var(--font-body);color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 18px}
+.kpi{padding:14px 18px;border-radius:var(--radius);border:1px solid var(--line);background:var(--bg-soft);box-shadow:inset 0 0 22px color-mix(in srgb,var(--tone,var(--accent)) 18%,transparent)}
+.kpi b{display:block;font:700 30px/1.05 var(--font-display);color:var(--text)}
+.kpi span{display:block;margin-top:4px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.kpi small{display:block;margin-top:2px;font-size:13px;color:var(--tone,var(--accent))}
+.poster{position:relative;display:flex;flex-direction:column;justify-content:space-between;padding:8px;border-radius:8px;overflow:hidden;background:linear-gradient(160deg,hsl(var(--h) 55% 32%),hsl(calc(var(--h) + 40) 60% 12%))}
+.poster__ini{font:800 26px/1 var(--font-display);color:rgba(255,255,255,.9);letter-spacing:.02em}
+.poster__t{font:700 10px/1.15 var(--font-body);color:rgba(255,255,255,.86);text-transform:uppercase;letter-spacing:.04em}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font:700 11px/1.4 var(--font-body);text-transform:uppercase;letter-spacing:.04em;color:var(--text);border:1px solid color-mix(in srgb,var(--tone,var(--muted)) 62%,transparent);background:color-mix(in srgb,var(--tone,var(--muted)) 16%,transparent)}
+.b-watch{--tone:#c08bff}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;border:1px solid var(--line);background:var(--bg-soft);color:var(--text);font:600 14px/1.2 var(--font-body);cursor:pointer}
+.btn:hover{background:var(--bg-hover)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.kpis{grid-template-columns:repeat(6,1fr)}
+.kpi b{font-size:24px;overflow-wrap:anywhere}
+.grid2{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;margin-bottom:16px}
+.panel{padding:18px 20px;border-radius:var(--radius);border:1px solid var(--line);background:var(--bg-soft);box-shadow:var(--shadow)}
+.panel h2{margin:0 0 14px;font:700 18px/1.2 var(--font-display);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.panel h2 span{font:600 12px/1 var(--font-body);color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+.bar{display:grid;grid-template-columns:112px 1fr 34px;gap:12px;align-items:center;margin:0 0 10px}
+.bar:last-child{margin-bottom:0}
+.bar span{font-size:14px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track{height:14px;border-radius:999px;background:rgba(27,38,73,.85);overflow:hidden}
+.fill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--accent-cyan))}
+.bar b{font:700 14px/1 var(--font-body);color:var(--muted);text-align:right}
+.cols{display:flex;align-items:flex-end;gap:14px;height:150px;padding-top:8px}
+.col{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;min-width:0}
+.col i{display:block;width:100%;min-height:3px;border-radius:6px 6px 3px 3px;background:linear-gradient(180deg,var(--accent-violet),color-mix(in srgb,var(--accent-violet) 45%,var(--bg-soft)));border:1px solid color-mix(in srgb,var(--accent-violet) 60%,transparent)}
+.col b{font:700 13px/1 var(--font-body);color:var(--text)}
+.col span{font:12px/1 var(--font-body);color:var(--muted)}
+.ach{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.ach li{list-style:none}
+.ach ul{list-style:none;margin:0;padding:0;display:contents}
+.achcard{display:flex;gap:12px;align-items:center;height:100%;padding:14px 16px;border-radius:var(--radius);border:1px solid color-mix(in srgb,var(--tone) 50%,transparent);background:color-mix(in srgb,var(--tone) 12%,var(--bg-soft))}
+.achcard em{font-size:26px;font-style:normal;line-height:1}
+.achcard b{display:block;font:700 15px/1.2 var(--font-display);color:var(--text)}
+.achcard span{display:block;margin-top:2px;font-size:12.5px;color:var(--muted);line-height:1.35}
+.library{display:flex;align-items:center;gap:16px;padding:14px 20px;border-radius:var(--radius);border:1px solid var(--line);background:var(--bg-soft);margin-bottom:16px}
+.library p{margin:0;font-size:14px;color:var(--muted);flex:0 0 auto}
+.library p b{color:var(--text)}
+.library .track{flex:1;height:16px}
+.library .fill{background:linear-gradient(90deg,var(--accent-cyan),var(--accent))}
+.strip{display:grid;grid-template-columns:repeat(8,1fr);gap:12px}
+.strip figure{margin:0}
+.strip .poster{aspect-ratio:2/3}
+.strip figcaption{margin-top:6px;font-size:11.5px;color:var(--muted);line-height:1.3}
+@media (max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}.grid2{grid-template-columns:1fr}.ach{grid-template-columns:repeat(2,1fr)}.strip{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:1100px){.page{padding:0 32px 48px}.topbar{padding:16px 32px}}
+</style></head>
+<body data-theme="classic">
+<div class="backdrop"></div>
+<header class="topbar">
+  <a class="brand" href="#">CINEMA</a>
+  <nav class="nav" aria-label="Principal">
+    <a href="#">Dashboard</a><a href="#">Browse</a><a href="#">Library</a><a href="#" aria-current="page">Watched</a><a href="#">Settings</a>
+  </nav>
+  <span class="user">Rodrigo</span>
+</header>
+<main class="page">
+  <div class="head">
+    <div>
+      <h1 class="title">Mi filmoteca</h1>
+      <p class="sub">50 pelis marcadas como vistas · promedio TMDB 8.0 · orden por fecha de marcado.</p>
+    </div>
+    <button class="btn">Exportar CSV</button>
+  </div>
+  <div class="kpis">
+    <div class="kpi" style="--tone:var(--accent)"><b>50</b><span>Pelis</span><small>49 días con marcas</small></div>
+    <div class="kpi" style="--tone:var(--accent-cyan)"><b>106 h</b><span>Horas</span><small>6386 min</small></div>
+    <div class="kpi" style="--tone:var(--accent-violet)"><b>Drama</b><span>Género top</span><small>23 pelis</small></div>
+    <div class="kpi" style="--tone:#ffb454"><b>2000s</b><span>Década favorita</span><small>11 pelis</small></div>
+    <div class="kpi" style="--tone:#4ade80"><b>EE. UU.</b><span>País top</span><small>12 pelis</small></div>
+    <div class="kpi" style="--tone:#c08bff"><b>8.0</b><span>Nota media</span><small>TMDB</small></div>
+  </div>
+  <div class="library">
+    <p><b>41 de 50</b> marcadas también están en tu biblioteca</p>
+    <div class="track"><div class="fill" style="width:82%"></div></div>
+  </div>
+  <div class="grid2">
+    <section class="panel">
+      <h2>Géneros <span>top 6 de 16</span></h2>
+      <div class="bar"><span>Drama</span><div class="track"><div class="fill" style="width:100%"></div></div><b>23</b></div><div class="bar"><span>Thriller</span><div class="track"><div class="fill" style="width:57%"></div></div><b>13</b></div><div class="bar"><span>Romance</span><div class="track"><div class="fill" style="width:43%"></div></div><b>10</b></div><div class="bar"><span>Sci-Fi</span><div class="track"><div class="fill" style="width:43%"></div></div><b>10</b></div><div class="bar"><span>Comedy</span><div class="track"><div class="fill" style="width:39%"></div></div><b>9</b></div><div class="bar"><span>Mystery</span><div class="track"><div class="fill" style="width:35%"></div></div><b>8</b></div>
+    </section>
+    <section class="panel">
+      <h2>Década de estreno <span>de 1940s a 2020s</span></h2>
+      <div class="cols" role="img" aria-label="Pelis por década de estreno: 1940s 1, 1950s 1, 1960s 2, 1970s 6, 1980s 6, 1990s 5, 2000s 11, 2010s 11, 2020s 7">
+        <div class="col"><b>1</b><i style="height:9%"></i><span>1940s</span></div><div class="col"><b>1</b><i style="height:9%"></i><span>1950s</span></div><div class="col"><b>2</b><i style="height:18%"></i><span>1960s</span></div><div class="col"><b>6</b><i style="height:55%"></i><span>1970s</span></div><div class="col"><b>6</b><i style="height:55%"></i><span>1980s</span></div><div class="col"><b>5</b><i style="height:45%"></i><span>1990s</span></div><div class="col"><b>11</b><i style="height:100%"></i><span>2000s</span></div><div class="col"><b>11</b><i style="height:100%"></i><span>2010s</span></div><div class="col"><b>7</b><i style="height:64%"></i><span>2020s</span></div>
+      </div>
+    </section>
+  </div>
+  <ul class="ach" aria-label="Logros">
+    <li class="achcard" style="--tone:var(--accent-cyan)"><em aria-hidden="true">🌏</em><div><b>Cinéfilo coreano</b><span>5 pelis de Corea del Sur</span></div></li><li class="achcard" style="--tone:#ffb454"><em aria-hidden="true">⚡</em><div><b>Maratón</b><span>9 marcas en marzo 2025</span></div></li><li class="achcard" style="--tone:var(--accent-violet)"><em aria-hidden="true">🎬</em><div><b>Doble función</b><span>2 pelis marcadas el mismo día</span></div></li><li class="achcard" style="--tone:#c08bff"><em aria-hidden="true">⏱</em><div><b>100 horas</b><span>106 h de cine registradas</span></div></li>
+  </ul>
+  <section class="panel">
+    <h2>Lo último que marcaste</h2>
+    <div class="strip">
+      <figure><span class="poster " style="--h:233" aria-hidden="true"><span class="poster__ini">D</span><span class="poster__t">Daisies</span></span><figcaption>Daisies<br>22 feb 2026</figcaption></figure><figure><span class="poster " style="--h:107" aria-hidden="true"><span class="poster__ini">TC</span><span class="poster__t">The Cremator</span></span><figcaption>The Cremator<br>21 feb 2026</figcaption></figure><figure><span class="poster " style="--h:236" aria-hidden="true"><span class="poster__ini">BT</span><span class="poster__t">Bicycle Thieves</span></span><figcaption>Bicycle Thieves<br>20 feb 2026</figcaption></figure><figure><span class="poster " style="--h:55" aria-hidden="true"><span class="poster__ini">AO</span><span class="poster__t">Anatomy of a Fall</span></span><figcaption>Anatomy of a Fall<br>15 feb 2026</figcaption></figure><figure><span class="poster " style="--h:138" aria-hidden="true"><span class="poster__ini">NK</span><span class="poster__t">Nobody Knows</span></span><figcaption>Nobody Knows<br>15 feb 2026</figcaption></figure><figure><span class="poster " style="--h:333" aria-hidden="true"><span class="poster__ini">TZ</span><span class="poster__t">The Zone of Interest</span></span><figcaption>The Zone of Interest<br>14 feb 2026</figcaption></figure><figure><span class="poster " style="--h:313" aria-hidden="true"><span class="poster__ini">PD</span><span class="poster__t">Perfect Days</span></span><figcaption>Perfect Days<br>8 feb 2026</figcaption></figure><figure><span class="poster " style="--h:97" aria-hidden="true"><span class="poster__ini">CP</span><span class="poster__t">Cinema Paradiso</span></span><figcaption>Cinema Paradiso<br>1 feb 2026</figcaption></figure>
+    </div>
+  </section>
+</main>
+</body></html>
