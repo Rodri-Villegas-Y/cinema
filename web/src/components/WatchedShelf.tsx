@@ -1,11 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { WatchedFilm } from '../lib/api';
 import { shelfArrows, shelfScrollTarget, type ShelfArrows } from '../lib/vhs';
-import type { WatchedMonthShelf } from '../lib/watched-shelf';
+import type { WatchedYearShelf } from '../lib/watched-shelf';
 import { WatchedPiece } from './WatchedPiece';
 
 interface WatchedShelfProps {
-  shelf: WatchedMonthShelf;
+  shelf: WatchedYearShelf;
   onOpenFilm?: (film: WatchedFilm, trigger: HTMLButtonElement) => void;
 }
 
@@ -32,7 +32,7 @@ function ArrowIcon({ forward = false }: { forward?: boolean }) {
 }
 
 /**
- * One release month of the watched shelf (S6, S7): a single horizontal line of pieces.
+ * One release year of the watched shelf (S6, S8): a single horizontal line of pieces.
  * When they do not fit, the line is a carousel with the app's shared arrows,
  * which hide at the edges (and altogether when everything fits).
  */
@@ -125,7 +125,6 @@ export function WatchedShelf({ shelf, onOpenFilm }: WatchedShelfProps) {
           <ArrowIcon forward />
         </button>
       </div>
-      <span className="wshelf__plank" aria-hidden="true" />
     </section>
   );
 }

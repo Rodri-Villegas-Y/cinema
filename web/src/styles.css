@@ -3302,10 +3302,6 @@ button {
   flex: 0 0 auto;
 }
 
-.wshelf__plank {
-  display: none;
-}
-
 /* One piece, both variants in the same DOM: Classic shows the film frame. */
 .watchpiece {
   position: relative;
@@ -3332,7 +3328,6 @@ button {
   right: -0.18rem;
   left: -0.18rem;
   display: block;
-  /* Frames the artwork only, never the title under it. */
   aspect-ratio: 2 / 3;
   pointer-events: none;
   border: 2px solid var(--line);
@@ -3379,33 +3374,6 @@ button {
   font-size: 1.7rem;
   font-weight: 800;
   letter-spacing: 0.02em;
-}
-
-.watchpiece__label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.watchpiece__name {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 0.72rem;
-  font-weight: 600;
-  line-height: 1.2;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-}
-
-.watchpiece__year {
-  color: var(--muted);
-  font-size: 0.65rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .watchpiece:hover .watchpiece__cover,

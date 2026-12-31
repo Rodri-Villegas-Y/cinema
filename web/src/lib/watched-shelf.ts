@@ -2,7 +2,7 @@
  * Watched shelf presentation rules (T2/S1, S3, S4).
  *
  * Everything the `/watched` screen decides about its data lives here as pure
- * functions so the grouping, the monthly shelves and the tie wording can be
+ * functions so the grouping, the yearly shelves and the tie wording can be
  * tested without a browser.
  */
 
@@ -11,50 +11,33 @@ import type {
   WatchedFilm,
 } from './api';
 
-export interface WatchedMonthShelf {
-  /** `2026-12`, `2026-00` (month unknown) or `''` (no date): sorts as text. */
+export interface WatchedYearShelf {
+  /** `2026`, or `''` for the films without a release date. */
   key: string;
-  /** `December 2026`. */
   label: string;
   films: WatchedFilm[];
 }
 
-function shelfKey(film: WatchedFilm): string {
-  if (film.releaseDate !== null) return film.releaseDate.slice(0, 7);
-  return film.year === null ? '' : `${film.year}-00`;
-}
-
-function shelfLabel(key: string): string {
-  if (key === '') return 'No release date';
-  const [year, month] = key.split('-').map(Number);
-  if (month === 0) return String(year);
-  return new Date(year, month - 1, 1).toLocaleDateString('en-US', {
-    month: 'long',
-    year: 'numeric',
-  });
-}
-
 /**
- * One shelf per release month and year, newest first. Inside a month the best
- * rated film leads and the unrated ones close the row (S7).
+ * One shelf per release year, newest first, and inside it the latest release
+ * first (S8). A film whose exact date is unknown closes its year.
  */
-export function groupByMonth(
+export function groupByYear(
   films: readonly WatchedFilm[],
-): WatchedMonthShelf[] {
-  const shelves = new Map<string, WatchedMonthShelf>();
-  for (const film of films) {
-    const key = shelfKey(film);
+): WatchedYearShelf[] {
+  const sorted = [...films].sort(
+    (a, b) =>
+      (b.releaseDate ?? '').localeCompare(a.releaseDate ?? '') ||
+      a.title.localeCompare(b.title),
+  );
+  const shelves = new Map<string, WatchedYearShelf>();
+  for (const film of sorted) {
+    const key = film.year === null ? '' : String(film.year);
     const shelf = shelves.get(key);
     if (shelf) shelf.films.push(film);
-    else shelves.set(key, { key, label: shelfLabel(key), films: [film] });
+    else shelves.set(key, { key, label: key || 'No release date', films: [film] });
   }
-  for (const shelf of shelves.values()) {
-    shelf.films.sort(
-      (a, b) =>
-        (b.rating ?? -1) - (a.rating ?? -1) || a.title.localeCompare(b.title),
-    );
-  }
-  return [...shelves.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
+  return [...shelves.values()].sort((a, b) => Number(b.key) - Number(a.key));
 }
 
 /** Tied names spelled out in a KPI before the rest becomes `+N more`. */

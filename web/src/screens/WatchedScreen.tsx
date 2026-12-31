@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, type WatchedFilm } from '../lib/api';
 import { useAsync } from '../lib/use-async';
 import { useLiveVersion } from '../lib/live';
-import { groupByMonth, watchedHours } from '../lib/watched-shelf';
+import { groupByYear, watchedHours } from '../lib/watched-shelf';
 import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
@@ -11,9 +11,12 @@ import { WatchedKpis } from '../components/WatchedKpis';
 import { WatchedShelf } from '../components/WatchedShelf';
 import { WatchedLightbox } from '../components/WatchedLightbox';
 
+/** How far below the screen the next year is already drawn. */
+const PRELOAD_MARGIN = '500px';
+
 /**
  * The watched shelf (T2/S1, S3, S5): KPIs on top, one horizontal
- * shelf per release month, and a native lightbox with the large poster when a piece is clicked.
+ * shelf per release year, and a native lightbox with the large poster when a piece is clicked.
  * One DOM for both themes: Classic draws film frames, Videoclub cassettes.
  * The day a movie was marked is not shown or used (S4).
  */
@@ -52,9 +55,30 @@ export function WatchedScreen() {
   }, [selected]);
 
   const shelves = useMemo(
-    () => (state.status === 'ready' ? groupByMonth(state.data.films) : []),
+    () => (state.status === 'ready' ? groupByYear(state.data.films) : []),
     [state],
   );
+
+  // S8: only the newest year is drawn at first; each time the end of the page
+  // comes near, one more year is added. The effect runs again per added year,
+  // so the first screen fills up by itself.
+  const [years, setYears] = useState(1);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const hasMore = years < shelves.length;
+  useEffect(() => {
+    const end = endRef.current;
+    if (!hasMore || end === null) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setYears((current) => current + 1);
+        }
+      },
+      { rootMargin: PRELOAD_MARGIN },
+    );
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [hasMore, years]);
 
   function openFilm(film: WatchedFilm, trigger: HTMLButtonElement): void {
     triggerRef.current = trigger;
@@ -119,7 +143,7 @@ export function WatchedScreen() {
               from its Detail page and its piece joins the shelf.
             </p>
           ) : (
-            shelves.map((shelf) => (
+            shelves.slice(0, years).map((shelf) => (
               <WatchedShelf
                 key={shelf.key}
                 shelf={shelf}
@@ -127,6 +151,7 @@ export function WatchedScreen() {
               />
             ))
           )}
+          {hasMore && <div ref={endRef} aria-hidden="true" />}
         </>
       )}
 

@@ -9,7 +9,7 @@ interface WatchedPieceProps {
 }
 
 /**
- * One piece of a watched month shelf (T2/S3, S5). A single DOM carries both
+ * One piece of a watched year shelf (T2/S3, S5). A single DOM carries both
  * theme variants: Classic (the default) shows a film frame and Videoclub
  * turns the same piece into a cassette, decided by CSS with
  * `[data-theme='videoclub']`.
@@ -17,16 +17,15 @@ interface WatchedPieceProps {
 export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
   const poster = posterUrl(film.posterPath);
   const initials = castInitials(film.title) || '?';
-  const label = `Open poster for ${film.title}${
-    film.year !== null ? ` (${film.year})` : ''
-  }`;
+  const name = `${film.title}${film.year !== null ? ` (${film.year})` : ''}`;
 
   return (
     <button
       type="button"
       className="watchpiece"
       data-tmdb-id={film.tmdbId}
-      aria-label={label}
+      aria-label={`Open poster for ${name}`}
+      title={name}
       onClick={(event) => onOpen?.(event.currentTarget)}
     >
       {/* Videoclub: cassette shell (shown by themes.css). */}
@@ -45,13 +44,9 @@ export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
             <span className="watchpiece__initials" aria-hidden="true">
               {initials}
             </span>
-            <span className="card__placeholder">No poster</span>
+            <span className="card__placeholder">{film.title}</span>
           </span>
         )}
-      </span>
-      <span className="watchpiece__label">
-        <span className="watchpiece__name">{film.title}</span>
-        <span className="watchpiece__year">{film.year ?? '—'}</span>
       </span>
     </button>
   );

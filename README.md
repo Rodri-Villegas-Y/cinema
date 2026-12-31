@@ -186,10 +186,10 @@ file is ready.
   Browse, Library and Detail.
 - Stored **locally**, keyed by the TMDB movie: no TMDB account or session is
   involved, and the mark survives the movie leaving the library.
-- The **Watched** view shows those movies on one horizontal shelf per release
-  month (`December 2026`, `November 2026`…), newest first and best rated first
-  inside each month; a month that does not fit on screen is a carousel with
-  left/right arrows. Above it, four KPIs: total films and hours, top
+- The **Watched** view shows those movies, posters only, on one horizontal
+  shelf per release year: newest year first and latest release first inside it.
+  A year that does not fit on screen is a carousel with left/right arrows, and
+  older years are drawn as you scroll down. Above it, four KPIs: total films and hours, top
   genre, top director and top actor (counted once per movie, not per rewatch;
   ties are announced).
 - One screen follows the active theme: **Videoclub** draws the pieces as

@@ -15,11 +15,12 @@ const titles = [
   'Suzume', 'The Batman', 'Thor: Love and Thunder', 'Parasite', 'Oldboy',
   'Dune', 'Arrival', 'Alien', 'Whiplash', 'Amélie', 'Stalker', 'Solaris',
   'Everything Everywhere All at Once', 'Perfect Days', 'Daisies', 'La Haine',
+  'Sisu', 'Chappie', 'Shame', 'Pandemonium',
 ];
 let films = titles.map((title, index) => ({
   tmdbId: index + 1,
   title,
-  year: 2022 - index,
+  // Twelve in 2026 (carousel), then one film per year (lazy rows).
   runtime: 120,
   genres: ['Drama', 'Thriller'],
   country: 'KR',
@@ -27,8 +28,8 @@ let films = titles.map((title, index) => ({
   posterPath: null,
   directors: ['Denis Villeneuve'],
   cast: ['Song Kang-ho', 'Tang Wei'],
-  // Twelve in one month (carousel), then two short months.
-  releaseDate: index < 12 ? '2026-12-10' : index < 14 ? '2026-11-05' : '2025-12-20',
+  year: 2026 - (index < 12 ? 0 : index - 11),
+  releaseDate: `${2026 - (index < 12 ? 0 : index - 11)}-${String(12 - (index % 12)).padStart(2, '0')}-10`,
 }));
 api.watchedOverview = async () => ({
   total: films.length,

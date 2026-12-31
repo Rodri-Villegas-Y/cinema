@@ -11,7 +11,7 @@ import {
   type WatchedOverview,
 } from '../src/lib/api';
 import {
-  groupByMonth,
+  groupByYear,
   topCount,
   watchedHours,
 } from '../src/lib/watched-shelf';
@@ -171,7 +171,7 @@ describe('watched KPIs (S3, S4)', () => {
   });
 });
 
-describe('watched shelf by month and year (S6)', () => {
+describe('watched shelf by release year (S6, S8)', () => {
   const released = (releaseDate: string | null, rating: number | null) => ({
     releaseDate,
     rating,
@@ -186,39 +186,36 @@ describe('watched shelf by month and year (S6)', () => {
     film(7, 'Year only', 2026, released(null, 7)),
   ];
 
-  it('groups by release month and year, newest first, best rated first', () => {
-    const shelves = groupByMonth(films);
-
+  it('groups by release year, latest release first whatever the rating', () => {
     expect(
-      shelves.map((shelf) => [
+      groupByYear(films).map((shelf) => [
         shelf.label,
         shelf.films.map((entry) => entry.tmdbId),
       ]),
     ).toEqual([
-      ['December 2026', [5, 2, 4]],
-      ['November 2026', [1]],
-      ['2026', [7]],
-      ['December 2025', [3]],
+      ['2026', [4, 5, 2, 1, 7]],
+      ['2025', [3]],
       ['No release date', [6]],
     ]);
   });
 
-  it('renders every film of the month in one horizontal carousel', () => {
+  it('renders every film of the year in one horizontal carousel', () => {
     const many = Array.from({ length: 12 }, (_, index) =>
-      film(index + 1, `Film ${index + 1}`, 2000, released('2026-02-10', 5)),
+      film(index + 1, `Film ${index + 1}`, 2000, released('2000-02-10', 5)),
     );
     const html = renderToStaticMarkup(
-      createElement(WatchedShelf, { shelf: groupByMonth(many)[0] }),
+      createElement(WatchedShelf, { shelf: groupByYear(many)[0] }),
     );
 
-    expect(html).toContain('February 2026');
+    expect(html).toContain('2000');
     expect(html).toContain('12 films');
     expect(html.match(/class="watchpiece"/g)).toHaveLength(12);
-    expect(html).toContain('aria-label="Scroll February 2026 left"');
-    expect(html).toContain('aria-label="Scroll February 2026 right"');
+    expect(html).toContain('aria-label="Scroll 2000 left"');
+    expect(html).toContain('aria-label="Scroll 2000 right"');
     expect(html).not.toContain('more in this');
     // The whole view is watched films: the poster pill would be noise.
     expect(html).not.toContain('watched__icon');
+    expect(html).not.toContain('wshelf__plank');
   });
 
   it('keeps the track on one line that scrolls sideways', () => {
@@ -255,8 +252,10 @@ describe('watched piece theme variants (S3, S5)', () => {
     expect(html).toContain('watchpiece__cassette');
     expect(html).toContain('watchpiece__film');
     expect(html).toContain('watchpiece__cover');
-    expect(html).toContain('Parasite');
-    expect(html).toContain('2019');
+    // Only the artwork is visible; the name stays for hover and readers (S8).
+    expect(html).toContain('aria-label="Open poster for Parasite (2019)"');
+    expect(html).toContain('title="Parasite (2019)"');
+    expect(html).not.toContain('watchpiece__label');
     expect(html).toContain('https://image.tmdb.org/t/p/w342/poster.jpg');
   });
 
@@ -268,7 +267,7 @@ describe('watched piece theme variants (S3, S5)', () => {
     );
 
     expect(html).not.toContain('<img');
-    expect(html).toContain('No poster');
+    expect(html).toContain('>No Art<');
   });
 
   it('gates the cassette and film variants with the theme CSS and tokens only', () => {
