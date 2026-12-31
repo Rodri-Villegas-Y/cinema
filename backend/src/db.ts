@@ -291,6 +291,17 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 21,
+    name: 'movie_meta_release_date',
+    sql: `
+      -- S7 (odd/tasks/watched-shelf.md): the watched shelf groups by release
+      -- month. Rows cached before only know the year, so they are marked stale
+      -- and the next overview refreshes them.
+      ALTER TABLE movie_meta ADD COLUMN release_date TEXT;
+      UPDATE movie_meta SET fetched_at = 0;
+    `,
+  },
 ];
 
 export type Db = Database.Database;

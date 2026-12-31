@@ -60,7 +60,7 @@ const film = (
   posterPath: '/poster.jpg',
   directors: ['Bong Joon-ho'],
   cast: ['Song Kang-ho'],
-  watchedAt: new Date(2026, 1, 10).getTime(),
+  releaseDate: year === null ? null : `${year}-02-10`,
   ...extra,
 });
 
@@ -172,30 +172,40 @@ describe('watched KPIs (S3, S4)', () => {
 });
 
 describe('watched shelf by month and year (S6)', () => {
-  const at = (year: number, month: number, day: number) => ({
-    watchedAt: new Date(year, month - 1, day, 12).getTime(),
+  const released = (releaseDate: string | null, rating: number | null) => ({
+    releaseDate,
+    rating,
   });
   const films = [
-    film(1, 'January Film', 2023, at(2026, 1, 4)),
-    film(2, 'Early February', 1966, at(2026, 2, 1)),
-    film(3, 'Last Year', 2022, at(2025, 2, 20)),
-    film(4, 'Late February', 1948, at(2026, 2, 22)),
+    film(1, 'November', 2026, released('2026-11-30', 9)),
+    film(2, 'December low', 2026, released('2026-12-01', 6.1)),
+    film(3, 'Older December', 2025, released('2025-12-31', 8)),
+    film(4, 'December unrated', 2026, released('2026-12-25', null)),
+    film(5, 'December top', 2026, released('2026-12-10', 8.4)),
+    film(6, 'Undated', null, released(null, 10)),
+    film(7, 'Year only', 2026, released(null, 7)),
   ];
 
-  it('groups by month and year, newest first, never mixing years', () => {
+  it('groups by release month and year, newest first, best rated first', () => {
     const shelves = groupByMonth(films);
 
-    expect(shelves.map((shelf) => [shelf.key, shelf.label])).toEqual([
-      ['2026-02', 'February 2026'],
-      ['2026-01', 'January 2026'],
-      ['2025-02', 'February 2025'],
+    expect(
+      shelves.map((shelf) => [
+        shelf.label,
+        shelf.films.map((entry) => entry.tmdbId),
+      ]),
+    ).toEqual([
+      ['December 2026', [5, 2, 4]],
+      ['November 2026', [1]],
+      ['2026', [7]],
+      ['December 2025', [3]],
+      ['No release date', [6]],
     ]);
-    expect(shelves[0].films.map((entry) => entry.tmdbId)).toEqual([4, 2]);
   });
 
   it('renders every film of the month in one horizontal carousel', () => {
     const many = Array.from({ length: 12 }, (_, index) =>
-      film(index + 1, `Film ${index + 1}`, 2000, at(2026, 2, index + 1)),
+      film(index + 1, `Film ${index + 1}`, 2000, released('2026-02-10', 5)),
     );
     const html = renderToStaticMarkup(
       createElement(WatchedShelf, { shelf: groupByMonth(many)[0] }),
@@ -207,6 +217,8 @@ describe('watched shelf by month and year (S6)', () => {
     expect(html).toContain('aria-label="Scroll February 2026 left"');
     expect(html).toContain('aria-label="Scroll February 2026 right"');
     expect(html).not.toContain('more in this');
+    // The whole view is watched films: the poster pill would be noise.
+    expect(html).not.toContain('watched__icon');
   });
 
   it('keeps the track on one line that scrolls sideways', () => {
@@ -327,6 +339,18 @@ describe('watched lightbox (S3, S4)', () => {
     expect(html).toContain('Go to movie');
     expect(html).toContain('Remove from watched');
     expect(html).toContain('aria-label="Close poster"');
+  });
+
+  it('replaces the cast names with the photo row once it is loaded', () => {
+    const html = renderToStaticMarkup(
+      createElement(WatchedLightbox, {
+        film: sample,
+        onClose: () => {},
+        castRow: createElement('div', { className: 'cast' }, 'photos'),
+      }),
+    );
+    expect(html).toContain('<div class="cast">photos</div>');
+    expect(html).not.toContain('Choi Woo-shik');
   });
 
   it('never renders a watched/marking date anywhere', () => {

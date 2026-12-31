@@ -23,12 +23,12 @@ let films = titles.map((title, index) => ({
   runtime: 120,
   genres: ['Drama', 'Thriller'],
   country: 'KR',
-  rating: 7.8,
+  rating: 5 + (index % 5),
   posterPath: null,
   directors: ['Denis Villeneuve'],
   cast: ['Song Kang-ho', 'Tang Wei'],
   // Twelve in one month (carousel), then two short months.
-  watchedAt: new Date(2026, index < 12 ? 1 : index < 14 ? 0 : -1, 15).getTime(),
+  releaseDate: index < 12 ? '2026-12-10' : index < 14 ? '2026-11-05' : '2025-12-20',
 }));
 api.watchedOverview = async () => ({
   total: films.length,
@@ -41,6 +41,13 @@ api.watchedOverview = async () => ({
   ],
   actors: [{ name: 'Song Kang-ho', count: 4 }],
   films,
+});
+api.movie = async (id) => ({
+  id,
+  cast: ['Saki Miyashita', 'Katsuyuki Konishi', 'Taku Yashiro', 'Rui Tanabe',
+    'Norio Wakamoto', 'Fuka Izumi', 'Sumire Uesaka'].map((name, order) => ({
+    id: order + 1, name, character: 'Maggie (voice)', profilePath: null, order,
+  })),
 });
 api.unmarkWatched = async (tmdbId) => {
   films = films.filter((film) => film.tmdbId !== tmdbId);

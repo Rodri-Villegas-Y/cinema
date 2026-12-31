@@ -1123,14 +1123,6 @@ body::before {
   font-family: var(--font-display);
 }
 
-[data-theme='videoclub'] .watchpiece__eye {
-  position: absolute;
-  top: 0.55rem;
-  right: 0.55rem;
-  z-index: 1;
-  display: inline-flex;
-}
-
 [data-theme='videoclub'] .watchpiece:hover .watchpiece__cover,
 [data-theme='videoclub'] .watchpiece:focus-visible .watchpiece__cover {
   border-color: var(--focus);
@@ -1143,6 +1135,8 @@ body::before {
   --line: var(--panel-line);
   --bg: var(--panel);
   --bg-soft: var(--panel);
+  --bg-hover: var(--input-bg);
+  --focus: var(--accent);
   color: var(--panel-text);
   background: var(--panel);
   border: 3px solid var(--accent);

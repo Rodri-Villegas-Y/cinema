@@ -3408,10 +3408,6 @@ button {
   text-transform: uppercase;
 }
 
-.watchpiece__eye {
-  display: none;
-}
-
 .watchpiece:hover .watchpiece__cover,
 .watchpiece:focus-visible .watchpiece__cover {
   border-color: var(--accent-cyan);
@@ -3457,6 +3453,31 @@ button {
   grid-template-columns: 15rem minmax(0, 1fr);
   gap: 1.2rem;
   padding: 1.2rem;
+}
+
+/* The Detail cast row, across the whole dialog and a little tighter. */
+.watchlb__cast {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.watchlb__cast .cast {
+  margin-top: 0;
+}
+
+.watchlb__cast .cast__heading {
+  margin-bottom: 0.4rem;
+  font-size: 1rem;
+}
+
+.watchlb__cast .cast__row {
+  grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 0.4rem;
+}
+
+.watchlb__cast .cast__avatar {
+  width: 4.2rem;
+  height: 4.2rem;
 }
 
 .watchlb__poster {

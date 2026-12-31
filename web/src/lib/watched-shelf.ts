@@ -12,37 +12,49 @@ import type {
 } from './api';
 
 export interface WatchedMonthShelf {
-  /** `2026-02`: stable key, sortable as text. */
+  /** `2026-12`, `2026-00` (month unknown) or `''` (no date): sorts as text. */
   key: string;
-  /** `February 2026`. */
+  /** `December 2026`. */
   label: string;
   films: WatchedFilm[];
 }
 
-/** One shelf per month and year of the mark, newest month and film first. */
+function shelfKey(film: WatchedFilm): string {
+  if (film.releaseDate !== null) return film.releaseDate.slice(0, 7);
+  return film.year === null ? '' : `${film.year}-00`;
+}
+
+function shelfLabel(key: string): string {
+  if (key === '') return 'No release date';
+  const [year, month] = key.split('-').map(Number);
+  if (month === 0) return String(year);
+  return new Date(year, month - 1, 1).toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+/**
+ * One shelf per release month and year, newest first. Inside a month the best
+ * rated film leads and the unrated ones close the row (S7).
+ */
 export function groupByMonth(
   films: readonly WatchedFilm[],
 ): WatchedMonthShelf[] {
-  const sorted = [...films].sort(
-    (a, b) => b.watchedAt - a.watchedAt || a.title.localeCompare(b.title),
-  );
   const shelves = new Map<string, WatchedMonthShelf>();
-  for (const film of sorted) {
-    const date = new Date(film.watchedAt);
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const key = `${date.getFullYear()}-${month}`;
+  for (const film of films) {
+    const key = shelfKey(film);
     const shelf = shelves.get(key);
-    if (shelf) {
-      shelf.films.push(film);
-      continue;
-    }
-    const label = date.toLocaleDateString('en-US', {
-      month: 'long',
-      year: 'numeric',
-    });
-    shelves.set(key, { key, label, films: [film] });
+    if (shelf) shelf.films.push(film);
+    else shelves.set(key, { key, label: shelfLabel(key), films: [film] });
   }
-  return [...shelves.values()];
+  for (const shelf of shelves.values()) {
+    shelf.films.sort(
+      (a, b) =>
+        (b.rating ?? -1) - (a.rating ?? -1) || a.title.localeCompare(b.title),
+    );
+  }
+  return [...shelves.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
 }
 
 /** Tied names spelled out in a KPI before the rest becomes `+N more`. */

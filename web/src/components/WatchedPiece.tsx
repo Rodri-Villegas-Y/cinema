@@ -1,7 +1,6 @@
 import type { WatchedFilm } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import { castInitials } from '../lib/movie-details';
-import { WatchedPill } from './WatchedPill';
 
 interface WatchedPieceProps {
   film: WatchedFilm;
@@ -54,7 +53,6 @@ export function WatchedPiece({ film, onOpen }: WatchedPieceProps) {
         <span className="watchpiece__name">{film.title}</span>
         <span className="watchpiece__year">{film.year ?? '—'}</span>
       </span>
-      <WatchedPill className="watchpiece__eye" />
     </button>
   );
 }

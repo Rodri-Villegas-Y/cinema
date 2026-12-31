@@ -14,6 +14,7 @@ visto) y carátula en grande al pinchar una pieza. Diseño aprobado en
 - **S4** — «el mas visto no se refiere a q vi una peli n veces si no del total de pelis nose sale el actor x mas veces» · «Marcada como vista quitar esto no es necesario cuando se marco no es lo real a cuando se vio realmente».
 - **S5** — «implementar en una nueva rama, si bn al mockup es un alcance se debe respetar los font y design del theme vale».
 - **S6** — «ni cerca con el prototipo, [Image #1] los anios deben ser horizontales se pusiste a inventar como loco , si son muchas pelis hacia la derecha usar carrusel, es por mes y anio como salia no veo el KPI etc».
+- **S7** — «anio y mes es la fecha de release de las pelis de cuando le puse watched, cada fila ej: diciembre 2026, noviembre 2026 las primeras pelis de cada mes es por rate de nota que tiene. el cast [Image #2]  debe ser como el detalle [Image #3] . que no tengan el tag de watched en la caratula si la vista ya se q es de watched».
 
 ## Contrato
 
@@ -31,7 +32,7 @@ responde `200`:
   "directors": [{ "name": "Denis Villeneuve", "count": 3 }],
   "actors":    [{ "name": "Ricardo Darín", "count": 2 }],
   "films": [{
-    "tmdbId": 496243, "watchedAt": 1771200000000, "title": "Parasite", "year": 2019, "runtime": 132,
+    "tmdbId": 496243, "releaseDate": "2019-05-30", "title": "Parasite", "year": 2019, "runtime": 132,
     "genres": ["Thriller", "Drama", "Comedy"], "country": "KR",
     "rating": 8.5, "posterPath": "/x.jpg",
     "directors": ["Bong Joon-ho"], "cast": ["Song Kang-ho", "…"]
@@ -69,10 +70,13 @@ responde `200`:
   `App.tsx` y botón `Watched` en `TopBar.tsx` (después de Library).
 - `api.watchedOverview()` → `GET /api/library/watched/overview`.
 - Pantalla: cabecera, 4 KPIs (total · horas, género, director y actor más
-  vistos) y una estantería horizontal por mes y año de marcado (descendente),
+  vistos) y una estantería horizontal por mes y año de estreno (descendente),
+  con la mejor nota primero dentro del mes (S7),
   en una sola línea; si no entra, carrusel con flechas (S6).
-- `watchedAt` sólo agrupa y titula el estante: ni la pieza ni el lightbox
-  muestran fecha (S4).
+- La fecha de marcado no se usa ni se muestra (S4). La pieza no lleva el pill
+  `Watched`; el lightbox usa `MainCast` con `GET /api/catalog/movie/:id` (S7).
+- Migración 21: `movie_meta.release_date`; vence las filas previas para que el
+  siguiente overview las complete.
 - Lightbox (`<dialog>` nativo) al pinchar una pieza: carátula grande, título,
   año/duración/país/nota, chips de género, director, reparto principal y acciones
   (Ir a la ficha, Quitar de vistas).
@@ -90,7 +94,8 @@ responde `200`:
 | T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | 73e2a2a |
 | T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | 76f3fa4 + 645ade7 |
 | T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | 0c6298f + cierre |
-| T4 | S6 | web + backend: estantes por mes y año, carrusel, choque de la clase `.watched` y verificación visual | este commit |
+| T4 | S6 | web + backend: estantes por mes y año, carrusel, choque de la clase `.watched` y verificación visual | 70b9dae |
+| T5 | S7 | web + backend: estantes por mes de estreno, orden por nota, reparto con fotos y sin pill | este commit |
 
 ## Log
 
@@ -107,3 +112,5 @@ responde `200`:
 - L11 (user, verbatim): «ni cerca con el prototipo, [Image #1] los anios deben ser horizontales se pusiste a inventar como loco , si son muchas pelis hacia la derecha usar carrusel, es por mes y anio como salia no veo el KPI etc»
 - L12 (finding): la raíz de la pantalla usaba la clase `watched`, la misma del pill del póster; en Videoclub eso la pintaba de amarillo, la rotaba y la ponía en `inline-flex`. Los tests SSR no lo veían y nadie había abierto la pantalla. `web/test/watched.browser.html?theme=videoclub|classic` monta la pantalla real con datos de ejemplo para mirarla.
 - L13 (decision): se revierte la agrupación por década (nadie la pidió); vuelve mes y año, como el prototipo original.
+- L14 (user, verbatim): «[Image #1] anio y mes es la fecha de release de las pelis de cuando le puse watched, cada fila ej: diciembre 2026, noviembre 2026 las primeras pelis de cada mes es por rate de nota que tiene. el cast [Image #2]  debe ser como el detalle [Image #3] . que no tengan el tag de watched en la caratula si la vista ya se q es de watched»
+- L15 (finding): agrupar por mes de marcado (T4) era inútil con datos reales: 793 de 794 pelis cayeron en diciembre 2026.

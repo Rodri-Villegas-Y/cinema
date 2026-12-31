@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import type { WatchedFilm } from '../lib/api';
 import { posterUrl } from '../lib/images';
 import { castInitials, formatRuntime } from '../lib/movie-details';
@@ -12,6 +12,8 @@ interface WatchedLightboxProps {
   onGoToMovie?: (film: WatchedFilm) => void;
   /** "Remove from watched" action. */
   onRemove?: (film: WatchedFilm) => void;
+  /** The Detail screen's cast photos; the names stand in until it is ready. */
+  castRow?: ReactNode;
   removing?: boolean;
   error?: unknown;
 }
@@ -27,6 +29,7 @@ export function WatchedLightbox({
   onClose,
   onGoToMovie,
   onRemove,
+  castRow = null,
   removing = false,
   error = null,
 }: WatchedLightboxProps) {
@@ -120,10 +123,12 @@ export function WatchedLightbox({
               <dt>{film.directors.length === 1 ? 'Director' : 'Directors'}</dt>
               <dd>{directors}</dd>
             </div>
-            <div>
-              <dt>Cast</dt>
-              <dd>{cast}</dd>
-            </div>
+            {castRow === null && (
+              <div>
+                <dt>Cast</dt>
+                <dd>{cast}</dd>
+              </div>
+            )}
           </dl>
           {error !== null && <ErrorNotice error={error} />}
           <div className="watchlb__actions">
@@ -156,6 +161,7 @@ export function WatchedLightbox({
             </button>
           </div>
         </div>
+        {castRow !== null && <div className="watchlb__cast">{castRow}</div>}
       </div>
     </dialog>
   );

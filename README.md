@@ -186,9 +186,10 @@ file is ready.
   Browse, Library and Detail.
 - Stored **locally**, keyed by the TMDB movie: no TMDB account or session is
   involved, and the mark survives the movie leaving the library.
-- The **Watched** view shows those movies on one horizontal shelf per month
-  and year, newest first; a month that does not fit on screen is a carousel
-  with left/right arrows. Above it, four KPIs: total films and hours, top
+- The **Watched** view shows those movies on one horizontal shelf per release
+  month (`December 2026`, `November 2026`…), newest first and best rated first
+  inside each month; a month that does not fit on screen is a carousel with
+  left/right arrows. Above it, four KPIs: total films and hours, top
   genre, top director and top actor (counted once per movie, not per rewatch;
   ties are announced).
 - One screen follows the active theme: **Videoclub** draws the pieces as
@@ -196,10 +197,10 @@ file is ready.
   shelf headings and controls matching each theme. Clicking a piece opens a
   native dialog with the large poster (placeholder when TMDB has none),
   title, year, runtime, country, TMDB rating, genre chips, director,
-  top-billed cast, **Go to movie** and **Remove from watched**. Escape, the
+  the same cast photo row as Detail, **Go to movie** and **Remove from watched**. Escape, the
   backdrop and the close button dismiss it and return focus to the piece.
-- The month is when the movie was *marked*, which may not be when it was seen,
-  so it only labels the shelf: no piece or dialog shows a date.
+- The day a movie was marked is not shown or used: it is not the day it was
+  actually seen.
 - `GET /api/library/watched/overview` serves the aggregates and film
   metadata; the backend caches each movie's metadata for 30 days.
 

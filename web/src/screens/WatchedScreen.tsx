@@ -6,15 +6,16 @@ import { groupByMonth, watchedHours } from '../lib/watched-shelf';
 import { movieHref } from '../lib/routes';
 import { navigate } from '../lib/use-route';
 import { ErrorNotice, LoadingNotice } from '../components/Status';
+import { MainCast } from '../components/MainCast';
 import { WatchedKpis } from '../components/WatchedKpis';
 import { WatchedShelf } from '../components/WatchedShelf';
 import { WatchedLightbox } from '../components/WatchedLightbox';
 
 /**
  * The watched shelf (T2/S1, S3, S5): KPIs on top, one horizontal
- * shelf per month and year, and a native lightbox with the large poster when a piece is clicked.
+ * shelf per release month, and a native lightbox with the large poster when a piece is clicked.
  * One DOM for both themes: Classic draws film frames, Videoclub cassettes.
- * The month only labels the shelf: no piece or lightbox shows a date (S4).
+ * The day a movie was marked is not shown or used (S4).
  */
 export function WatchedScreen() {
   const live = useLiveVersion(['item.changed', 'item.subtitles', 'item.progress']);
@@ -25,6 +26,17 @@ export function WatchedScreen() {
     live + version,
   );
   const [selected, setSelected] = useState<WatchedFilm | null>(null);
+  // The overview only carries names: photos and roles come from the same
+  // details the Detail screen uses, for the open movie only (S7).
+  const details = useAsync(
+    () =>
+      selected === null ? Promise.resolve(null) : api.movie(selected.tmdbId),
+    `watched:movie:${selected?.tmdbId ?? 'none'}`,
+  );
+  const cast =
+    details.status === 'ready' && details.data?.id === selected?.tmdbId
+      ? (details.data?.cast ?? [])
+      : [];
   const [removing, setRemoving] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -121,6 +133,7 @@ export function WatchedScreen() {
       {selected !== null && (
         <WatchedLightbox
           film={selected}
+          castRow={cast.length > 0 ? <MainCast cast={cast} /> : null}
           removing={removing}
           error={actionError}
           onClose={closeLightbox}

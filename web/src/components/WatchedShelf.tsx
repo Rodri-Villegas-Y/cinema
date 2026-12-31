@@ -32,7 +32,7 @@ function ArrowIcon({ forward = false }: { forward?: boolean }) {
 }
 
 /**
- * One month of the watched shelf (S6): a single horizontal line of pieces.
+ * One release month of the watched shelf (S6, S7): a single horizontal line of pieces.
  * When they do not fit, the line is a carousel with the app's shared arrows,
  * which hide at the edges (and altogether when everything fits).
  */

@@ -18,6 +18,8 @@ export const MOVIE_META_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export interface MovieMeta {
   tmdbId: number;
   title: string;
+  /** `YYYY-MM-DD`; `null` when TMDB has none. */
+  releaseDate: string | null;
   year: number | null;
   runtime: number | null;
   genres: string[];
@@ -51,6 +53,7 @@ export interface MovieMetaOptions {
 interface MovieMetaRow {
   tmdb_id: number;
   title: string;
+  release_date: string | null;
   year: number | null;
   runtime: number | null;
   genres: string;
@@ -91,6 +94,7 @@ export function movieMetaFromDetails(
   return {
     tmdbId: details.id,
     title: details.title,
+    releaseDate: details.releaseDate,
     year: details.year,
     runtime: details.runtime,
     genres: uniqueNames(details.genres.map((genre) => genre.name)),
@@ -113,25 +117,28 @@ export function createMovieMeta(
 
   const select = db.prepare(
     'SELECT tmdb_id, title, year, runtime, genres, directors, cast_names, ' +
-      'country, rating, poster_path, fetched_at FROM movie_meta ' +
+      'country, rating, poster_path, release_date, fetched_at FROM movie_meta ' +
       'WHERE tmdb_id = ?',
   );
   const upsert = db.prepare(
     'INSERT INTO movie_meta (tmdb_id, title, year, runtime, genres, ' +
-      'directors, cast_names, country, rating, poster_path, fetched_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
+      'directors, cast_names, country, rating, poster_path, ' +
+      'release_date, fetched_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ' +
       'ON CONFLICT (tmdb_id) DO UPDATE SET ' +
       'title = excluded.title, year = excluded.year, ' +
       'runtime = excluded.runtime, genres = excluded.genres, ' +
       'directors = excluded.directors, cast_names = excluded.cast_names, ' +
       'country = excluded.country, rating = excluded.rating, ' +
-      'poster_path = excluded.poster_path, fetched_at = excluded.fetched_at',
+      'poster_path = excluded.poster_path, ' +
+      'release_date = excluded.release_date, fetched_at = excluded.fetched_at',
   );
 
   function toEntry(row: MovieMetaRow): MovieMeta {
     return {
       tmdbId: row.tmdb_id,
       title: row.title,
+      releaseDate: row.release_date,
       year: row.year,
       runtime: row.runtime,
       genres: parseList(row.genres),
@@ -163,6 +170,7 @@ export function createMovieMeta(
         meta.country,
         meta.rating,
         meta.posterPath,
+        meta.releaseDate,
         fetchedAt,
       );
       return { ...meta, fetchedAt };

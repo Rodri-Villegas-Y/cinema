@@ -247,13 +247,6 @@ describe('GET /api/library/watched/overview', () => {
 
     // Marked in an arbitrary order: the payload sorts films itself.
     for (const tmdbId of [13, 11, 14, 10, 12]) await markWatched(tmdbId);
-    // The shelf groups by the month of the mark: pin known timestamps.
-    for (const tmdbId of [10, 11, 12, 13, 14]) {
-      db.prepare('UPDATE watched SET watched_at = ? WHERE tmdb_id = ?').run(
-        tmdbId * 1000,
-        tmdbId,
-      );
-    }
 
     const res = await authedGet('/api/library/watched/overview');
     expect(res.statusCode).toBe(200);
@@ -281,8 +274,8 @@ describe('GET /api/library/watched/overview', () => {
       films: [
         {
           tmdbId: 11,
-          watchedAt: 11000,
           title: 'Alpha',
+          releaseDate: '2020-01-01',
           year: 2020,
           runtime: 120,
           genres: ['Drama', 'Thriller'],
@@ -294,8 +287,8 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 10,
-          watchedAt: 10000,
           title: 'Beta',
+          releaseDate: '2020-05-01',
           year: 2020,
           runtime: 100,
           genres: ['Drama', 'Comedy'],
@@ -307,8 +300,8 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 12,
-          watchedAt: 12000,
           title: 'Gamma',
+          releaseDate: '1999-03-31',
           year: 1999,
           runtime: 90,
           genres: ['Comedy'],
@@ -320,8 +313,8 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 13,
-          watchedAt: 13000,
           title: 'Delta',
+          releaseDate: null,
           year: null,
           runtime: null,
           genres: ['Drama'],
@@ -333,8 +326,8 @@ describe('GET /api/library/watched/overview', () => {
         },
         {
           tmdbId: 14,
-          watchedAt: 14000,
           title: 'Epsilon',
+          releaseDate: null,
           year: null,
           runtime: 50,
           genres: ['Horror'],
@@ -394,6 +387,26 @@ describe('GET /api/library/watched/overview', () => {
     expect(third.json().films[0].title).toBe('Refreshed');
     expect(third.json().minutes).toBe(110);
     expect(movieCalls(20)).toBe(2);
+  });
+
+  it('refreshes rows cached before the release date existed', async () => {
+    respond = detailsResponder({
+      20: detailRaw({ id: 20, title: 'Old row', releaseDate: '2001-07-15' }),
+    });
+    await markWatched(20);
+    await authedGet('/api/library/watched/overview');
+
+    // Rebuild the version 20 database: a fresh row without the column.
+    db.exec('ALTER TABLE movie_meta DROP COLUMN release_date');
+    db.exec('DELETE FROM schema_migrations WHERE version = 21');
+    migrate(db);
+    calls = [];
+
+    const res = await authedGet('/api/library/watched/overview');
+    expect(movieCalls(20)).toBe(1);
+    expect(res.json().films).toMatchObject([
+      { tmdbId: 20, releaseDate: '2001-07-15', year: 2001 },
+    ]);
   });
 
   it('falls back to the stale cached row when TMDB fails', async () => {
@@ -460,8 +473,8 @@ describe('GET /api/library/watched/overview', () => {
       films: [
         {
           tmdbId: 30,
-          watchedAt: expect.any(Number),
           title: 'Known',
+          releaseDate: '2010-01-01',
           year: 2010,
           runtime: 100,
           genres: ['Drama'],
