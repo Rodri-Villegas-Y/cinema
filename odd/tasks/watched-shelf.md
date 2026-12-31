@@ -85,9 +85,9 @@ responde `200`:
 
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
-| T0 | S1, S3, S5 | diseño + doc (`design/watched-view/`, este documento) | |
-| T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | |
-| T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | |
+| T0 | S1, S3, S5 | diseño + doc (`design/watched-view/`, este documento) | 1593f70 |
+| T1 | S1, S2, S4 | backend: migración `movie_meta`, caché de metadata y `GET /api/library/watched/overview` | 73e2a2a |
+| T2 | S1, S3, S5 | web: ruta `/watched`, navegación, pantalla con KPIs, estantería por década y lightbox en ambos temas | 76f3fa4 + 645ade7 |
 | T3 | S1, S5 | verificación: suites de backend y web, typecheck, build, consistencia de diseño | |
 
 ## Log
